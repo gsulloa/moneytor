@@ -1,0 +1,302 @@
+// Orquesta una corrida: usuario → login → cuentas/enlaces → movimientos → plan → (commit).
+// El `userId` sale únicamente de --email (findUserIdByEmail); este script no usa requireUser().
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { addDays } from "../../../src/lib/periods.ts";
+import { nameKey } from "../../../src/lib/import.ts";
+import type { CommonArgs } from "./args.ts";
+import { buildCategorizer, parseRules, UNCATEGORIZED_CATEGORY_NAME } from "./categorize.ts";
+import type { SyncRule } from "./categorize.ts";
+import { commitPlan } from "./commit.ts";
+import { createCapture } from "./capture.ts";
+import { createProviderContext } from "./context.ts";
+import { connectScriptDb, describeDatabase, scriptDatabaseUrl } from "./db.ts";
+import { planSync } from "./engine.ts";
+import type { LinkedAccount } from "./engine.ts";
+import { BankSyncError } from "./errors.ts";
+import { promptAccountLinks } from "./link.ts";
+import { createLogger, writeOut } from "./logger.ts";
+import { resolveParams } from "./params.ts";
+import { createLineReader, promptHidden } from "./prompt.ts";
+import type {
+  BankProvider,
+  ExternalAccount,
+  ExternalMovement,
+  ProviderId,
+} from "./provider.ts";
+import { renderPlanTable, renderReviews, renderSummary, renderUnlinked } from "./render.ts";
+import {
+  findExistingExternalKeys,
+  findUserIdByEmail,
+  listAccountLinks,
+  listCategoryHistory,
+  listUserAccounts,
+  listUserCategories,
+  listWindowTransactions,
+  upsertAccountLink,
+} from "./repo.ts";
+import type { AccountLinkRow } from "./repo.ts";
+import { LONG_DIGITS_RE, createRedactor } from "./sanitize.ts";
+import type { Redactor } from "./sanitize.ts";
+import { suggestAccount } from "./text.ts";
+
+export type RunOptions = {
+  providerId: ProviderId;
+  common: CommonArgs;
+  providerValues: Record<string, string | undefined>;
+  repoRoot: string;
+  today: string;
+};
+
+const EXTERNAL_KINDS = ["checking", "savings", "credit_card", "wallet"];
+const LONG_DIGITS_ONCE = new RegExp(LONG_DIGITS_RE.source);
+
+function validateExternalAccounts(list: ExternalAccount[]): void {
+  const refs = new Set<string>();
+  for (const a of list) {
+    let problem: string | null = null;
+    if (!a.ref || a.ref.length > 64) problem = "ref vacío o de más de 64 caracteres";
+    else if (LONG_DIGITS_ONCE.test(a.ref)) problem = "el ref contiene un número largo (¿número de cuenta completo?)";
+    else if (refs.has(a.ref)) problem = "ref repetido";
+    else if (!/^[A-Z]{3}$/.test(a.currency)) problem = "moneda inválida";
+    else if (!EXTERNAL_KINDS.includes(a.kind)) problem = "tipo de cuenta inválido";
+    if (problem) {
+      throw new BankSyncError("provider", `El proveedor devolvió una cuenta inválida (${problem}).`);
+    }
+    refs.add(a.ref);
+  }
+}
+
+type Classified = { external: ExternalAccount; link: AccountLinkRow | null; reason: string | null };
+
+function classify(externals: ExternalAccount[], links: AccountLinkRow[]): Classified[] {
+  return externals.map((external) => {
+    const link = links.find((l) => l.externalRef === external.ref) ?? null;
+    if (!link) return { external, link: null, reason: "sin enlace" };
+    if (link.archived) return { external, link: null, reason: "la cuenta enlazada está archivada" };
+    if (link.currency !== external.currency) {
+      return {
+        external,
+        link: null,
+        reason: `la cuenta enlazada es de otra moneda (${link.currency})`,
+      };
+    }
+    return { external, link, reason: null };
+  });
+}
+
+export async function runSync(
+  opts: RunOptions,
+  provider: BankProvider,
+  deps?: { env?: NodeJS.ProcessEnv; redactor?: Redactor },
+): Promise<void> {
+  const env = deps?.env ?? process.env;
+  const redactor = deps?.redactor ?? createRedactor();
+  const log = createLogger(redactor, { debug: env.BANK_SYNC_DEBUG === "1" });
+  const { common } = opts;
+  const { range } = common;
+  const out = (text: string) => {
+    if (text) writeOut(redactor, text);
+  };
+
+  const url = scriptDatabaseUrl(env);
+  log.info(`Base de datos: ${describeDatabase(url)}`);
+  const { db, close } = connectScriptDb(url);
+
+  const readerRef: { current: ReturnType<typeof createLineReader> | null } = { current: null };
+  const getReader = () => (readerRef.current ??= createLineReader());
+  let dispose: ((o: { success: boolean }) => Promise<void>) | null = null;
+  let success = false;
+  try {
+    // Usuario primero: antes de tocar el banco o pedir la clave.
+    const userId = await findUserIdByEmail(db, common.email);
+    if (!userId) {
+      throw new BankSyncError(
+        "user_not_found",
+        `No existe un usuario de moneytor con el email ${common.email}. Entra una vez a la app con ese email de Google y vuelve a intentar. No se escribió nada.`,
+      );
+    }
+
+    const creds = await resolveParams(provider.params, opts.providerValues, {
+      env,
+      redactor,
+      log,
+      promptHidden,
+      promptText: (q) => getReader().ask(q),
+    });
+
+    const capture = createCapture({
+      dir: common.capture,
+      providerId: opts.providerId,
+      redactor,
+      log,
+    });
+    const created = createProviderContext({
+      providerId: opts.providerId,
+      range,
+      headful: common.headful,
+      includePending: common.includePending,
+      saveSession: common.saveSession,
+      repoRoot: opts.repoRoot,
+      log,
+      capture,
+      redactor,
+    });
+    const { ctx } = created;
+    dispose = created.dispose;
+
+    log.info(`Entrando a ${provider.label}…`);
+    await provider.login(ctx, creds);
+    const externals = await provider.listAccounts(ctx);
+    validateExternalAccounts(externals);
+
+    const accounts = await listUserAccounts(db, userId);
+    let links = await listAccountLinks(db, userId, opts.providerId);
+    let classified = classify(externals, links);
+
+    if (common.link && classified.some((c) => !c.link)) {
+      const choices = await promptAccountLinks({
+        unlinked: classified.filter((c) => !c.link).map((c) => c.external),
+        accounts,
+        ask: (q) => getReader().ask(q),
+        log,
+      });
+      for (const choice of choices) {
+        const ok = await upsertAccountLink(
+          db,
+          userId,
+          opts.providerId,
+          choice.externalRef,
+          choice.accountId,
+        );
+        if (!ok) {
+          log.warn(`No se pudo enlazar «${choice.externalRef}»: la cuenta ya no está disponible.`);
+        }
+      }
+      links = await listAccountLinks(db, userId, opts.providerId);
+      classified = classify(externals, links);
+    }
+
+    out(
+      renderUnlinked(
+        classified
+          .filter((c) => !c.link)
+          .map((c) => ({
+            external: c.external,
+            reason: c.reason ?? "sin enlace",
+            suggestion: suggestAccount(c.external, accounts)?.name ?? null,
+          })),
+      ),
+    );
+
+    const linked: LinkedAccount[] = [];
+    for (const c of classified) {
+      if (!c.link) continue;
+      linked.push({
+        externalRef: c.external.ref,
+        accountId: c.link.accountId,
+        accountName: c.link.accountName,
+        currency: c.link.currency,
+        external: c.external,
+      });
+    }
+    if (linked.length === 0) {
+      log.info("No hay cuentas enlazadas: no hay nada que sincronizar. Usa --link.");
+      await dispose({ success: true });
+      success = true;
+      return;
+    }
+
+    const items: { account: LinkedAccount; movement: ExternalMovement }[] = [];
+    for (let i = 0; i < linked.length; i++) {
+      if (i > 0 && provider.usesBrowser) await ctx.humanPause();
+      const movements = await provider.fetchMovements(ctx, linked[i].external, range);
+      for (const movement of movements) items.push({ account: linked[i], movement });
+    }
+    // Cerrar el navegador antes de leer la base.
+    await dispose({ success: true });
+
+    const rulesPath = join(opts.repoRoot, "scripts/bank-sync/rules.json");
+    let rules: SyncRule[] = [];
+    if (existsSync(rulesPath)) {
+      const parsed = parseRules(readFileSync(rulesPath, "utf8"));
+      if (!parsed.ok) {
+        throw new BankSyncError("config", `${parsed.error} en scripts/bank-sync/rules.json`);
+      }
+      rules = parsed.rules;
+    } else {
+      log.info("Sin reglas locales (copia scripts/bank-sync/rules.example.json a rules.json).");
+    }
+
+    const [categories, history, existingKeys, windowTxs] = await Promise.all([
+      listUserCategories(db, userId),
+      listCategoryHistory(db, userId),
+      findExistingExternalKeys(
+        db,
+        userId,
+        linked.map((l) => l.accountId),
+        items.map((i) => i.movement.externalId).filter((id) => typeof id === "string" && id !== ""),
+      ),
+      listWindowTransactions(db, userId, addDays(range.from, -3), addDays(range.to, 3)),
+    ]);
+
+    const categorizer = buildCategorizer({ categories, history, rules });
+    const plan = planSync({
+      range,
+      includePending: common.includePending,
+      items,
+      existingExternalKeys: existingKeys,
+      windowTxs,
+      categorize: (type, description) => categorizer.categorize(type, description),
+    });
+    for (const w of categorizer.warnings) log.warn(w);
+
+    const neededFallback = new Set(
+      plan.creates.filter((c) => c.category.via === "respaldo").map((c) => c.type),
+    );
+    for (const kind of neededFallback) {
+      const archived = categories.find(
+        (c) =>
+          c.archived &&
+          c.kind === kind &&
+          nameKey(c.name) === nameKey(UNCATEGORIZED_CATEGORY_NAME),
+      );
+      if (archived) {
+        log.warn(
+          `La categoría «${UNCATEGORIZED_CATEGORY_NAME}» de ${kind === "expense" ? "gasto" : "ingreso"} está archivada. Restáurala en /categorias antes de usar --commit.`,
+        );
+      }
+    }
+
+    out(renderPlanTable(plan));
+    out(renderReviews(plan));
+    out(renderSummary(plan.counts, false));
+
+    if (!common.commit) {
+      out("Ensayo (dry-run): no se escribió nada. Agrega --commit para escribir.");
+      success = true;
+      return;
+    }
+
+    const result = await commitPlan(db, userId, opts.providerId, range, plan);
+    if (result.importId) {
+      out(
+        `Importación «bank-sync:${opts.providerId} ${range.from}..${range.to}» creada. Para deshacer: /movimientos/importar → Deshacer importación (los movimientos enlazados conservan su enlace).`,
+      );
+    } else if (result.linked === 0) {
+      out("Nada que escribir.");
+    } else {
+      out("Movimientos enlazados (no se creó importación; no hay nada que deshacer).");
+    }
+    out(renderSummary(plan.counts, true));
+    if (result.categoriesCreated > 0) out(`Se creó la categoría «${UNCATEGORIZED_CATEGORY_NAME}».`);
+    success = true;
+  } finally {
+    try {
+      if (dispose) await dispose({ success });
+    } finally {
+      readerRef.current?.close();
+      await close();
+    }
+  }
+}
