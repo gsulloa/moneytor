@@ -6,7 +6,7 @@ import type { TransactionListItem } from "@/lib/transactions";
 
 export function RecentTransactionsCard({ items }: { items: TransactionListItem[] }) {
   return (
-    <Card>
+    <Card className="rounded-2xl">
       <CardHeader>
         <CardTitle>Últimos movimientos</CardTitle>
         <CardAction>

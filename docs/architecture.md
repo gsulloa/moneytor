@@ -85,7 +85,7 @@ Consultas por carga de pantalla (todas filtradas por `user_id`, agregadas en SQL
 |---|---|---|
 | Shell, login, navegación | 0 | Prerender estático (`cacheComponents`), sale de la CDN. |
 | Sesión (`requireUser`) | 0 (≈1 llamada a Neon Auth cada ~5 min) | El proxy valida la cookie JWT localmente; la re-emisión periódica consulta `neon_auth` en la misma base, así que también cuenta como actividad de cómputo. |
-| `/dashboard` | 4 | Saldos, resumen del mes, presupuestos y últimos 5 movimientos. |
+| `/dashboard` | 4 | Saldos, resumen del periodo, presupuestos y últimos 5 movimientos. Q2 = `db.batch` (resumen del periodo + categorías activas, una sola petición HTTP); +1 solo la primera vez si hay que sembrar categorías. |
 | `/cuentas` | 1 | `listAccountsQuery` (saldo calculado en SQL). |
 | `/movimientos` (incluye transferencias) | 3 | Cuentas, categorías y página de 50 por cursor. |
 | `/movimientos/importar` | 3 | Cuentas, categorías y últimas 10 importaciones. Confirmar una importación: 4 (cuentas, categorías, duplicados, una sentencia de inserción en bloque). |
@@ -183,7 +183,7 @@ Una transferencia son dos filas `transfer` con el mismo `transfer_group_id`: la 
 
 ## Dashboard
 
-- **Periodo**: mes calendario de `?fecha=YYYY-MM-DD` (mismo parser y semántica que `/presupuestos`; inválida ⇒ hoy en `APP_TIME_ZONE`). Los presupuestos muestran el periodo de su tipo que contiene esa fecha. Los últimos movimientos no dependen de la fecha.
-- **4 consultas por carga, en paralelo** (`getDashboardData` en `src/server/dashboard.ts`): saldos (`listAccountsQuery`), resumen del mes (`periodSummaryQuery`: un agregado por moneda/tipo/categoría + `sum() over` para los totales), presupuestos (`listBudgetsQuery`) y últimos 5 movimientos (`listTransactionsQuery` con `limit 5`). Sin migración: usan los índices `(user_id, occurred_at)` y `(user_id, account_id)`.
+- **Estado en la URL** (parseado y validado en el servidor, `parseDashboardSearchParams` en `src/lib/dashboard-period.ts`): `?periodo=dia|semana|mes|anio|rango&fecha=YYYY-MM-DD` (`&desde=&hasta=` en rango, máx. 366 días) y `&moneda=CLP`. Por defecto: mes de hoy en `APP_TIME_ZONE`; los valores inválidos caen al defecto (un rango inválido cae al mes actual con un aviso). `?fecha=` solo (URL antigua) = mes de esa fecha. La moneda solo elige qué resumen mostrar; nunca entra a una consulta ni se suman monedas. Los presupuestos muestran el periodo de su tipo que contiene la fecha de referencia (`fecha`, o `hasta` en rango). Los últimos movimientos no dependen del periodo.
+- **4 peticiones por carga, en paralelo** (`getDashboardData` en `src/server/dashboard.ts`): saldos (`listAccountsQuery`), `db.batch` con el resumen del periodo (`periodSummaryQuery` sin cambios: un agregado por moneda/tipo/categoría + `sum() over` para los totales) y las categorías activas (`activeCategoriesQuery`, para el teclado y los íconos), presupuestos (`listBudgetsQuery`) y últimos 5 movimientos (`listTransactionsQuery` con `limit 5`). Si el usuario no tiene categorías activas, una vez se llama `listCategories` (siembra las por defecto). Sin migración: usan los índices `(user_id, occurred_at)` y `(user_id, account_id)`.
 - Ingresos/gastos filtran `type in ('income','expense')`; los movimientos en cuentas archivadas cuentan en el resumen; los saldos y su total por moneda solo incluyen cuentas activas (total sumado en JS con BigInt sobre filas ya agregadas en SQL).
-- Barras CSS, sin librería de gráficos; todos los componentes son Server Components.
+- Dona en SVG propio, sin librería de gráficos. Son Server Components salvo el sheet de ingreso rápido (`src/components/quick-entry/*`, teclado calculadora que llama a `saveTransactionAction`), el swipe de periodo y el selector de tema. Las acciones de movimientos y transferencias revalidan también `/dashboard`.

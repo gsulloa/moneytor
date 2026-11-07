@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 
 export function BalancesCard({ balances }: { balances: CurrencyBalances[] }) {
   return (
-    <Card>
+    <Card className="rounded-2xl">
       <CardHeader>
         <CardTitle>Saldos</CardTitle>
         <CardAction>

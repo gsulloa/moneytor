@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { budgets, categories, transactions, type Category } from "@/db/schema";
 import { DEFAULT_CATEGORIES, type CategoryInput } from "@/lib/categories";
@@ -37,6 +37,15 @@ export async function ensureDefaultCategories(userId: string): Promise<void> {
       })),
     )
     .onConflictDoNothing();
+}
+
+/** Categorías activas del usuario (ambos tipos), por nombre. MT-12: opciones del teclado y íconos del dashboard. */
+export function activeCategoriesQuery(userId: string) {
+  return getDb()
+    .select(rowColumns)
+    .from(categories)
+    .where(and(eq(categories.userId, userId), isNull(categories.archivedAt)))
+    .orderBy(asc(sql`lower(${categories.name})`));
 }
 
 /**

@@ -1,13 +1,26 @@
-import { PeriodPicker } from "@/components/budgets/period-picker";
-import { formatPeriodLabel, parseBudgetSearchParams } from "@/lib/budgets";
-import { todayInTimeZone } from "@/lib/periods";
+import {
+  PERIOD_KIND_LABELS,
+  dashboardHref,
+  formatDashboardPeriodLabel,
+  isCurrentPeriod,
+  parseDashboardSearchParams,
+  shiftedPeriod,
+  switchKind,
+  todayPeriod,
+  type DashboardPeriod,
+} from "@/lib/dashboard-period";
+import { buildDonutSegments, orderRingCategories, pickDashboardCurrency } from "@/lib/dashboard";
+import { DEFAULT_CURRENCY, isCurrencyCode, type CurrencyCode } from "@/lib/money";
+import { PERIOD_KINDS, todayInTimeZone } from "@/lib/periods";
+import type { QuickEntryAccount } from "@/lib/quick-entry";
+import { QuickEntrySheet } from "@/components/quick-entry/quick-entry-sheet";
 import { requireUser } from "@/server/auth";
 import { getDashboardData } from "@/server/dashboard";
 import { BalancesCard } from "./balances-card";
 import { BudgetsSummaryCard } from "./budgets-summary-card";
+import { DashboardHero } from "./dashboard-hero";
 import { DashboardOnboarding } from "./dashboard-onboarding";
-import { ExpensesByCategoryCard } from "./expenses-by-category-card";
-import { PeriodSummaryCard } from "./period-summary-card";
+import { ExpenseCategoryList } from "./expense-category-list";
 import { RecentTransactionsCard } from "./recent-transactions-card";
 
 export async function DashboardContent({
@@ -15,38 +28,93 @@ export async function DashboardContent({
 }: Pick<PageProps<"/dashboard">, "searchParams">) {
   const userId = await requireUser(); // primero: hace await connection()
   const today = todayInTimeZone(); // después de requireUser (cacheComponents)
-  const { fecha } = parseBudgetSearchParams(await searchParams);
-  const referenceDate = fecha ?? today;
-  const isToday = referenceDate === today;
-  const data = await getDashboardData(userId, referenceDate);
+  const params = parseDashboardSearchParams(await searchParams, today);
+  const period: DashboardPeriod = {
+    kind: params.kind,
+    range: params.range,
+    referenceDate: params.referenceDate,
+  };
+  const data = await getDashboardData(userId, params.range, params.referenceDate);
 
   if (!data.hasAnyAccount) return <DashboardOnboarding />;
 
+  const activeCurrencies = data.balances.map((b) => b.currency);
+  const firstActive = data.accounts.find((a) => !a.archived)?.currency ?? DEFAULT_CURRENCY;
+  const currency = pickDashboardCurrency({
+    requested: params.currency,
+    activeCurrencies,
+    firstActiveCurrency: firstActive,
+    summary: data.summary,
+  });
+  const cs = data.summary.find((s) => s.currency === currency);
+  const keep = params.currency; // se preserva solo una moneda pedida explícitamente
+  const quickAccounts: QuickEntryAccount[] = data.accounts
+    .filter((a) => !a.archived && isCurrencyCode(a.currency))
+    .map((a) => ({ id: a.id, name: a.name, currency: a.currency as CurrencyCode }));
+  const canRegister = quickAccounts.length > 0;
+  const label = formatDashboardPeriodLabel(period);
+
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <h2 className="text-lg font-semibold first-letter:uppercase">
-          {formatPeriodLabel(data.range, "monthly")}
-        </h2>
-        <PeriodPicker
-          action="/dashboard"
-          label="Ver mes de la fecha"
-          inputId="dashboard-fecha"
-          referenceDate={referenceDate}
-          isToday={isToday}
+    <div className="flex flex-col gap-4 lg:gap-6">
+      {canRegister ? (
+        <QuickEntrySheet
+          accounts={quickAccounts}
+          categories={data.categories}
+          preferredCurrency={currency}
+          today={today}
         />
-      </div>
-      <div className="grid gap-4 lg:grid-cols-2">
-        <BalancesCard balances={data.balances} />
-        <PeriodSummaryCard summary={data.summary} range={data.range} />
-        <ExpensesByCategoryCard summary={data.summary} />
+      ) : null}
+      <DashboardHero
+        nav={{
+          label,
+          kindLinks: PERIOD_KINDS.map((k) => ({
+            kind: k,
+            label: PERIOD_KIND_LABELS[k],
+            href: dashboardHref({ ...switchKind(period, k), currency: keep }),
+            active: k === period.kind,
+          })),
+          prevHref: dashboardHref({ ...shiftedPeriod(period, -1, today), currency: keep }),
+          nextHref: dashboardHref({ ...shiftedPeriod(period, 1, today), currency: keep }),
+          todayHref: isCurrentPeriod(period, today)
+            ? null
+            : dashboardHref({ ...todayPeriod(period.kind, today), currency: keep }),
+          rangeForm:
+            period.kind === "range"
+              ? { start: period.range.start, end: period.range.end, currency: keep }
+              : null,
+          invalidRange: params.invalidRange,
+        }}
+        currencyLinks={
+          activeCurrencies.length > 1
+            ? activeCurrencies.map((c) => ({
+                code: c,
+                href: dashboardHref({ ...period, currency: c }),
+                active: c === currency,
+              }))
+            : []
+        }
+        currency={currency}
+        incomeMinor={cs?.incomeMinor ?? BigInt(0)}
+        expenseMinor={cs?.expenseMinor ?? BigInt(0)}
+        segments={buildDonutSegments(cs)}
+        ring={orderRingCategories(data.categories, cs?.expenses ?? [])}
+        canRegister={canRegister}
+      />
+      <div className="grid gap-4 lg:grid-cols-2 lg:gap-6">
+        <ExpenseCategoryList
+          currency={currency}
+          expenses={cs?.expenses ?? []}
+          range={period.range}
+          periodLabel={label}
+        />
         <BudgetsSummaryCard
           budgets={data.budgets}
-          referenceDate={referenceDate}
-          isToday={isToday}
+          referenceDate={period.referenceDate}
+          isToday={period.referenceDate === today}
         />
+        <BalancesCard balances={data.balances} />
+        <RecentTransactionsCard items={data.recent} />
       </div>
-      <RecentTransactionsCard items={data.recent} />
     </div>
   );
 }
