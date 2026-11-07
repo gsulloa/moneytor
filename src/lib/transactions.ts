@@ -5,6 +5,8 @@ import type { CurrencyCode } from "./money";
 export const ENTRY_TYPES = ["expense", "income"] as const;
 export type EntryType = (typeof ENTRY_TYPES)[number];
 export type TransactionTypeValue = EntryType | "transfer";
+export const TRANSFER_DIRECTIONS = ["out", "in"] as const;
+export type TransferDirectionValue = (typeof TRANSFER_DIRECTIONS)[number];
 export const ENTRY_TYPE_LABELS: Record<EntryType, string> = {
   expense: "Gasto",
   income: "Ingreso",
@@ -26,6 +28,13 @@ export type CategoryOption = {
   icon: string | null;
   archived: boolean;
 };
+export type TransferCounterpart = {
+  accountId: string;
+  accountName: string;
+  currency: CurrencyCode;
+  archived: boolean;
+  amountMinor: number;
+};
 export type TransactionListItem = {
   id: string;
   type: TransactionTypeValue;
@@ -41,8 +50,32 @@ export type TransactionListItem = {
     icon: string | null;
     archived: boolean;
   } | null;
-  counterpartAccountName: string | null; // solo transfer
+  transferGroupId: string | null;
+  transferDirection: TransferDirectionValue | null;
+  counterpart: TransferCounterpart | null; // solo transfer: la otra pata
 };
+
+export type TransferLeg = {
+  accountId: string;
+  accountName: string;
+  currency: CurrencyCode;
+  archived: boolean;
+  amountMinor: number;
+};
+
+/** Ordena las dos patas de una fila transfer en origen/destino. null si no es transfer o falta la contraparte. */
+export function transferLegs(t: TransactionListItem): { from: TransferLeg; to: TransferLeg } | null {
+  if (t.type !== "transfer" || !t.counterpart || !t.transferDirection) return null;
+  const self: TransferLeg = {
+    accountId: t.account.id,
+    accountName: t.account.name,
+    currency: t.account.currency,
+    archived: t.account.archived,
+    amountMinor: t.amountMinor,
+  };
+  const other: TransferLeg = { ...t.counterpart };
+  return t.transferDirection === "out" ? { from: self, to: other } : { from: other, to: self };
+}
 export type TransactionFilters = {
   accountId?: string;
   categoryId?: string;
@@ -73,6 +106,30 @@ export type SaveTransactionResult =
       message: string;
       fieldErrors?: Partial<Record<TransactionFormField, string>>;
     };
+export type TransferInput = {
+  fromAccountId: string;
+  toAccountId: string;
+  fromCurrency: CurrencyCode;
+  toCurrency: CurrencyCode;
+  amountOutMinor: number;
+  amountInMinor: number;
+  occurredAt: string;
+  note: string | null;
+};
+export type TransferFormField =
+  | "fromAccountId"
+  | "toAccountId"
+  | "amount"
+  | "amountIn"
+  | "occurredAt"
+  | "note";
+export type SaveTransferResult =
+  | { ok: true; message: string }
+  | {
+      ok: false;
+      message: string;
+      fieldErrors?: Partial<Record<TransferFormField, string>>;
+    };
 export type TransactionActionResult =
   | { ok: true; message: string }
   | { ok: false; message: string };
@@ -87,6 +144,7 @@ export function isValidIsoDate(s: string): boolean {
 
 export const isoDateSchema = z.string().refine(isValidIsoDate, { error: "Fecha inválida." });
 export const transactionIdSchema = z.uuid({ error: "Movimiento inválido." });
+export const transferGroupIdSchema = z.uuid({ error: "Transferencia inválida." });
 
 export function encodeCursor(c: TransactionCursor): string {
   return `${c.occurredAt}_${c.id}`;

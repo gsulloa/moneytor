@@ -1,5 +1,6 @@
 import "server-only";
-import { and, desc, eq, gte, inArray, lte, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lte, ne, sql, type SQL } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { getDb } from "../db";
 import {
   accounts,
@@ -7,6 +8,7 @@ import {
   transactions,
   type CategoryKind,
   type TransactionType,
+  type TransferDirection,
 } from "../db/schema";
 import type { CategoryKindValue } from "../lib/categories";
 import { isCurrencyCode, type CurrencyCode } from "../lib/money";
@@ -18,6 +20,7 @@ import {
   type TransactionInput,
   type TransactionListItem,
   type TransactionTypeValue,
+  type TransferDirectionValue,
 } from "../lib/transactions";
 import { getAccountQuery } from "./accounts";
 
@@ -28,13 +31,16 @@ const kindsInSync: Same<CategoryKind, EntryType> = true;
 const txTypesInSync: Same<TransactionType, TransactionTypeValue> = true;
 void entryTypesInSync;
 void kindsInSync;
+const directionsInSync: Same<TransferDirection, TransferDirectionValue> = true;
 void txTypesInSync;
+void directionsInSync;
 
 /*
  * Escrituras atómicas en UNA sentencia (el driver neon-http no tiene transacciones
  * interactivas): `INSERT ... SELECT ... FOR SHARE OF accounts, categories` y
  * `WITH refs AS (... FOR SHARE) UPDATE ... FROM refs`, con todas las validaciones
  * (ownership, moneda, kind, archivadas) en el WHERE.
+ * Las transferencias se escriben en `./transfers.ts`.
  *
  * Carreras con MT-4/MT-5 (READ COMMITTED):
  * - Borrar categoría/cuenta en paralelo: seguro (FOR SHARE choca con el DELETE).
@@ -70,6 +76,12 @@ export function listTransactionsQuery(
   if (filters.categoryId) conds.push(eq(transactions.categoryId, filters.categoryId));
   if (filters.from) conds.push(gte(transactions.occurredAt, filters.from));
   if (filters.to) conds.push(lte(transactions.occurredAt, filters.to));
+  // Una fila por transferencia: sin filtro de cuenta solo se muestra la pata de salida.
+  if (!filters.accountId) {
+    conds.push(sql`(${transactions.type} <> 'transfer' or ${transactions.transferDirection} = 'out')`);
+  }
+  const cp = alias(transactions, "cp");
+  const cpa = alias(accounts, "cpa");
   if (cursor) {
     conds.push(
       sql`(${transactions.occurredAt}, ${transactions.id}) < (${cursor.occurredAt}::date, ${cursor.id}::uuid)`,
@@ -92,7 +104,13 @@ export function listTransactionsQuery(
       categoryColor: categories.color,
       categoryIcon: categories.icon,
       categoryArchivedAt: categories.archivedAt,
-      counterpartAccountName: sql<string | null>`(select a2.name from transactions t2 join accounts a2 on a2.id = t2.account_id where t2.transfer_group_id = ${transactions.transferGroupId} and t2.id <> ${transactions.id} and t2.user_id = ${userId} limit 1)`,
+      transferGroupId: transactions.transferGroupId,
+      transferDirection: transactions.transferDirection,
+      cpAmountMinor: cp.amountMinor,
+      cpAccountId: cpa.id,
+      cpAccountName: cpa.name,
+      cpAccountCurrency: cpa.currency,
+      cpAccountArchivedAt: cpa.archivedAt,
     })
     .from(transactions)
     .innerJoin(accounts, and(eq(accounts.id, transactions.accountId), eq(accounts.userId, userId)))
@@ -100,6 +118,15 @@ export function listTransactionsQuery(
       categories,
       and(eq(categories.id, transactions.categoryId), eq(categories.userId, userId)),
     )
+    .leftJoin(
+      cp,
+      and(
+        eq(cp.transferGroupId, transactions.transferGroupId),
+        ne(cp.id, transactions.id),
+        eq(cp.userId, userId),
+      ),
+    )
+    .leftJoin(cpa, and(eq(cpa.id, cp.accountId), eq(cpa.userId, userId)))
     .where(and(...conds))
     .orderBy(desc(transactions.occurredAt), desc(transactions.id))
     .limit(limit);
@@ -135,7 +162,18 @@ export async function listTransactions(
           archived: r.categoryArchivedAt !== null,
         }
       : null,
-    counterpartAccountName: r.counterpartAccountName,
+    transferGroupId: r.transferGroupId,
+    transferDirection: r.transferDirection as TransferDirectionValue | null,
+    counterpart:
+      r.type === "transfer" && r.cpAccountId && r.cpAmountMinor !== null
+        ? {
+            accountId: r.cpAccountId,
+            accountName: r.cpAccountName ?? "",
+            currency: r.cpAccountCurrency as CurrencyCode,
+            archived: r.cpAccountArchivedAt !== null,
+            amountMinor: r.cpAmountMinor,
+          }
+        : null,
   }));
   const last = page[page.length - 1];
   const nextCursor = hasMore && last ? { occurredAt: last.occurredAt, id: last.id } : null;

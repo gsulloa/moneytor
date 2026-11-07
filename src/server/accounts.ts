@@ -38,8 +38,9 @@ export function listAccountsQuery(userId: string) {
       accountId: transactions.accountId,
       delta: sql<string>`sum(case when ${transactions.type} = 'income' then ${transactions.amountMinor}
                                   when ${transactions.type} = 'expense' then -${transactions.amountMinor}
+                                  when ${transactions.type} = 'transfer' and ${transactions.transferDirection} = 'in' then ${transactions.amountMinor}
+                                  when ${transactions.type} = 'transfer' and ${transactions.transferDirection} = 'out' then -${transactions.amountMinor}
                                   else 0 end)`.as("delta"),
-      // TODO(MT-7): reemplazar `else 0` por el signo de las filas transfer.
       txCount: sql<number>`count(*)::int`.as("tx_count"),
     })
     .from(transactions)
