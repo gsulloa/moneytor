@@ -1,1 +1,37 @@
 # moneytor
+
+Aplicación web personal para controlar gastos: ingresos, gastos, varias cuentas (bancos, tarjetas, efectivo), transferencias entre ellas, categorías y presupuesto semanal o mensual por categoría. Login con Google; cada usuario ve solo sus datos.
+
+## Stack
+
+- Next.js 16 (App Router, `src/`, Turbopack), React 19, TypeScript, Node 24
+- Tailwind CSS 4 y shadcn/ui
+- Neon Postgres + Drizzle ORM (driver HTTP) y zod
+- Neon Auth (Google), se agrega en una unidad posterior
+- Deploy en Vercel Hobby
+
+Más detalle, límites de la capa gratuita y modelo de datos en [`docs/architecture.md`](docs/architecture.md).
+
+## Puesta en marcha
+
+```bash
+nvm use                      # Node 24
+pnpm install
+cp .env.example .env.local   # o bien: vercel env pull .env.local
+pnpm dev                     # http://localhost:3000
+```
+
+Con el proyecto enlazado a Vercel, `vercel env pull .env.local` trae `DATABASE_URL` y `DATABASE_URL_UNPOOLED`. Sin base de datos la landing igual funciona y `pnpm build` pasa.
+
+## Scripts
+
+| Script | Descripción |
+|---|---|
+| `pnpm dev` | Servidor de desarrollo |
+| `pnpm build` / `pnpm start` | Build y servidor de producción |
+| `pnpm lint` | ESLint |
+| `pnpm typecheck` | `tsc --noEmit` |
+| `pnpm check` | lint + typecheck + build |
+| `pnpm db:generate` | Genera migraciones SQL con drizzle-kit |
+| `pnpm db:migrate` | Aplica las migraciones (usa `DATABASE_URL_UNPOOLED`) |
+| `pnpm db:studio` | Drizzle Studio |
