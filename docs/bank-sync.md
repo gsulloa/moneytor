@@ -153,7 +153,75 @@ El contrato está en `scripts/bank-sync/core/provider.ts`.
 ## Banco Falabella
 
 <!-- sección de BS-2 -->
-_Pendiente: BS-2 (#30)._
+Cubre la **cuenta corriente o vista (CLP)** y las **tarjetas CMR (CLP)**. El sitio cifra sus APIs,
+así que el proveedor abre el navegador (Playwright) y lee lo que muestra la pantalla. No cubre la
+porción internacional en USD, inversiones, créditos ni seguros. Es de solo lectura: nunca transfiere
+ni paga (no hace clic en "Transferir", "Pagar", "Avances y Créditos" ni "Cerrar sesión").
+
+```bash
+pnpm bank-sync falabella --email tu@email.com [--rut 12345678-9] [--password …]
+```
+
+| Parámetro | Variable | Descripción |
+|---|---|---|
+| `--rut` | `FALABELLA_RUT` | RUT del titular, con o sin puntos y guion. Se valida el dígito verificador antes de abrir el navegador. |
+| `--password` | `FALABELLA_PASSWORD` | Clave internet (secreto; se pide oculta si falta). |
+
+Requisito: `pnpm exec playwright install chromium` (una vez).
+
+### Primera corrida real (dry-run)
+
+Un solo login, con `--link` incluido:
+
+```bash
+pnpm exec playwright install chromium    # una vez
+export FALABELLA_RUT=12345678-9           # o pásalo con --rut
+pnpm bank-sync falabella --email tu@email.com --headful --link --capture .bank-sync/captures --from 2026-10-01
+```
+
+La clave se pide oculta. `--link` guarda los enlaces de cuentas aunque no haya `--commit`. Revisa la
+tabla; si algo se ve mal, comparte las capturas sanitizadas de `.bank-sync/captures/falabella-<fecha>/`
+(revísalas antes). Recién después corre con `--commit`.
+
+### Segundo factor, captcha y errores de acceso
+
+- Sin `--headful`, si el banco pide segundo factor o captcha, termina con un mensaje que pide
+  `--headful`. Con `--headful` espera hasta 3 minutos a que lo completes en el navegador.
+- RUT o clave inválidos, o clave bloqueada: mensaje claro y **sin reintentos** (máximo 1 intento de
+  login por corrida, para no bloquear la clave).
+
+### Cómo se leen los movimientos
+
+- **Cuenta corriente:** mes a mes (`MM/YYYY` y "Mes en curso"; el sitio solo muestra 12 meses atrás).
+- **CMR:** "Últimos movimientos" más las facturaciones que cubren el rango.
+- Los pagos a la tarjeta (montos negativos) entran como ingreso en la CMR; el motor los empareja
+  como transferencia con "Transf para Pago Tarjeta CMR" de la cuenta corriente.
+- Las compras en cuotas se registran completas en la fecha de compra (D6); las cuotas siguientes se omiten.
+- Las compras del adicional llevan "(ADICIONAL)" en la glosa.
+- Los pendientes de confirmación solo entran con `--include-pending` (con la fecha de hoy; pueden
+  duplicarse cuando el banco los confirme).
+
+### Identificadores
+
+El banco no entrega ids: se usa un hash estable. Cuenta: fecha y hora, monto, glosa y saldo. CMR:
+fecha, glosa, monto total, número de cuotas, persona e índice entre iguales del día.
+
+### Privacidad
+
+RUT, número de cuenta y nombres en glosas de transferencias ("Transf. de …", incluso de terceros) se
+enmascaran en logs, tabla y capturas; la base guarda la glosa completa.
+
+### Si el banco cambia la página
+
+Los selectores están en `scripts/bank-sync/providers/falabella/selectors.ts` (y los scripts de
+página en `dom-scripts.ts`). Regenera las fixtures con `--capture` (ver `fixtures/SOURCE.md`).
+
+### Errores frecuentes
+
+- "El botón Ingresar no se habilitó": revisa el formato del RUT.
+- "No se pudo confirmar el ingreso": corre con `--headful --capture .bank-sync/captures`.
+- "Falta Chromium para Playwright": `pnpm exec playwright install chromium`.
+- "Banco Falabella solo muestra 12 meses": el rango pedido es más antiguo que lo que expone el sitio.
 
 ## Banco de Chile
 
