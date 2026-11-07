@@ -69,7 +69,7 @@ El schema real está en `src/db/schema.ts` (migraciones en `drizzle/`). Cada cue
 - Montos `bigint` en unidades menores (`number` en TS, por lo tanto `sum()` debe castearse).
 - Fechas `date` como `"YYYY-MM-DD"`.
 - `currency char(3)` con check `^[A-Z]{3}$`.
-- Enums Postgres: `account_type`, `category_kind`, `transaction_type`, `budget_period`.
+- Enums Postgres: `account_type`, `category_kind`, `transaction_type`, `transfer_direction`, `budget_period`.
 
 ### `accounts`
 `id`, `user_id`, `name`, `type` (`bank` | `credit_card` | `cash` | `wallet` | `other`), `currency` (ISO-4217, check `^[A-Z]{3}$`), `initial_balance_minor` (bigint, default 0, puede ser negativo), `archived_at`, `created_at`, `updated_at`.
@@ -84,20 +84,21 @@ Set por defecto: `listCategories(userId)` (`src/server/categories.ts`) lo siembr
 Eliminar solo borra categorías sin movimientos ni presupuestos; si tienen uso se archivan. El `kind` no se puede cambiar si la categoría tiene uso.
 
 ### `transactions`
-`id`, `user_id`, `account_id` (`on delete no action`), `category_id` (nullable, `on delete no action`), `type` (`income` | `expense` | `transfer`), `amount_minor` (bigint, check > 0), `occurred_at` (date), `note`, `transfer_group_id` (nullable), `created_at`, `updated_at`.
+`id`, `user_id`, `account_id` (`on delete no action`), `category_id` (nullable, `on delete no action`), `type` (`income` | `expense` | `transfer`), `amount_minor` (bigint, check > 0), `occurred_at` (date), `note`, `transfer_group_id` (nullable), `transfer_direction` (nullable, enum `transfer_direction`: `out` | `in`), `created_at`, `updated_at`.
 
-Check `transactions_transfer_consistency`: una `transfer` debe tener `transfer_group_id` y no tener `category_id`; un `income`/`expense` no puede tener `transfer_group_id`.
+Check `transactions_transfer_consistency`: una `transfer` debe tener `transfer_group_id` y `transfer_direction` y no tener `category_id`; un `income`/`expense` no puede tener `transfer_group_id` ni `transfer_direction`.
 
-Una transferencia son dos filas enlazadas por `transfer_group_id`, cada una con el monto en la moneda de su cuenta, lo que permite transferencias entre monedas.
+Una transferencia son dos filas `transfer` con el mismo `transfer_group_id`: la de la cuenta origen con `transfer_direction = 'out'` y la de destino con `'in'`, cada una con `amount_minor > 0` en la moneda de su cuenta (misma moneda ⇒ montos iguales, exigido al escribir; monedas distintas ⇒ pueden diferir). Se eligió una columna explícita en vez de montos con signo (el check `> 0` y MT-6/MT-8 asumen montos positivos) o de una convención implícita (no validable por la DB).
 
 ### `budgets`
 `id`, `user_id`, `category_id` (`on delete no action`), `period` (`weekly` | `monthly`), `amount_minor` (bigint, check > 0), `currency` (check `^[A-Z]{3}$`), `starts_on`, `created_at`, `updated_at`. El progreso se calcula al leer. Índice único `budgets_user_category_period_currency_uq` sobre `(user_id, category_id, period, currency)` (migración `0002`): se permite semanal y mensual para la misma categoría, o la misma categoría en dos monedas. Los presupuestos se **borran** (sin archivado; nada los referencia). `starts_on` es el día de creación en `APP_TIME_ZONE`: el presupuesto aparece en todo periodo cuyo fin sea `>= starts_on` y el primer periodo cuenta completo.
 
 ### Reglas
 - El saldo se calcula, no se guarda: `initial_balance_minor + Σ movimientos`.
+- Los totales de ingresos/gastos (resúmenes, presupuestos, dashboard) filtran `type in ('income','expense')`; las transferencias solo afectan saldos.
 - Toda tabla lleva `user_id` y toda consulta filtra por el `userId` de la sesión.
 - Cuentas y categorías se archivan con `archived_at`; una categoría sin uso se puede eliminar.
-- Índices: en `transactions` `(user_id, occurred_at)`, `(user_id, account_id)` y `(transfer_group_id)`; en `categories` el único `(user_id, kind, lower(name))`; en `budgets` el único `(user_id, category_id, period, currency)`.
+- Índices: en `transactions` `(user_id, occurred_at)`, `(user_id, account_id)` y el único `(transfer_group_id, transfer_direction)` (a lo sumo una salida y una entrada por grupo; la columna líder sirve para buscar el par); en `categories` el único `(user_id, kind, lower(name))`; en `budgets` el único `(user_id, category_id, period, currency)`.
 - La tabla `neon_auth.user` se declara en `src/db/neon-auth.ts`, fuera del schema que lee drizzle-kit, para que las migraciones no la creen. `db:migrate` requiere Neon Auth habilitado en la rama.
 
 ## Montos y monedas
@@ -106,14 +107,15 @@ Una transferencia son dos filas enlazadas por `transfer_group_id`, cada una con 
 - El exponente sale de una tabla fija ISO-4217, no de `Intl`: define lo almacenado, y ICU del runtime puede discrepar (COP=0 en ICU, 2 en ISO).
 - Entrada es-CL: coma decimal, puntos de miles bien agrupados, punto decimal solo con 1-2 dígitos; `-` solo donde se permita (p. ej. saldo inicial).
 - `formatMoney` formatea con `es-CL`; sin aritmética float (strings + `BigInt`).
-- Saldo de cuenta = inicial + ingresos − gastos, en una sola consulta SQL (`listAccountsQuery` en `src/server/accounts.ts`). Las transferencias suman 0 hasta MT-7.
+- Saldo de cuenta = inicial + ingresos − gastos − transferencias `out` + transferencias `in`, en una sola consulta SQL (`listAccountsQuery` en `src/server/accounts.ts`).
 
 ## Movimientos
 
 - **Listado**: paginación por cursor `(occurred_at, id)` de 50 filas (se piden 51 para saber si hay más), orden `occurred_at desc, id desc`, sin `COUNT`. El cursor viaja en la URL como `cursor=YYYY-MM-DD_<uuid>` y se valida con zod al leer (inválido ⇒ primera página). Filtros por search params (`account`, `category`, `from`, `to`, inclusivos). Usa el índice `(user_id, occurred_at)` más un `Incremental Sort` para el desempate por `id`; no hace falta migración.
 - **Escrituras de una sola sentencia** (el driver neon-http no tiene transacciones interactivas): crear es `INSERT ... SELECT ... FOR SHARE OF accounts, categories` y editar es `WITH refs AS (... FOR SHARE) UPDATE ... FROM refs`. Las validaciones (cuenta y categoría del usuario, moneda de la cuenta, `kind` de la categoría igual al tipo, no archivadas) van en el `WHERE`; si devuelve 0 filas se hace una lectura de diagnóstico solo para dar un mensaje específico. En edición se permite mantener la cuenta/categoría archivada actual, pero no cambiar a una archivada.
 - **Carreras con cuentas y categorías** (READ COMMITTED): borrar en paralelo es seguro (`FOR SHARE` choca con el `DELETE`); un cambio de `kind`, archivado o moneda que llega primero también (el `FOR SHARE` espera y re-evalúa el `WHERE` ⇒ 0 filas). Queda una ventana residual aceptada: si el `INSERT` toma el lock primero y el `UPDATE` de la categoría/cuenta arranca durante esa sentencia, su `NOT EXISTS` no ve el movimiento sin confirmar y puede cambiar `kind` o moneda igual. Cerrarla requiere `SERIALIZABLE` o una transacción interactiva.
-- Solo se crean, editan y borran `income` y `expense`. Las transferencias se listan en solo lectura hasta MT-7.
+- **Transferencias**: escrituras de una sola sentencia (`WITH refs AS (… accounts src, accounts dst … FOR SHARE OF src, dst) INSERT … SELECT … CROSS JOIN (VALUES ('out'), ('in'))`; `UPDATE … FROM refs` sobre ambas patas; `DELETE … WHERE transfer_group_id AND user_id`). No se usa `db.batch`: un segundo `INSERT … SELECT` sin filas no falla y dejaría una pata huérfana, mientras que con una sentencia las validaciones condicionan ambas patas y cualquier fallo revierte todo. El par se localiza por `transfer_group_id` + `user_id`; el `transfer_group_id` lo genera el servidor. Listado: una fila por transferencia (la pata `out` sin filtro de cuenta; con filtro de cuenta, la pata de esa cuenta), con el cursor sin cambios.
+- Ingresos/gastos se editan con el form de movimiento; transferencias con su propio form.
 
 ## Presupuestos
 
