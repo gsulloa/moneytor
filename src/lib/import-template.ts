@@ -1,7 +1,12 @@
 // Definición pura de la plantilla de importación (hojas xlsx + CSV). La hoja "Instrucciones" y la
 // validación comparten esta fuente (IMPORT_COLUMN_DOCS / IMPORT_HEADERS). Sin imports de librerías
 // de Excel: los tipos son estructurales y compatibles con `write-excel-file`.
-import { IMPORT_FIELDS_ORDER, IMPORT_HEADERS, IMPORT_MAX_ROWS } from "./import.ts";
+import {
+  IMPORT_FIELDS_ORDER,
+  IMPORT_HEADERS,
+  IMPORT_MAX_ROWS,
+  NOTE_HEADER_ALIASES,
+} from "./import.ts";
 
 export const TEMPLATE_FILE_BASENAME = "plantilla-movimientos";
 
@@ -57,7 +62,7 @@ export const IMPORT_COLUMN_DOCS: { column: string; required: string; rules: stri
   {
     column: "Nota",
     required: "No",
-    rules: "Texto libre, hasta 500 caracteres.",
+    rules: `Texto libre, hasta 500 caracteres. También se acepta el encabezado ${NOTE_HEADER_ALIASES.join(", ")} (sin distinguir mayúsculas ni tildes).`,
     example: "Supermercado",
   },
 ];

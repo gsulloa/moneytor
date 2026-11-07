@@ -57,6 +57,18 @@ export const IMPORT_FIELDS_ORDER: ImportField[] = [
 ];
 export const REQUIRED_HEADER_FIELDS: ImportField[] = ["date", "type", "account", "amount"];
 
+/** Encabezados alternativos aceptados para la columna «Nota» (pasan por normalizeLabel). */
+export const NOTE_HEADER_ALIASES: readonly string[] = [
+  "Notas",
+  "Descripción",
+  "Glosa",
+  "Detalle",
+  "Comentario",
+  "Comentarios",
+  "Observación",
+  "Observaciones",
+];
+
 export type ImportType = "income" | "expense" | "transfer";
 export const IMPORT_TYPE_LABELS: Record<ImportType, string> = {
   income: "Ingreso",
@@ -108,8 +120,13 @@ export function normalizeLabel(s: string): string {
     .trim();
 }
 
-const HEADER_ALIASES: Record<string, ImportField> = Object.fromEntries(
-  IMPORT_FIELDS_ORDER.map((f) => [normalizeLabel(IMPORT_HEADERS[f]), f]),
+const HEADER_ALIASES: Record<string, ImportField> = Object.fromEntries([
+  ...IMPORT_FIELDS_ORDER.map((f) => [normalizeLabel(IMPORT_HEADERS[f]), f] as const),
+  ...NOTE_HEADER_ALIASES.map((a) => [normalizeLabel(a), "note"] as const),
+]);
+
+const CANONICAL_LABELS = new Set(
+  IMPORT_FIELDS_ORDER.map((f) => normalizeLabel(IMPORT_HEADERS[f])),
 );
 
 function pad(n: number, len: number): string {
@@ -145,21 +162,40 @@ export function parseImportMatrix(matrix: CellValue[][]): ParsedImportFile {
     return out;
   }
   const header = matrix[0];
-  const columnOf = new Map<number, ImportField>();
-  const mapped = new Set<ImportField>();
+  const chosen = new Map<ImportField, { idx: number; label: string; text: string }>();
+  const seenLabels = new Set<string>();
+  const ignored: { idx: number; text: string }[] = [];
   header.forEach((cell, idx) => {
     const text = cellText(cell);
     if (text === "") return;
-    const field = HEADER_ALIASES[normalizeLabel(text)];
+    const label = normalizeLabel(text);
+    const field = HEADER_ALIASES[label];
     if (!field) {
-      out.ignoredColumns.push(text);
-    } else if (mapped.has(field)) {
+      ignored.push({ idx, text });
+      return;
+    }
+    if (seenLabels.has(label)) {
       out.fileErrors.push(`La columna «${text}» está repetida.`);
+      return;
+    }
+    seenLabels.add(label);
+    const prev = chosen.get(field);
+    if (!prev) {
+      chosen.set(field, { idx, label, text });
+    } else if (CANONICAL_LABELS.has(label)) {
+      ignored.push({ idx: prev.idx, text: prev.text });
+      chosen.set(field, { idx, label, text });
     } else {
-      mapped.add(field);
-      columnOf.set(idx, field);
+      ignored.push({ idx, text });
     }
   });
+  out.ignoredColumns = ignored.sort((x, y) => x.idx - y.idx).map((x) => x.text);
+  const columnOf = new Map<number, ImportField>();
+  const mapped = new Set<ImportField>();
+  for (const [field, c] of chosen) {
+    columnOf.set(c.idx, field);
+    mapped.add(field);
+  }
   for (const f of REQUIRED_HEADER_FIELDS) {
     if (!mapped.has(f)) out.fileErrors.push(`Falta la columna «${IMPORT_HEADERS[f]}».`);
   }
@@ -469,6 +505,7 @@ export type ImportRowDisplay = {
   toAccount: string;
   category: string;
   amount: string;
+  note: string;
 };
 export type NormalizedRow = {
   line: number;
@@ -569,6 +606,7 @@ export function normalizeRawRow(raw: RawImportRow, accounts: ImportAccountRef[])
         toAccount: toAccountName,
         category: categoryName,
         amount: cellText(c.amount),
+        note: noteText,
       },
     };
   }
@@ -601,6 +639,7 @@ export function normalizeRawRow(raw: RawImportRow, accounts: ImportAccountRef[])
       toAccount: toAccount?.name ?? "",
       category: payload.category ?? "",
       amount: amountLabel,
+      note: payload.note ?? "",
     },
   };
 }

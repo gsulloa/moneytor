@@ -1,5 +1,6 @@
 "use client";
 
+import { TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState, useTransition } from "react";
 import { toast } from "sonner";
@@ -206,8 +207,12 @@ export function ImportWizard({
               Archivo: <span className="font-medium text-foreground">{fileName}</span>
             </p>
             {ignoredColumns.length > 0 ? (
-              <p className="text-sm text-amber-700 dark:text-amber-500">
-                Se ignorarán las columnas: {ignoredColumns.join(", ")}.
+              <p
+                role="status"
+                className="flex items-start gap-2 text-sm text-amber-700 dark:text-amber-500"
+              >
+                <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                <span>Estas columnas no se importarán: {ignoredColumns.join(", ")}.</span>
               </p>
             ) : null}
             <div className="flex flex-col gap-2">
