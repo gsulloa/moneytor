@@ -1,0 +1,473 @@
+// Motor de decisión de bank-sync. Puro y determinista: no toca la base ni el banco.
+// Precedencia por movimiento (la primera regla que aplica decide):
+//   0 validación → review · 1 pendiente → skip:pending · 2 cuota > 1 → skip:installment ·
+//   3 ya existe → skip:existing · 4 calza con uno sin enlazar → link:existing ·
+//   5 transferencia dentro del lote → transfer · 6 contraparte suelta en la base → review ·
+//   7 resto → create.
+import { formatIsoDmy } from "../../../src/lib/import.ts";
+import { rangeDays } from "../../../src/lib/periods.ts";
+import { TRANSACTION_NOTE_MAX, isValidIsoDate } from "../../../src/lib/transactions.ts";
+import type { CategoryDecision } from "./categorize.ts";
+import type { DateRange, ExternalAccount, ExternalMovement } from "./provider.ts";
+import { hasTransferHint } from "./text.ts";
+
+export const MATCH_WINDOW_DAYS = 3;
+
+export type LinkedAccount = {
+  externalRef: string;
+  accountId: string;
+  accountName: string;
+  currency: string;
+  external: ExternalAccount;
+};
+export type ExistingTx = {
+  id: string;
+  accountId: string;
+  accountName: string;
+  accountCurrency: string;
+  type: "income" | "expense" | "transfer";
+  transferDirection: "out" | "in" | null;
+  amountMinor: number;
+  occurredAt: string;
+  externalId: string | null;
+};
+export type SyncItem = {
+  account: LinkedAccount;
+  movement: ExternalMovement;
+  /** Number(movement.amountMinor) ya validado; 0 si es inválido. */
+  amountMinor: number;
+};
+export type SyncAction =
+  | { kind: "skip:existing" | "skip:pending" | "skip:installment"; item: SyncItem; reason: string }
+  | { kind: "link:existing"; item: SyncItem; existing: ExistingTx; reason: string }
+  | { kind: "transfer"; out: SyncItem; in: SyncItem; reason: string }
+  | {
+      kind: "create";
+      item: SyncItem;
+      type: "income" | "expense";
+      category: CategoryDecision;
+      note: string | null;
+      reason: string;
+    }
+  | { kind: "review"; item: SyncItem; reason: string };
+export type SyncCounts = {
+  create: number;
+  link: number;
+  transfer: number;
+  skipExisting: number;
+  skipPending: number;
+  skipInstallment: number;
+  review: number;
+};
+export type PlannedCreate = {
+  accountId: string;
+  currency: string;
+  type: "income" | "expense";
+  amountMinor: number;
+  occurredAt: string;
+  note: string | null;
+  externalId: string;
+  category: CategoryDecision;
+};
+export type PlannedLink = {
+  transactionId: string;
+  accountId: string;
+  amountMinor: number;
+  externalId: string;
+};
+export type PlannedTransferLeg = {
+  accountId: string;
+  currency: string;
+  amountMinor: number;
+  externalId: string;
+};
+export type PlannedTransfer = {
+  out: PlannedTransferLeg;
+  in: PlannedTransferLeg;
+  occurredAt: string;
+  note: string | null;
+};
+export type SyncPlan = {
+  actions: SyncAction[];
+  creates: PlannedCreate[];
+  links: PlannedLink[];
+  transfers: PlannedTransfer[];
+  counts: SyncCounts;
+};
+export type PlanInput = {
+  range: DateRange;
+  includePending: boolean;
+  items: { account: LinkedAccount; movement: ExternalMovement }[];
+  /** `${accountId}|${externalId}` */
+  existingExternalKeys: ReadonlySet<string>;
+  /** TODAS las cuentas del usuario, occurred_at en [from-3, to+3]. */
+  windowTxs: ExistingTx[];
+  categorize: (type: "income" | "expense", description: string) => CategoryDecision;
+};
+
+const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
+const ZERO = BigInt(0);
+
+/** Días de diferencia (absoluta) entre dos fechas ISO. */
+export function daysApart(a: string, b: string): number {
+  const [start, end] = a <= b ? [a, b] : [b, a];
+  return rangeDays({ start, end }) - 1;
+}
+
+/** Glosa → nota (con "(N cuotas)" si es una compra en cuotas), recortada; null si queda vacía. */
+export function buildNote(
+  description: string,
+  installments?: { current: number; total: number },
+): string | null {
+  let note = description.trim();
+  if (installments && installments.total > 1) note = `${note} (${installments.total} cuotas)`.trim();
+  if (note.length > TRANSACTION_NOTE_MAX) note = note.slice(0, TRANSACTION_NOTE_MAX).trim();
+  return note === "" ? null : note;
+}
+
+type Entry = { item: SyncItem; order: string };
+
+function typeLabel(t: ExistingTx["type"]): string {
+  return t === "expense" ? "gasto" : t === "income" ? "ingreso" : "transferencia";
+}
+
+function compatible(item: SyncItem, tx: ExistingTx): boolean {
+  if (item.movement.direction === "out") {
+    return tx.type === "expense" || (tx.type === "transfer" && tx.transferDirection === "out");
+  }
+  return tx.type === "income" || (tx.type === "transfer" && tx.transferDirection === "in");
+}
+
+function sortKey(item: SyncItem): string {
+  return `${item.movement.date}\u0000${item.account.accountName}\u0000${item.movement.externalId}\u0000${item.account.accountId}`;
+}
+
+function cmp(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+export function planSync(input: PlanInput): SyncPlan {
+  const { range } = input;
+  const decided = new Map<Entry, SyncAction>();
+
+  const entries: Entry[] = input.items
+    .map(({ account, movement }) => {
+      const amountOk =
+        typeof movement.amountMinor === "bigint" &&
+        movement.amountMinor > ZERO &&
+        movement.amountMinor <= MAX_SAFE;
+      const item: SyncItem = {
+        account,
+        movement,
+        amountMinor: amountOk ? Number(movement.amountMinor) : 0,
+      };
+      return { item, order: sortKey(item) };
+    })
+    .sort((a, b) => cmp(a.order, b.order));
+
+  // Pasos 0-3.
+  let pending: Entry[] = [];
+  const seen = new Set<string>();
+  for (const entry of entries) {
+    const { item } = entry;
+    const m = item.movement;
+    const review = (reason: string) => decided.set(entry, { kind: "review", item, reason });
+    if (item.amountMinor <= 0) {
+      review("Monto inválido");
+      continue;
+    }
+    if (!isValidIsoDate(m.date) || m.date < range.from || m.date > range.to) {
+      review("Fecha fuera del rango pedido");
+      continue;
+    }
+    if (!m.externalId) {
+      review("Movimiento sin identificador");
+      continue;
+    }
+    if (m.direction !== "in" && m.direction !== "out") {
+      review("Dirección inválida");
+      continue;
+    }
+    if (m.status !== "posted" && m.status !== "pending") {
+      review("Estado inválido");
+      continue;
+    }
+    if (m.status === "pending" && !input.includePending) {
+      decided.set(entry, {
+        kind: "skip:pending",
+        item,
+        reason: "Pendiente (usa --include-pending para incluirlo)",
+      });
+      continue;
+    }
+    if (m.installments && m.installments.current > 1) {
+      decided.set(entry, {
+        kind: "skip:installment",
+        item,
+        reason: `Cuota ${m.installments.current}/${m.installments.total}: la compra se registra completa en su fecha`,
+      });
+      continue;
+    }
+    const key = `${item.account.accountId}|${m.externalId}`;
+    if (input.existingExternalKeys.has(key)) {
+      decided.set(entry, { kind: "skip:existing", item, reason: "Ya está en moneytor" });
+      continue;
+    }
+    if (seen.has(key)) {
+      review("Identificador repetido en el lote (revisa el proveedor)");
+      continue;
+    }
+    seen.add(key);
+    pending.push(entry);
+  }
+
+  // Paso 4: enlazar con movimientos existentes sin enlace.
+  const txSorted = [...input.windowTxs].sort(
+    (a, b) => cmp(a.occurredAt, b.occurredAt) || cmp(a.id, b.id),
+  );
+  const candidatesOf = (item: SyncItem): ExistingTx[] =>
+    txSorted.filter(
+      (tx) =>
+        tx.accountId === item.account.accountId &&
+        tx.externalId === null &&
+        tx.amountMinor === item.amountMinor &&
+        daysApart(tx.occurredAt, item.movement.date) <= MATCH_WINDOW_DAYS &&
+        compatible(item, tx),
+    );
+  const claims = new Map<string, Entry[]>();
+  const claimTx = new Map<string, ExistingTx>();
+  const afterLink: Entry[] = [];
+  for (const entry of pending) {
+    const cands = candidatesOf(entry.item);
+    if (cands.length === 0) {
+      afterLink.push(entry);
+    } else if (cands.length > 1) {
+      decided.set(entry, {
+        kind: "review",
+        item: entry.item,
+        reason: `Hay ${cands.length} movimientos sin enlazar que calzan (fechas ${cands
+          .map((c) => formatIsoDmy(c.occurredAt))
+          .join(", ")}); enlázalo a mano o borra el sobrante`,
+      });
+    } else {
+      const tx = cands[0];
+      claimTx.set(tx.id, tx);
+      claims.set(tx.id, [...(claims.get(tx.id) ?? []), entry]);
+    }
+  }
+  const linkedIds = new Set<string>();
+  for (const [txId, claimants] of claims) {
+    const tx = claimTx.get(txId)!;
+    if (claimants.length === 1) {
+      linkedIds.add(txId);
+      decided.set(claimants[0], {
+        kind: "link:existing",
+        item: claimants[0].item,
+        existing: tx,
+        reason: `Coincide con el ${typeLabel(tx.type)} del ${formatIsoDmy(tx.occurredAt)} sin enlazar`,
+      });
+    } else {
+      for (const c of claimants) {
+        decided.set(c, {
+          kind: "review",
+          item: c.item,
+          reason: `Varios movimientos del banco calzan con el mismo movimiento existente del ${formatIsoDmy(tx.occurredAt)}`,
+        });
+      }
+    }
+  }
+  pending = afterLink;
+
+  // Paso 5: transferencias dentro del lote.
+  const hint = (e: Entry) => hasTransferHint(e.item.movement.description);
+  const sameCurrency = (a: Entry, b: Entry) => a.item.account.currency === b.item.account.currency;
+  const baseOk = (a: Entry, b: Entry) =>
+    a.item.account.accountId !== b.item.account.accountId &&
+    daysApart(a.item.movement.date, b.item.movement.date) <= MATCH_WINDOW_DAYS;
+  const strong = (a: Entry, b: Entry) =>
+    baseOk(a, b) &&
+    (a.item.movement.externalId === b.item.movement.externalId ||
+      a.item.movement.counterparty?.accountRef === b.item.account.externalRef ||
+      b.item.movement.counterparty?.accountRef === a.item.account.externalRef) &&
+    (!sameCurrency(a, b) || a.item.amountMinor === b.item.amountMinor);
+  const normal = (a: Entry, b: Entry) =>
+    baseOk(a, b) &&
+    (sameCurrency(a, b)
+      ? a.item.amountMinor === b.item.amountMinor && (hint(a) || hint(b))
+      : hint(a) && hint(b));
+
+  const transferPairs: { out: Entry; in: Entry }[] = [];
+  const matchPass = (pred: (a: Entry, b: Entry) => boolean) => {
+    const outs = pending.filter((e) => e.item.movement.direction === "out");
+    const ins = pending.filter((e) => e.item.movement.direction === "in");
+    const bOf = new Map<Entry, Entry[]>(outs.map((a) => [a, ins.filter((b) => pred(a, b))]));
+    const aOf = new Map<Entry, Entry[]>(ins.map((b) => [b, outs.filter((a) => pred(a, b))]));
+    const taken = new Set<Entry>();
+    for (const a of outs) {
+      const bs = bOf.get(a)!;
+      if (bs.length !== 1) continue;
+      const b = bs[0];
+      if (aOf.get(b)!.length === 1 && aOf.get(b)![0] === a) {
+        transferPairs.push({ out: a, in: b });
+        taken.add(a);
+        taken.add(b);
+      }
+    }
+    pending = pending.filter((e) => !taken.has(e));
+  };
+  matchPass(strong);
+  matchPass(normal);
+  {
+    const pred = (a: Entry, b: Entry) => strong(a, b) || normal(a, b);
+    const outs = pending.filter((e) => e.item.movement.direction === "out");
+    const ins = pending.filter((e) => e.item.movement.direction === "in");
+    const partners = new Map<Entry, Entry[]>();
+    for (const a of outs) partners.set(a, ins.filter((b) => pred(a, b)));
+    for (const b of ins) partners.set(b, outs.filter((a) => pred(a, b)));
+    const ambiguous = new Map<Entry, Entry[]>();
+    for (const [entry, list] of partners) {
+      if (list.length <= 1) continue;
+      ambiguous.set(entry, list);
+      for (const other of list) if (!ambiguous.has(other)) ambiguous.set(other, partners.get(other)!);
+    }
+    for (const [entry, others] of ambiguous) {
+      decided.set(entry, {
+        kind: "review",
+        item: entry.item,
+        reason: `Varias posibles contrapartes de transferencia: ${others
+          .map((o) => `«${o.item.account.accountName}» ${formatIsoDmy(o.item.movement.date)}`)
+          .join(", ")}`,
+      });
+    }
+    pending = pending.filter((e) => !ambiguous.has(e));
+  }
+  for (const pair of transferPairs) {
+    decided.set(pair.out, {
+      kind: "transfer",
+      out: pair.out.item,
+      in: pair.in.item,
+      reason: `Pago o traspaso entre tus cuentas «${pair.out.item.account.accountName}» → «${pair.in.item.account.accountName}»`,
+    });
+  }
+
+  // Paso 6: contraparte suelta ya existente en otra cuenta.
+  const afterLoose: Entry[] = [];
+  for (const entry of pending) {
+    const { item } = entry;
+    if (hint(entry)) {
+      const wantedType = item.movement.direction === "out" ? "income" : "expense";
+      const other = txSorted.find(
+        (tx) =>
+          tx.type === wantedType &&
+          tx.accountId !== item.account.accountId &&
+          tx.accountCurrency === item.account.currency &&
+          tx.amountMinor === item.amountMinor &&
+          daysApart(tx.occurredAt, item.movement.date) <= MATCH_WINDOW_DAYS &&
+          !linkedIds.has(tx.id),
+      );
+      if (other) {
+        decided.set(entry, {
+          kind: "review",
+          item,
+          reason: `La otra pata parece ser el ${typeLabel(other.type)} del ${formatIsoDmy(other.occurredAt)} en «${other.accountName}»; conviértelo en transferencia en la app (no se modificó).`,
+        });
+        continue;
+      }
+    }
+    afterLoose.push(entry);
+  }
+
+  // Paso 7: crear.
+  for (const entry of afterLoose) {
+    const { item } = entry;
+    const type = item.movement.direction === "out" ? "expense" : "income";
+    const category = input.categorize(type, item.movement.description);
+    decided.set(entry, {
+      kind: "create",
+      item,
+      type,
+      category,
+      note: buildNote(item.movement.description, item.movement.installments),
+      reason: `Nuevo · categoría «${category.name}» (${category.via})`,
+    });
+  }
+
+  // Paso 8: salida.
+  const dateOf = (a: SyncAction) =>
+    a.kind === "transfer" ? a.out.movement.date : a.item.movement.date;
+  const orderOf = (a: SyncAction) => sortKey(a.kind === "transfer" ? a.out : a.item);
+  const actions = [...decided.values()].sort(
+    (a, b) => cmp(dateOf(a), dateOf(b)) || cmp(orderOf(a), orderOf(b)),
+  );
+
+  const counts: SyncCounts = {
+    create: 0,
+    link: 0,
+    transfer: 0,
+    skipExisting: 0,
+    skipPending: 0,
+    skipInstallment: 0,
+    review: 0,
+  };
+  const creates: PlannedCreate[] = [];
+  const links: PlannedLink[] = [];
+  const transfers: PlannedTransfer[] = [];
+  for (const a of actions) {
+    switch (a.kind) {
+      case "create":
+        counts.create++;
+        creates.push({
+          accountId: a.item.account.accountId,
+          currency: a.item.account.currency,
+          type: a.type,
+          amountMinor: a.item.amountMinor,
+          occurredAt: a.item.movement.date,
+          note: a.note,
+          externalId: a.item.movement.externalId,
+          category: a.category,
+        });
+        break;
+      case "link:existing":
+        counts.link++;
+        links.push({
+          transactionId: a.existing.id,
+          accountId: a.item.account.accountId,
+          amountMinor: a.item.amountMinor,
+          externalId: a.item.movement.externalId,
+        });
+        break;
+      case "transfer":
+        counts.transfer++;
+        transfers.push({
+          out: {
+            accountId: a.out.account.accountId,
+            currency: a.out.account.currency,
+            amountMinor: a.out.amountMinor,
+            externalId: a.out.movement.externalId,
+          },
+          in: {
+            accountId: a.in.account.accountId,
+            currency: a.in.account.currency,
+            amountMinor: a.in.amountMinor,
+            externalId: a.in.movement.externalId,
+          },
+          occurredAt: a.out.movement.date,
+          note: buildNote(a.out.movement.description),
+        });
+        break;
+      case "skip:existing":
+        counts.skipExisting++;
+        break;
+      case "skip:pending":
+        counts.skipPending++;
+        break;
+      case "skip:installment":
+        counts.skipInstallment++;
+        break;
+      case "review":
+        counts.review++;
+        break;
+    }
+  }
+  return { actions, creates, links, transfers, counts };
+}

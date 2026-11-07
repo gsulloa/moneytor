@@ -1,0 +1,235 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { planSync } from "./engine.ts";
+import type { ExistingTx, LinkedAccount, PlanInput } from "./engine.ts";
+import type { ExternalMovement } from "./provider.ts";
+
+const RANGE = { from: "2025-08-01", to: "2025-09-05" };
+
+function acc(id: string, currency = "CLP", name = `Cuenta ${id}`): LinkedAccount {
+  return {
+    externalRef: `ref-${id}`,
+    accountId: id,
+    accountName: name,
+    currency,
+    external: { ref: `ref-${id}`, name, kind: "checking", currency },
+  };
+}
+const A = acc("A");
+const B = acc("B");
+
+let seq = 0;
+function mv(over: Partial<ExternalMovement> = {}): ExternalMovement {
+  seq++;
+  return {
+    externalId: `m${seq}`,
+    date: "2025-08-20",
+    amountMinor: BigInt(10000),
+    direction: "out",
+    description: "COMPRA X",
+    status: "posted",
+    ...over,
+  };
+}
+function tx(over: Partial<ExistingTx> = {}): ExistingTx {
+  seq++;
+  return {
+    id: `t${seq}`,
+    accountId: "A",
+    accountName: "Cuenta A",
+    accountCurrency: "CLP",
+    type: "expense",
+    transferDirection: null,
+    amountMinor: 10000,
+    occurredAt: "2025-08-20",
+    externalId: null,
+    ...over,
+  };
+}
+function plan(
+  items: { account: LinkedAccount; movement: ExternalMovement }[],
+  over: Partial<PlanInput> = {},
+) {
+  return planSync({
+    range: RANGE,
+    includePending: false,
+    items,
+    existingExternalKeys: new Set(),
+    windowTxs: [],
+    categorize: () => ({ via: "respaldo", categoryId: null, name: "Por categorizar" }),
+    ...over,
+  });
+}
+const kinds = (p: ReturnType<typeof plan>) => p.actions.map((a) => a.kind);
+
+test("pendiente se omite; con includePending se crea", () => {
+  const items = [{ account: A, movement: mv({ status: "pending" }) }];
+  assert.deepEqual(kinds(plan(items)), ["skip:pending"]);
+  assert.deepEqual(kinds(plan(items, { includePending: true })), ["create"]);
+});
+
+test("cuotas: 2/6 se omite; 1/6 crea con nota (6 cuotas)", () => {
+  const p = plan([
+    { account: A, movement: mv({ installments: { current: 2, total: 6 } }) },
+    { account: A, movement: mv({ description: "COMPRA", installments: { current: 1, total: 6 } }) },
+  ]);
+  assert.deepEqual(kinds(p).sort(), ["create", "skip:installment"]);
+  assert.equal(p.creates[0].note, "COMPRA (6 cuotas)");
+});
+
+test("clave existente se omite; el mismo externalId en otra cuenta no", () => {
+  const p = plan(
+    [
+      { account: A, movement: mv({ externalId: "x" }) },
+      { account: B, movement: mv({ externalId: "x" }) },
+    ],
+    { existingExternalKeys: new Set(["A|x"]) },
+  );
+  const byAcc = Object.fromEntries(p.actions.map((a) => [(a as { item: { account: LinkedAccount } }).item.account.accountId, a.kind]));
+  assert.deepEqual(byAcc, { A: "skip:existing", B: "create" });
+});
+
+test("duplicado dentro del lote: el segundo va a review", () => {
+  const p = plan([
+    { account: A, movement: mv({ externalId: "dup", date: "2025-08-10" }) },
+    { account: A, movement: mv({ externalId: "dup", date: "2025-08-11" }) },
+  ]);
+  assert.deepEqual(kinds(p), ["create", "review"]);
+});
+
+test("link: ventana de 3 días, ambigüedad y compatibilidad", () => {
+  const m = (date: string) => [{ account: A, movement: mv({ date }) }];
+  assert.deepEqual(kinds(plan(m("2025-08-23"), { windowTxs: [tx()] })), ["link:existing"]);
+  assert.deepEqual(kinds(plan(m("2025-08-24"), { windowTxs: [tx()] })), ["create"]);
+  assert.deepEqual(kinds(plan(m("2025-08-20"), { windowTxs: [tx(), tx({ occurredAt: "2025-08-21" })] })), ["review"]);
+  const leg = tx({ type: "transfer", transferDirection: "out" });
+  assert.deepEqual(kinds(plan(m("2025-08-20"), { windowTxs: [leg] })), ["link:existing"]);
+  assert.deepEqual(kinds(plan(m("2025-08-20"), { windowTxs: [tx({ type: "income" })] })), ["create"]);
+  assert.deepEqual(kinds(plan(m("2025-08-20"), { windowTxs: [tx({ externalId: "z" })] })), ["create"]);
+  const p = plan(m("2025-08-20"), { windowTxs: [tx()] });
+  assert.equal(p.links.length, 1);
+  assert.equal(p.counts.link, 1);
+});
+
+test("dos movimientos que reclaman el mismo candidato van a review", () => {
+  const p = plan(
+    [
+      { account: A, movement: mv({ date: "2025-08-20" }) },
+      { account: A, movement: mv({ date: "2025-08-21" }) },
+    ],
+    { windowTxs: [tx()] },
+  );
+  assert.deepEqual(kinds(p), ["review", "review"]);
+});
+
+const payOut = (over: Partial<ExternalMovement> = {}) =>
+  mv({ description: "PAGO TARJETA CMR", date: "2025-08-20", ...over });
+const payIn = (over: Partial<ExternalMovement> = {}) =>
+  mv({ description: "PAGO RECIBIDO", direction: "in", date: "2025-08-21", ...over });
+
+test("transferencia: misma moneda, mismo monto, glosa y ±3 días", () => {
+  const p = plan([
+    { account: A, movement: payOut() },
+    { account: B, movement: payIn() },
+  ]);
+  assert.deepEqual(kinds(p), ["transfer"]);
+  assert.equal(p.counts.transfer, 1);
+  assert.equal(p.transfers[0].occurredAt, "2025-08-20");
+  assert.equal(p.transfers[0].out.accountId, "A");
+  assert.equal(p.transfers[0].in.accountId, "B");
+
+  const noHint = plan([
+    { account: A, movement: mv({ date: "2025-08-20" }) },
+    { account: B, movement: mv({ direction: "in", date: "2025-08-21" }) },
+  ]);
+  assert.deepEqual(kinds(noHint), ["create", "create"]);
+  const diffAmount = plan([
+    { account: A, movement: payOut() },
+    { account: B, movement: payIn({ amountMinor: BigInt(999) }) },
+  ]);
+  assert.deepEqual(kinds(diffAmount), ["create", "create"]);
+  const far = plan([
+    { account: A, movement: payOut() },
+    { account: B, movement: payIn({ date: "2025-08-24" }) },
+  ]);
+  assert.deepEqual(kinds(far), ["create", "create"]);
+  const same = plan([
+    { account: A, movement: payOut() },
+    { account: A, movement: payIn() },
+  ]);
+  assert.ok(!kinds(same).includes("transfer"));
+});
+
+test("transferencia entre monedas distintas", () => {
+  const usd = acc("U", "USD");
+  const strong = plan([
+    { account: A, movement: mv({ externalId: "same", date: "2025-08-20" }) },
+    { account: usd, movement: mv({ externalId: "same", direction: "in", date: "2025-08-20", amountMinor: BigInt(11) }) },
+  ]);
+  assert.deepEqual(kinds(strong), ["transfer"]);
+  const bothHints = plan([
+    { account: A, movement: payOut() },
+    { account: usd, movement: payIn({ amountMinor: BigInt(11) }) },
+  ]);
+  assert.deepEqual(kinds(bothHints), ["transfer"]);
+  const oneHint = plan([
+    { account: A, movement: payOut() },
+    { account: usd, movement: mv({ direction: "in", date: "2025-08-21", amountMinor: BigInt(11) }) },
+  ]);
+  assert.deepEqual(kinds(oneHint), ["create", "create"]);
+});
+
+test("un out con dos in posibles: los tres van a review", () => {
+  const c = acc("C");
+  const p = plan([
+    { account: A, movement: payOut() },
+    { account: B, movement: payIn() },
+    { account: c, movement: payIn() },
+  ]);
+  assert.deepEqual(kinds(p), ["review", "review", "review"]);
+});
+
+test("contraparte suelta en la base: review solo con glosa y misma moneda", () => {
+  const loose = tx({ accountId: "B", accountName: "Cuenta B", type: "income", occurredAt: "2025-08-22" });
+  const withHint = plan([{ account: A, movement: payOut() }], { windowTxs: [loose] });
+  assert.deepEqual(kinds(withHint), ["review"]);
+  const noHint = plan([{ account: A, movement: mv({ date: "2025-08-20" }) }], { windowTxs: [loose] });
+  assert.deepEqual(kinds(noHint), ["create"]);
+  const otherCurrency = plan([{ account: A, movement: payOut() }], {
+    windowTxs: [{ ...loose, accountCurrency: "USD" }],
+  });
+  assert.deepEqual(kinds(otherCurrency), ["create"]);
+});
+
+test("validación: fecha fuera de rango, monto 0 y monto sobre MAX_SAFE_INTEGER", () => {
+  const p = plan([
+    { account: A, movement: mv({ date: "2025-07-01" }) },
+    { account: A, movement: mv({ amountMinor: BigInt(0) }) },
+    { account: A, movement: mv({ amountMinor: BigInt(Number.MAX_SAFE_INTEGER) + BigInt(1) }) },
+  ]);
+  assert.deepEqual(kinds(p), ["review", "review", "review"]);
+});
+
+test("counts cuadran y el orden es determinista", () => {
+  const items = [
+    { account: A, movement: mv({ date: "2025-08-12", status: "pending" }) },
+    { account: A, movement: mv({ date: "2025-08-05" }) },
+    { account: B, movement: payIn() },
+    { account: A, movement: payOut() },
+    { account: B, movement: mv({ date: "2025-08-05" }) },
+  ];
+  const p1 = plan(items);
+  const p2 = plan([...items].reverse());
+  assert.deepEqual(
+    p1.actions.map((a) => [a.kind, a.reason]),
+    p2.actions.map((a) => [a.kind, a.reason]),
+  );
+  const c = p1.counts;
+  assert.equal(
+    c.create + c.link + c.transfer + c.skipExisting + c.skipPending + c.skipInstallment + c.review,
+    p1.actions.length,
+  );
+  assert.equal(c.transfer, 1);
+  assert.equal(c.skipPending, 1);
+  assert.equal(c.create, 2);
+});
