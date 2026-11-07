@@ -1,0 +1,156 @@
+"use server";
+
+import { randomUUID } from "node:crypto";
+import { revalidatePath } from "next/cache";
+import {
+  IMPORT_FILE_NAME_MAX,
+  confirmImportRequestSchema,
+  importDuplicatesRequestSchema,
+  importIdSchema,
+  planImport,
+  buildImportLegs,
+  resolveImportRow,
+  type ConfirmImportResult,
+  type FindDuplicatesResult,
+} from "@/lib/import";
+import { todayInTimeZone } from "@/lib/periods";
+import { requireUser } from "@/server/auth";
+import { deleteImport, executeImport, findDuplicateLines, listImportRefs } from "@/server/imports";
+
+const INVALID = "Datos de importación inválidos.";
+
+export async function findImportDuplicatesAction(input: unknown): Promise<FindDuplicatesResult> {
+  const userId = await requireUser();
+  const parsed = importDuplicatesRequestSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, message: INVALID };
+  try {
+    const refs = await listImportRefs(userId);
+    const ctx = { ...refs, today: todayInTimeZone(), createMissingCategories: true };
+    const resolved = parsed.data.rows.map((p) => resolveImportRow(p, ctx));
+    const lines = await findDuplicateLines(userId, resolved);
+    return { ok: true, duplicateLines: [...lines] };
+  } catch (err) {
+    console.error(err);
+    return { ok: false, message: "No pudimos revisar duplicados. Intenta de nuevo." };
+  }
+}
+
+function plural(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+function baseName(name: string): string {
+  const cut = name.slice(Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\")) + 1).trim();
+  return (cut === "" ? "importacion" : cut).slice(0, IMPORT_FILE_NAME_MAX);
+}
+
+export async function confirmImportAction(input: unknown): Promise<ConfirmImportResult> {
+  const userId = await requireUser();
+  const parsed = confirmImportRequestSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, message: INVALID };
+  const { rows, createMissingCategories, skipDuplicates } = parsed.data;
+
+  let plan: ReturnType<typeof planImport>;
+  try {
+    const refs = await listImportRefs(userId);
+    const ctx = { ...refs, today: todayInTimeZone(), createMissingCategories };
+    const resolved = rows.map((p) => resolveImportRow(p, ctx));
+    const dbDuplicates = await findDuplicateLines(userId, resolved);
+    plan = planImport(rows, ctx, skipDuplicates, dbDuplicates);
+  } catch (err) {
+    console.error(err);
+    return {
+      ok: false,
+      message: "No pudimos importar el archivo. No se guardó ningún movimiento. Intenta de nuevo.",
+    };
+  }
+
+  if (plan.errors.length > 0) {
+    return {
+      ok: false,
+      message: "Algunas filas ya no son válidas. Revisa la vista previa.",
+      rowErrors: plan.errors,
+    };
+  }
+  if (plan.toInsert.length === 0) {
+    return {
+      ok: true,
+      imported: 0,
+      skippedDuplicates: plan.skippedDuplicates,
+      createdCategories: 0,
+      message: "No había movimientos nuevos para importar: todos eran posibles duplicados.",
+    };
+  }
+
+  const newCategoryIds = new Map(plan.newCategories.map((c) => [c.key, randomUUID()]));
+  let result;
+  try {
+    const legs = buildImportLegs(plan.toInsert, newCategoryIds, randomUUID);
+    result = await executeImport(userId, {
+      fileName: baseName(parsed.data.fileName),
+      rowCount: plan.toInsert.length,
+      legs,
+      newCategories: plan.newCategories.map((c) => ({
+        id: newCategoryIds.get(c.key) as string,
+        name: c.name,
+        kind: c.kind,
+      })),
+    });
+  } catch (err) {
+    console.error(err);
+    return {
+      ok: false,
+      message: "No pudimos importar el archivo. No se guardó ningún movimiento. Intenta de nuevo.",
+    };
+  }
+  if (!result.ok) {
+    return {
+      ok: false,
+      message:
+        result.reason === "duplicate_category"
+          ? "Ya existe una categoría con uno de esos nombres. No se guardó nada; vuelve a cargar el archivo."
+          : "Una cuenta o categoría cambió mientras importabas (por ejemplo, se archivó). No se guardó nada; vuelve a cargar el archivo.",
+    };
+  }
+
+  revalidatePath("/movimientos");
+  revalidatePath("/movimientos/importar");
+  revalidatePath("/cuentas");
+  if (result.categories > 0) revalidatePath("/categorias");
+
+  const imported = plan.toInsert.length;
+  let message = `Se ${imported === 1 ? "importó" : "importaron"} ${plural(imported, "movimiento", "movimientos")}.`;
+  if (plan.skippedDuplicates > 0) {
+    message += ` Se ${plan.skippedDuplicates === 1 ? "omitió" : "omitieron"} ${plural(plan.skippedDuplicates, "posible duplicado", "posibles duplicados")}.`;
+  }
+  if (result.categories > 0) {
+    message += ` Se ${result.categories === 1 ? "creó" : "crearon"} ${plural(result.categories, "categoría", "categorías")}.`;
+  }
+  return {
+    ok: true,
+    message,
+    imported,
+    skippedDuplicates: plan.skippedDuplicates,
+    createdCategories: result.categories,
+  };
+}
+
+export async function undoImportAction(
+  importId: string,
+): Promise<{ ok: true; message: string } | { ok: false; message: string }> {
+  const userId = await requireUser();
+  const parsedId = importIdSchema.safeParse(importId);
+  if (!parsedId.success) return { ok: false, message: "No encontramos esa importación." };
+  let res;
+  try {
+    res = await deleteImport(userId, parsedId.data);
+  } catch (err) {
+    console.error(err);
+    return { ok: false, message: "No pudimos deshacer la importación. Intenta de nuevo." };
+  }
+  if (!res.ok) return { ok: false, message: "No encontramos esa importación." };
+  revalidatePath("/movimientos");
+  revalidatePath("/movimientos/importar");
+  revalidatePath("/cuentas");
+  return { ok: true, message: "Importación deshecha." };
+}
