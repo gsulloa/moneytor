@@ -11,7 +11,8 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
+  // Assets de la PWA fuera del proxy: el navegador los pide sin cookies y no deben redirigir al login.
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|icons/|apple-icon).*)"],
 };
 
 // El middleware de Neon pone las cookies re-emitidas solo en la respuesta

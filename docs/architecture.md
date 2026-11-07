@@ -30,7 +30,7 @@ Archivos: `src/server/neon-auth.ts` (instancia perezosa), `src/server/auth.ts` (
 
 - **Variables:** `NEON_AUTH_BASE_URL` (Auth URL de la consola de Neon) y `NEON_AUTH_COOKIE_SECRET` (mínimo 32 caracteres, `openssl rand -base64 32`).
 - **Flujo OAuth:** el botón "Continuar con Google" (client) crea el `authClient` al hacer clic y llama `signIn.social({ provider: "google", callbackURL })` -> POST `/api/auth/sign-in/social` (nuestro route handler) -> Google -> Neon Auth -> vuelve a `/dashboard?neon_auth_session_verifier=...` -> el proxy intercambia el verifier por la cookie de sesión y redirige a la URL limpia. Por eso `callbackURL` debe estar cubierta por el matcher del proxy.
-- **Rutas públicas:** login (`/auth/sign-in`), vistas `/auth/*` de Neon y `/api/auth/*`. Todo lo demás lo protege el proxy (sin cookie de sesión redirige al login sin llamada de red).
+- **Rutas públicas:** login (`/auth/sign-in`), vistas `/auth/*` de Neon y `/api/auth/*`. Todo lo demás lo protege el proxy (sin cookie de sesión redirige al login sin llamada de red). Los assets de la PWA (`/manifest.webmanifest`, `/icons/*`, `/apple-icon*`) están excluidos del matcher del proxy, así que no lo invocan.
 - **`requireUser()`** es la única fuente de `userId` para `src/server/*`; no recibe argumentos y redirige al login sin sesión.
 - **Build sin env:** `getAuth()` es perezoso (no lee `process.env` al importar), así `pnpm build` pasa sin variables. Route handler y proxy lo evalúan por request.
 - **Cookie de sesión en caché:** el proxy la valida localmente (JWT, TTL 5 min, sin red); solo cada ~5 min hay una llamada a Neon Auth para re-emitirla. El proxy reenvía las cookies refrescadas en los headers del request para que el Server Component no vaya upstream ni intente setear cookies durante el render.
@@ -60,9 +60,18 @@ Se mantiene `cacheComponents: true` (con `partialPrefetching`): el shell (layout
 - `X-Frame-Options: DENY` y `Content-Security-Policy: frame-ancestors 'none'`: anti-clickjacking.
 - `Permissions-Policy` restrictiva (sin cámara, micrófono, geolocalización, pagos, USB ni topics).
 - **HSTS** lo envía Vercel (`max-age=63072000; includeSubDomains; preload`); no se duplica.
-- **Sin CSP completa:** Next usa scripts inline (payload RSC, hidratación) y haría falta un nonce por request vía proxy, lo que fuerza render dinámico y rompe el shell estático de `cacheComponents`. Queda como seguimiento.
+- **Sin CSP completa:** Next usa scripts inline (payload RSC, hidratación) y haría falta un nonce por request vía proxy, lo que fuerza render dinámico y rompe el shell estático de `cacheComponents`. Queda como seguimiento. Si se implementa, incluir `manifest-src 'self'` (y `worker-src 'self'` si algún día hay service worker).
 - **Neon Auth no se ve afectado:** usa una ventana emergente solo si la app corre dentro de un iframe; con `DENY` siempre redirige a página completa. Por eso no se pone `Cross-Origin-Opener-Policy`.
 - Las Server Actions ya validan `Origin` (protección CSRF integrada de Next).
+
+## PWA
+
+- **Archivos**: `src/app/manifest.ts` (servido en `/manifest.webmanifest`), `public/icons/*`, `src/app/apple-icon.png`, y `viewport`/`appleWebApp` en `src/app/layout.tsx`.
+- **Íconos**: PNG estáticos commiteados que se regeneran con `pnpm pwa:icons` (Chromium de Playwright; requiere `pnpm exec playwright install chromium`). El diseño vive en `scripts/pwa-icons/generate.ts`. El maskable deja el glifo dentro de la zona segura del 80 %.
+- **Sin service worker** (decisión): no hace falta para instalar y evita cualquier riesgo de cachear datos financieros. No se guarda nada del usuario en Cache Storage, IndexedDB ni localStorage. No hay modo offline.
+- **Proxy**: los assets de la PWA están fuera del matcher; un redirect al login haría fallar la instalación en silencio.
+- **Theme color**: sigue `prefers-color-scheme` (claro `#F8FAFC`, oscuro `#0F172A`), no la elección manual del toggle.
+- **Capa gratuita**: assets estáticos desde la CDN, sin invocaciones del proxy, sin polling ni sync. No despierta Neon.
 
 ## Límites de la capa gratuita
 
