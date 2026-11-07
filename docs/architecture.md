@@ -34,25 +34,38 @@ Neon Auth solo funciona en regiones AWS y con front y back en el mismo dominio (
 | Vercel: logs de runtime de 1 h, 100 deploys al día | Errores con mensajes claros en la UI. No empujar commits en bucle. |
 | Hobby: uso no comercial | App personal, sin pagos ni anuncios. |
 
-## Modelo de datos propuesto
+## Modelo de datos
 
-Referencia para las unidades de la orquestación (el schema real se implementa en la unidad 3, en `src/db/schema.ts`). Cada cuenta tiene su propia moneda; no hay conversión automática y los totales se agrupan por moneda.
+El schema real está en `src/db/schema.ts` (migraciones en `drizzle/`). Cada cuenta tiene su propia moneda; no hay conversión automática y los totales se agrupan por moneda.
+
+### Convenciones comunes
+- `id uuid` (`gen_random_uuid()`).
+- `user_id uuid not null` → `neon_auth.user(id)` `on delete cascade`.
+- `created_at` / `updated_at` `timestamptz`.
+- Montos `bigint` en unidades menores (`number` en TS, por lo tanto `sum()` debe castearse).
+- Fechas `date` como `"YYYY-MM-DD"`.
+- `currency char(3)` con check `^[A-Z]{3}$`.
+- Enums Postgres: `account_type`, `category_kind`, `transaction_type`, `budget_period`.
 
 ### `accounts`
-`id`, `user_id` → `neon_auth.user`, `name`, `type` (`bank` | `credit_card` | `cash` | `wallet` | `other`), `currency` (ISO-4217), `initial_balance_minor` (bigint), `archived_at`.
+`id`, `user_id`, `name`, `type` (`bank` | `credit_card` | `cash` | `wallet` | `other`), `currency` (ISO-4217, check `^[A-Z]{3}$`), `initial_balance_minor` (bigint, default 0, puede ser negativo), `archived_at`, `created_at`, `updated_at`.
 
 ### `categories`
-`id`, `user_id`, `name`, `kind` (`income` | `expense`), `color`, `icon`, `archived_at`.
+`id`, `user_id`, `name`, `kind` (`income` | `expense`), `color`, `icon`, `archived_at`, `created_at`, `updated_at`.
 
 ### `transactions`
-`id`, `user_id`, `account_id`, `category_id` (nullable), `type` (`income` | `expense` | `transfer`), `amount_minor` (bigint, > 0), `occurred_at` (date), `note`, `transfer_group_id` (nullable).
+`id`, `user_id`, `account_id` (`on delete no action`), `category_id` (nullable, `on delete no action`), `type` (`income` | `expense` | `transfer`), `amount_minor` (bigint, check > 0), `occurred_at` (date), `note`, `transfer_group_id` (nullable), `created_at`, `updated_at`.
+
+Check `transactions_transfer_consistency`: una `transfer` debe tener `transfer_group_id` y no tener `category_id`; un `income`/`expense` no puede tener `transfer_group_id`.
 
 Una transferencia son dos filas enlazadas por `transfer_group_id`, cada una con el monto en la moneda de su cuenta, lo que permite transferencias entre monedas.
 
 ### `budgets`
-`id`, `user_id`, `category_id`, `period` (`weekly` | `monthly`), `amount_minor`, `currency`, `starts_on`. El progreso se calcula al leer.
+`id`, `user_id`, `category_id` (`on delete no action`), `period` (`weekly` | `monthly`), `amount_minor` (bigint, check > 0), `currency` (check `^[A-Z]{3}$`), `starts_on`, `created_at`, `updated_at`. El progreso se calcula al leer.
 
 ### Reglas
 - El saldo se calcula, no se guarda: `initial_balance_minor + Σ movimientos`.
 - Toda tabla lleva `user_id` y toda consulta filtra por el `userId` de la sesión.
-- Índice principal: `(user_id, occurred_at)` en `transactions`.
+- Cuentas y categorías se archivan con `archived_at`, no se borran.
+- Índices (todos en `transactions`): `(user_id, occurred_at)`, `(user_id, account_id)` y `(transfer_group_id)`.
+- La tabla `neon_auth.user` se declara en `src/db/neon-auth.ts`, fuera del schema que lee drizzle-kit, para que las migraciones no la creen. `db:migrate` requiere Neon Auth habilitado en la rama.

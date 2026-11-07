@@ -1,5 +1,138 @@
-// Placeholder del schema de dominio.
-// El modelo de datos propuesto está en docs/architecture.md.
-// Las tablas (accounts, categories, transactions, budgets) se implementan
-// en la unidad 3 de la orquestación ("Schema de dominio y migraciones").
-export {};
+// Modelo documentado en docs/architecture.md.
+// Montos en unidades menores (bigint en la DB, number en TS). Fechas "YYYY-MM-DD".
+// `neon_auth.user` vive en `neon-auth.ts` a propósito (no re-exportar).
+import { sql } from "drizzle-orm";
+import {
+  bigint,
+  char,
+  check,
+  date,
+  index,
+  pgEnum,
+  pgTable,
+  text,
+  timestamp,
+  uuid,
+} from "drizzle-orm/pg-core";
+import { neonAuthUser } from "./neon-auth";
+
+const timestamps = {
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow()
+    .$onUpdate(() => new Date()),
+};
+
+const userId = () =>
+  uuid("user_id")
+    .notNull()
+    .references(() => neonAuthUser.id, { onDelete: "cascade" });
+
+export const accountType = pgEnum("account_type", [
+  "bank",
+  "credit_card",
+  "cash",
+  "wallet",
+  "other",
+]);
+export const categoryKind = pgEnum("category_kind", ["income", "expense"]);
+export const transactionType = pgEnum("transaction_type", [
+  "income",
+  "expense",
+  "transfer",
+]);
+export const budgetPeriod = pgEnum("budget_period", ["weekly", "monthly"]);
+
+export const accounts = pgTable(
+  "accounts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: userId(),
+    name: text("name").notNull(),
+    type: accountType("type").notNull(),
+    currency: char("currency", { length: 3 }).notNull(),
+    initialBalanceMinor: bigint("initial_balance_minor", { mode: "number" })
+      .notNull()
+      .default(0),
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [check("accounts_currency_iso4217", sql`${t.currency} ~ '^[A-Z]{3}$'`)],
+);
+
+export const categories = pgTable("categories", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: userId(),
+  name: text("name").notNull(),
+  kind: categoryKind("kind").notNull(),
+  color: text("color"),
+  icon: text("icon"),
+  archivedAt: timestamp("archived_at", { withTimezone: true }),
+  ...timestamps,
+});
+
+export const transactions = pgTable(
+  "transactions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: userId(),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => accounts.id, { onDelete: "no action" }),
+    categoryId: uuid("category_id").references(() => categories.id, {
+      onDelete: "no action",
+    }),
+    type: transactionType("type").notNull(),
+    amountMinor: bigint("amount_minor", { mode: "number" }).notNull(),
+    occurredAt: date("occurred_at", { mode: "string" }).notNull(),
+    note: text("note"),
+    transferGroupId: uuid("transfer_group_id"),
+    ...timestamps,
+  },
+  (t) => [
+    check("transactions_amount_minor_positive", sql`${t.amountMinor} > 0`),
+    check(
+      "transactions_transfer_consistency",
+      sql`(${t.type} = 'transfer' and ${t.transferGroupId} is not null and ${t.categoryId} is null) or (${t.type} <> 'transfer' and ${t.transferGroupId} is null)`,
+    ),
+    index("transactions_user_occurred_at_idx").on(t.userId, t.occurredAt),
+    index("transactions_user_account_idx").on(t.userId, t.accountId),
+    index("transactions_transfer_group_idx").on(t.transferGroupId),
+  ],
+);
+
+export const budgets = pgTable(
+  "budgets",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: userId(),
+    categoryId: uuid("category_id")
+      .notNull()
+      .references(() => categories.id, { onDelete: "no action" }),
+    period: budgetPeriod("period").notNull(),
+    amountMinor: bigint("amount_minor", { mode: "number" }).notNull(),
+    currency: char("currency", { length: 3 }).notNull(),
+    startsOn: date("starts_on", { mode: "string" }).notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    check("budgets_amount_minor_positive", sql`${t.amountMinor} > 0`),
+    check("budgets_currency_iso4217", sql`${t.currency} ~ '^[A-Z]{3}$'`),
+  ],
+);
+
+export type Account = typeof accounts.$inferSelect;
+export type NewAccount = typeof accounts.$inferInsert;
+export type Category = typeof categories.$inferSelect;
+export type NewCategory = typeof categories.$inferInsert;
+export type Transaction = typeof transactions.$inferSelect;
+export type NewTransaction = typeof transactions.$inferInsert;
+export type Budget = typeof budgets.$inferSelect;
+export type NewBudget = typeof budgets.$inferInsert;
+export type AccountType = (typeof accountType.enumValues)[number];
+export type CategoryKind = (typeof categoryKind.enumValues)[number];
+export type TransactionType = (typeof transactionType.enumValues)[number];
+export type BudgetPeriod = (typeof budgetPeriod.enumValues)[number];
