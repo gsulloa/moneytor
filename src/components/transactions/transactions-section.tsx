@@ -1,8 +1,9 @@
-import { Plus } from "lucide-react";
+import { ArrowLeftRight, Plus } from "lucide-react";
 import Link from "next/link";
 import { TransactionFilters } from "@/components/transactions/transaction-filters";
 import { TransactionFormDialog } from "@/components/transactions/transaction-form-dialog";
 import { TransactionOptionsProvider } from "@/components/transactions/transaction-options";
+import { TransferFormDialog } from "@/components/transactions/transfer-form-dialog";
 import { TransactionsList } from "@/components/transactions/transactions-list";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -41,13 +42,14 @@ export async function TransactionsSection({
     icon: c.icon,
     archived: c.archivedAt !== null,
   }));
-  const hasActiveAccount = accounts.some((a) => !a.archived);
+  const activeAccounts = accounts.filter((a) => !a.archived).length;
+  const hasActiveAccount = activeAccounts > 0;
 
   return (
     <TransactionOptionsProvider accounts={accounts} categories={categories}>
       <div className="flex flex-col gap-4">
         {hasActiveAccount ? (
-          <div>
+          <div className="flex flex-wrap gap-2">
             <TransactionFormDialog
               trigger={
                 <Button>
@@ -55,6 +57,15 @@ export async function TransactionsSection({
                 </Button>
               }
             />
+            {activeAccounts >= 2 ? (
+              <TransferFormDialog
+                trigger={
+                  <Button variant="outline">
+                    <ArrowLeftRight aria-hidden="true" /> Nueva transferencia
+                  </Button>
+                }
+              />
+            ) : null}
           </div>
         ) : (
           <Card>
