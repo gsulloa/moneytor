@@ -125,3 +125,10 @@ Una transferencia son dos filas `transfer` con el mismo `transfer_group_id`: la 
 - **Umbrales**: aviso desde 80 %, excedido desde 100 % (comparación con `BigInt`, sin float).
 - **Otros periodos**: `?fecha=YYYY-MM-DD` muestra, para cada presupuesto, el periodo de su tipo que contiene esa fecha.
 - **Escrituras**: crear solo con categorías de gasto activas del usuario, validado en un `INSERT ... SELECT ... FOR SHARE`; editar monto, periodo y moneda (la categoría no se cambia).
+
+## Dashboard
+
+- **Periodo**: mes calendario de `?fecha=YYYY-MM-DD` (mismo parser y semántica que `/presupuestos`; inválida ⇒ hoy en `APP_TIME_ZONE`). Los presupuestos muestran el periodo de su tipo que contiene esa fecha. Los últimos movimientos no dependen de la fecha.
+- **4 consultas por carga, en paralelo** (`getDashboardData` en `src/server/dashboard.ts`): saldos (`listAccountsQuery`), resumen del mes (`periodSummaryQuery`: un agregado por moneda/tipo/categoría + `sum() over` para los totales), presupuestos (`listBudgetsQuery`) y últimos 5 movimientos (`listTransactionsQuery` con `limit 5`). Sin migración: usan los índices `(user_id, occurred_at)` y `(user_id, account_id)`.
+- Ingresos/gastos filtran `type in ('income','expense')`; los movimientos en cuentas archivadas cuentan en el resumen; los saldos y su total por moneda solo incluyen cuentas activas (total sumado en JS con BigInt sobre filas ya agregadas en SQL).
+- Barras CSS, sin librería de gráficos; todos los componentes son Server Components.

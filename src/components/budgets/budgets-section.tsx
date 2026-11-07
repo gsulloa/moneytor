@@ -37,7 +37,13 @@ export async function BudgetsSection({
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <PeriodPicker referenceDate={referenceDate} isToday={isToday} />
+        <PeriodPicker
+          action="/presupuestos"
+          label="Ver periodo de la fecha"
+          inputId="budget-fecha"
+          referenceDate={referenceDate}
+          isToday={isToday}
+        />
         {categoryOptions.length > 0 ? (
           <BudgetFormDialog
             categories={categoryOptions}

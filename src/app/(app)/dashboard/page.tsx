@@ -1,32 +1,18 @@
 import { Suspense } from "react";
-import { Card, CardContent } from "@/components/ui/card";
-import { requireUser } from "@/server/auth";
+import { DashboardContent } from "@/components/dashboard/dashboard-content";
+import { DashboardSkeleton } from "@/components/dashboard/dashboard-skeleton";
 
 export const metadata = { title: "Dashboard" };
 
-// TODO(MT-9): quitar al implementar el dashboard real.
-async function SessionCheck() {
-  const userId = await requireUser();
-  return (
-    <p className="text-xs text-muted-foreground">
-      ID de usuario (verificación temporal): <code>{userId}</code>
-    </p>
-  );
-}
-
-export default function DashboardPage() {
+export default function DashboardPage({ searchParams }: PageProps<"/dashboard">) {
   return (
     <div className="flex flex-col gap-4">
-      <h1 className="text-2xl font-semibold">Dashboard</h1>
-      <Card>
-        <CardContent className="text-sm text-muted-foreground">
-          Pronto verás aquí el resumen de tus cuentas y presupuestos.
-        </CardContent>
-      </Card>
-      <Suspense
-        fallback={<p className="text-xs text-muted-foreground">Verificando sesión…</p>}
-      >
-        <SessionCheck />
+      <div>
+        <h1 className="text-2xl font-semibold">Dashboard</h1>
+        <p className="text-sm text-muted-foreground">Tu resumen por moneda, sin conversiones.</p>
+      </div>
+      <Suspense fallback={<DashboardSkeleton />}>
+        <DashboardContent searchParams={searchParams} />
       </Suspense>
     </div>
   );

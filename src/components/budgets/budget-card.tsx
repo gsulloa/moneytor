@@ -14,7 +14,7 @@ import { formatMoney } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { BudgetRowActions } from "./budget-row-actions";
 
-const STATUS_UI = {
+export const BUDGET_STATUS_UI = {
   ok: {
     Icon: CircleCheck,
     text: "text-emerald-700 dark:text-emerald-400",
@@ -38,7 +38,7 @@ export function BudgetCard({ budget }: { budget: BudgetListItem }) {
   const percent = budgetPercent(spent, amount);
   const remaining = amount - spent;
   const fmt = (m: number) => formatMoney(m, currency);
-  const ui = STATUS_UI[status];
+  const ui = BUDGET_STATUS_UI[status];
 
   let statusText: string;
   if (status === "ok") statusText = `En curso · te quedan ${fmt(remaining)}`;
