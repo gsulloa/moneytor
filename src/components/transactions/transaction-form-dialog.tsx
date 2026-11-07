@@ -84,9 +84,25 @@ function TransactionForm({
     transaction?.category?.id ?? categoriesFor(type)[0]?.id ?? "",
   );
   const [occurredAt] = useState(() => transaction?.occurredAt ?? todayIsoDate());
+  const [amount, setAmount] = useState(() =>
+    transaction ? formatMinorForInput(transaction.amountMinor, transaction.account.currency) : "",
+  );
+  const [amountNotice, setAmountNotice] = useState<string | null>(null);
 
   const categoryOptions = categoriesFor(type);
   const selectedAccount = accountOptions.find((a) => a.id === accountId);
+
+  function changeAccount(nextId: string) {
+    const prev = selectedAccount?.currency;
+    const next = accountOptions.find((a) => a.id === nextId)?.currency;
+    setAccountId(nextId);
+    if (prev && next && prev !== next) {
+      if (amount.trim() !== "") {
+        setAmountNotice(`La cuenta está en ${next}. Vuelve a ingresar el monto.`);
+      }
+      setAmount("");
+    }
+  }
 
   function changeType(next: EntryType) {
     setType(next);
@@ -145,7 +161,7 @@ function TransactionForm({
           className="w-full"
           name="accountId"
           value={accountId}
-          onChange={(e) => setAccountId(e.target.value)}
+          onChange={(e) => changeAccount(e.target.value)}
           aria-invalid={!!fieldErrors.accountId}
         >
           {accountOptions.map((a) => (
@@ -200,14 +216,17 @@ function TransactionForm({
           autoComplete="off"
           required
           placeholder="5.000"
-          defaultValue={
-            transaction
-              ? formatMinorForInput(transaction.amountMinor, transaction.account.currency)
-              : undefined
-          }
+          value={amount}
+          onChange={(e) => {
+            setAmount(e.target.value);
+            setAmountNotice(null);
+          }}
           aria-invalid={!!fieldErrors.amount}
         />
         <p className="text-xs text-muted-foreground">Ej.: 5.000 o 1.234,56.</p>
+        {amountNotice ? (
+          <p className="text-sm text-amber-600 dark:text-amber-400">{amountNotice}</p>
+        ) : null}
         {fieldErrors.amount ? (
           <p className="text-sm text-destructive">{fieldErrors.amount}</p>
         ) : null}
