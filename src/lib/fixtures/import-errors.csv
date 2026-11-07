@@ -1,0 +1,6 @@
+Fecha,Tipo,Cuenta,Cuenta destino,Categoría,Monto,Monto destino,Moneda,Nota
+05-11-2026,Gasto,Inexistente,,Comida,1000,,,
+05-11-2026,X,Banco,,Comida,1000,,,
+05-11-2026,Gasto,Banco,,Comida,abc,,,
+05-11-2026,Transferencia,Banco,,,1000,,,
+05-11-2026,Gasto,Banco,,Sueldo,1000,,,

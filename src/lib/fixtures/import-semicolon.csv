@@ -1,0 +1,4 @@
+﻿Fecha;Tipo;Cuenta;Cuenta destino;Categoría;Monto;Monto destino;Moneda;Nota
+05-11-2026;Gasto;Banco;;Comida;12.990;;CLP;"Super; mercado"
+01-11-2026;Ingreso;banco;;Sueldo;1.500.000;;;
+03-11-2026;Transferencia;Banco;Euros;;15.000;13,50;;Cambio
