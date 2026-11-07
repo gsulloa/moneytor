@@ -1,5 +1,5 @@
 import "server-only";
-import { and, desc, eq, sql, type SQL } from "drizzle-orm";
+import { desc, eq, sql, type SQL } from "drizzle-orm";
 import { getDb } from "../db";
 import { accounts, imports } from "../db/schema";
 import { DEFAULT_CATEGORY_COLOR, DEFAULT_CATEGORY_ICON, type CategoryKindValue } from "../lib/categories";
@@ -31,8 +31,11 @@ import { FOREIGN_KEY_VIOLATION, UNIQUE_VIOLATION, pgErrorCode } from "./pg-error
  *   las cuentas/categorías del usuario (`listImportRefs`) y el guard SQL lo vuelve a comprobar.
  * - Duplicados: fecha + cuenta (en transferencias, la de origen) + tipo + monto (el enviado) + nota
  *   (null = ""). Una consulta (`jsonb_to_recordset` + `EXISTS`, filtrada por user_id).
- * - Deshacer: `DELETE FROM imports` con ownership; la FK `transactions.import_id ON DELETE CASCADE`
- *   borra ambas patas de cada transferencia (las patas no se referencian entre sí).
+ * - Deshacer: UNA sola sentencia (CTE) con ownership. Restaura las patas que esta importación
+ *   convirtió en transferencia (D9 de bank-sync: `converted_by_import_id`), bloquea si filas de esta
+ *   importación fueron convertidas por otra posterior, y borra la importación; la FK
+ *   `transactions.import_id ON DELETE CASCADE` borra ambas patas de cada transferencia (las patas no
+ *   se referencian entre sí).
  */
 
 export type { ImportAccountRef, ImportCategoryRef };
@@ -237,17 +240,75 @@ export async function executeImport(
   };
 }
 
-export function deleteImportQuery(userId: string, importId: string) {
-  return getDb()
-    .delete(imports)
-    .where(and(eq(imports.id, importId), eq(imports.userId, userId)))
-    .returning({ id: imports.id });
+export function undoImportSql(userId: string, importId: string): SQL {
+  return sql`
+    with target as (
+      select i.id from imports i
+      where i.id = ${importId}::uuid and i.user_id = ${userId}::uuid
+    ),
+    blocker as (
+      select c.file_name, c.created_at
+      from transactions t
+      join target on t.import_id = target.id
+      join imports c on c.id = t.converted_by_import_id and c.user_id = ${userId}::uuid
+      where t.user_id = ${userId}::uuid and t.converted_by_import_id <> target.id
+      order by c.created_at desc
+      limit 1
+    ),
+    restored as (
+      update transactions t
+      set type = case when t.transfer_direction = 'out' then 'expense'::transaction_type else 'income'::transaction_type end,
+          category_id = t.pre_conversion_category_id,
+          transfer_group_id = null, transfer_direction = null,
+          converted_by_import_id = null, pre_conversion_category_id = null,
+          updated_at = now()
+      from target
+      where t.user_id = ${userId}::uuid
+        and t.converted_by_import_id = target.id
+        and t.type = 'transfer'
+        and t.import_id is distinct from target.id
+        and not exists (select 1 from blocker)
+      returning t.id
+    ),
+    deleted as (
+      delete from imports i using target
+      where i.id = target.id and i.user_id = ${userId}::uuid and not exists (select 1 from blocker)
+      returning i.id
+    )
+    select (select count(*) from target)::int as found,
+           (select count(*) from deleted)::int as deleted,
+           (select count(*) from restored)::int as restored,
+           (select file_name from blocker) as blocked_by_file_name,
+           (select created_at from blocker) as blocked_by_created_at`;
 }
 
-export async function deleteImport(
-  userId: string,
-  importId: string,
-): Promise<{ ok: true } | { ok: false; reason: "not_found" }> {
-  const rows = await deleteImportQuery(userId, importId);
-  return rows.length > 0 ? { ok: true } : { ok: false, reason: "not_found" };
+export type DeleteImportResult =
+  | { ok: true; restored: number }
+  | { ok: false; reason: "not_found" }
+  | { ok: false; reason: "blocked"; blockedBy: { fileName: string; createdAt: string } };
+
+export async function deleteImport(userId: string, importId: string): Promise<DeleteImportResult> {
+  const res = await getDb().execute(undoImportSql(userId, importId));
+  const row = res.rows[0] as
+    | {
+        found: number;
+        deleted: number;
+        restored: number;
+        blocked_by_file_name: string | null;
+        blocked_by_created_at: string | Date | null;
+      }
+    | undefined;
+  if (!row || Number(row.found) === 0) return { ok: false, reason: "not_found" };
+  if (row.blocked_by_file_name !== null && row.blocked_by_created_at !== null) {
+    return {
+      ok: false,
+      reason: "blocked",
+      blockedBy: {
+        fileName: row.blocked_by_file_name,
+        createdAt: new Date(row.blocked_by_created_at).toISOString(),
+      },
+    };
+  }
+  if (Number(row.deleted) === 0) return { ok: false, reason: "not_found" };
+  return { ok: true, restored: Number(row.restored) };
 }
