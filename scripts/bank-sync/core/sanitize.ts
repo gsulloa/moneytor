@@ -13,7 +13,55 @@ export const CARD_GROUPS_RE = /\b\d{4}(?:[ -]\d{4}){2,3}\b/g;
 // ≥ 9: no toca fechas "20261015" ni montos CLP de 8 dígitos.
 export const LONG_DIGITS_RE = /\b\d{9,19}\b/g;
 
-export type RegisteredValues = { secrets: readonly string[]; pii: readonly string[] };
+export type RegisteredValues = {
+  secrets: readonly string[];
+  pii: readonly string[];
+  /** Variantes de nombres de persona: se reemplazan por palabra completa con "[redactado]". */
+  names?: readonly string[];
+};
+
+const stripAccents = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "");
+
+/**
+ * Variantes abreviadas de un nombre de persona (inicial + apellido, apellidos, apellido solo),
+ * con y sin tildes. [] si el valor no parece un nombre (dígitos, símbolos o una sola palabra).
+ * Heurístico: asume "Nombre [Segundo] Apellido1 [Apellido2]".
+ */
+export function personNameVariants(fullName: string): string[] {
+  const clean = fullName.trim().replace(/\s+/g, " ");
+  if (clean === "" || /\d/.test(clean) || !/^\p{L}[\p{L}'.\- ]*$/u.test(clean)) return [];
+  const tokens = clean
+    .split(" ")
+    .map((t) => t.replace(/\.+$/, ""))
+    .filter((t) => t !== "");
+  if (tokens.length < 2) return [];
+  const out: string[] = [];
+  for (const t of [tokens, tokens.map(stripAccents)]) {
+    const n = t.length;
+    const given = t[0];
+    const ini = t[0][0];
+    const surnames = n >= 3 ? [t[n - 2], t[n - 1]] : [t[n - 1]];
+    out.push(
+      `${given} ${surnames[0]}`,
+      `${ini} ${surnames.join(" ")}`,
+      `${ini}. ${surnames.join(" ")}`,
+      `${ini} ${surnames[0]}`,
+      `${ini}. ${surnames[0]}`,
+      surnames.join(" "),
+      ...surnames,
+      t.join(" "),
+    );
+  }
+  const seen = new Set<string>([clean.toLowerCase()]);
+  const result: string[] = [];
+  for (const v of out) {
+    const key = v.toLowerCase();
+    if (v.length < 4 || seen.has(key)) continue;
+    seen.add(key);
+    result.push(v);
+  }
+  return result;
+}
 
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -32,8 +80,9 @@ export function sanitizeText(text: string, registered?: RegisteredValues): strin
   let out = text;
   if (registered) {
     const entries = [
-      ...registered.secrets.map((value) => ({ value, secret: true })),
-      ...registered.pii.map((value) => ({ value, secret: false })),
+      ...registered.secrets.map((value) => ({ value, secret: true, boundary: false })),
+      ...registered.pii.map((value) => ({ value, secret: false, boundary: false })),
+      ...(registered.names ?? []).map((value) => ({ value, secret: false, boundary: true })),
     ]
       .filter((e) => e.value.length > 0)
       .sort((a, b) => b.value.length - a.value.length);
@@ -43,7 +92,11 @@ export function sanitizeText(text: string, registered?: RegisteredValues): strin
         : digitCount(e.value) >= 4
           ? maskTail(e.value)
           : "[redactado]";
-      out = out.replace(new RegExp(escapeRegExp(e.value), "gi"), () => replacement);
+      const body = escapeRegExp(e.value);
+      const re = e.boundary
+        ? new RegExp(`(?<![\\p{L}\\p{N}])${body}(?![\\p{L}\\p{N}])`, "giu")
+        : new RegExp(body, "gi");
+      out = out.replace(re, () => replacement);
     }
   }
   out = out.replace(EMAIL_RE, "[email]");
@@ -130,7 +183,7 @@ export function sanitizeJson(
 
 export type Redactor = {
   addSecret(...values: string[]): void; // ignora valores con < 4 caracteres
-  addPii(...values: string[]): void; // ignora < 4 caracteres; registra también la variante solo dígitos/k
+  addPii(...values: string[]): void; // ignora < 4 caracteres; registra también la variante solo dígitos/k y, si parece nombre de persona, variantes abreviadas
   /** Valores propios del usuario (p. ej. su --email) que NO se deben enmascarar en text(). */
   allow(...values: string[]): void;
   text(s: string): string;
@@ -140,8 +193,13 @@ export type Redactor = {
 export function createRedactor(): Redactor {
   const secrets = new Set<string>();
   const pii = new Set<string>();
+  const names = new Set<string>();
   const allowed = new Set<string>();
-  const registered = (): RegisteredValues => ({ secrets: [...secrets], pii: [...pii] });
+  const registered = (): RegisteredValues => ({
+    secrets: [...secrets],
+    pii: [...pii],
+    names: [...names],
+  });
   return {
     allow(...values) {
       for (const v of values) if (typeof v === "string" && v.length >= 4) allowed.add(v);
@@ -155,6 +213,7 @@ export function createRedactor(): Redactor {
         pii.add(v);
         const compact = v.replace(/[^0-9kK]/g, "");
         if (digitCount(compact) >= 7 && compact !== v) pii.add(compact);
+        for (const n of personNameVariants(v)) names.add(n);
       }
     },
     text(s) {

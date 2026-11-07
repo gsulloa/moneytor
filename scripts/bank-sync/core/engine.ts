@@ -2,7 +2,8 @@
 // Precedencia por movimiento (la primera regla que aplica decide):
 //   0 validación → review · 1 pendiente → skip:pending · 2 cuota > 1 → skip:installment ·
 //   3 ya existe → skip:existing · 4 calza con uno sin enlazar → link:existing ·
-//   5 transferencia dentro del lote → transfer · 6 contraparte suelta en la base → review ·
+//   5 transferencia dentro del lote → transfer ·
+//   6 contraparte suelta en la base → convert:transfer (si la creó bank-sync) o review ·
 //   7 resto → create.
 import { formatIsoDmy } from "../../../src/lib/import.ts";
 import { rangeDays } from "../../../src/lib/periods.ts";
@@ -30,6 +31,9 @@ export type ExistingTx = {
   amountMinor: number;
   occurredAt: string;
   externalId: string | null;
+  note: string | null;
+  /** source de bank-sync Y cuelga de una importación de bank-sync (no un manual/Excel enlazado). */
+  createdByBankSync: boolean;
 };
 export type SyncItem = {
   account: LinkedAccount;
@@ -40,6 +44,7 @@ export type SyncItem = {
 export type SyncAction =
   | { kind: "skip:existing" | "skip:pending" | "skip:installment"; item: SyncItem; reason: string }
   | { kind: "link:existing"; item: SyncItem; existing: ExistingTx; reason: string }
+  | { kind: "convert:transfer"; item: SyncItem; existing: ExistingTx; reason: string }
   | { kind: "transfer"; out: SyncItem; in: SyncItem; reason: string }
   | {
       kind: "create";
@@ -54,6 +59,7 @@ export type SyncCounts = {
   create: number;
   link: number;
   transfer: number;
+  convert: number;
   skipExisting: number;
   skipPending: number;
   skipInstallment: number;
@@ -87,11 +93,18 @@ export type PlannedTransfer = {
   occurredAt: string;
   note: string | null;
 };
+export type PlannedConversion = {
+  existing: { transactionId: string; accountId: string; type: "income" | "expense"; amountMinor: number };
+  newLeg: PlannedTransferLeg;
+  /** Dirección de la pata nueva (= la del movimiento del banco); la existente toma la opuesta. */
+  newDirection: "out" | "in";
+};
 export type SyncPlan = {
   actions: SyncAction[];
   creates: PlannedCreate[];
   links: PlannedLink[];
   transfers: PlannedTransfer[];
+  conversions: PlannedConversion[];
   counts: SyncCounts;
 };
 export type PlanInput = {
@@ -350,31 +363,75 @@ export function planSync(input: PlanInput): SyncPlan {
     });
   }
 
-  // Paso 6: contraparte suelta ya existente en otra cuenta.
+  // Paso 6: contraparte suelta ya existente en otra cuenta (D9).
   const afterLoose: Entry[] = [];
+  const convClaims = new Map<string, Entry[]>();
+  const convTx = new Map<string, ExistingTx>();
   for (const entry of pending) {
+    if (!hint(entry)) {
+      afterLoose.push(entry);
+      continue;
+    }
     const { item } = entry;
-    if (hint(entry)) {
-      const wantedType = item.movement.direction === "out" ? "income" : "expense";
-      const other = txSorted.find(
-        (tx) =>
-          tx.type === wantedType &&
-          tx.accountId !== item.account.accountId &&
-          tx.accountCurrency === item.account.currency &&
-          tx.amountMinor === item.amountMinor &&
-          daysApart(tx.occurredAt, item.movement.date) <= MATCH_WINDOW_DAYS &&
-          !linkedIds.has(tx.id),
-      );
-      if (other) {
+    const wantedType = item.movement.direction === "out" ? "income" : "expense";
+    // Nunca propone patas de transferencias (`type` es income/expense).
+    const cands = txSorted.filter(
+      (tx) =>
+        tx.type === wantedType &&
+        tx.accountId !== item.account.accountId &&
+        daysApart(tx.occurredAt, item.movement.date) <= MATCH_WINDOW_DAYS &&
+        !linkedIds.has(tx.id) &&
+        (tx.accountCurrency === item.account.currency
+          ? tx.amountMinor === item.amountMinor
+          : hasTransferHint(tx.note ?? "")),
+    );
+    if (cands.length === 0) {
+      afterLoose.push(entry);
+    } else if (cands.length > 1) {
+      decided.set(entry, {
+        kind: "review",
+        item,
+        reason: `Varias posibles contrapartes ya guardadas: ${cands
+          .map((c) => `${typeLabel(c.type)} del ${formatIsoDmy(c.occurredAt)} en «${c.accountName}»`)
+          .join(", ")}; revísalo en la app (no se modificó).`,
+      });
+    } else if (!cands[0].createdByBankSync) {
+      const c = cands[0];
+      decided.set(entry, {
+        kind: "review",
+        item,
+        reason: `La otra pata parece ser el ${typeLabel(c.type)} del ${formatIsoDmy(c.occurredAt)} en «${c.accountName}», que no creó bank-sync (manual o Excel); conviértelo en transferencia en la app (no se modificó).`,
+      });
+    } else {
+      const c = cands[0];
+      convTx.set(c.id, c);
+      convClaims.set(c.id, [...(convClaims.get(c.id) ?? []), entry]);
+    }
+  }
+  for (const [txId, claimants] of convClaims) {
+    const tx = convTx.get(txId)!;
+    if (claimants.length === 1) {
+      const entry = claimants[0];
+      const { item } = entry;
+      const [outName, inName] =
+        item.movement.direction === "in"
+          ? [tx.accountName, item.account.accountName]
+          : [item.account.accountName, tx.accountName];
+      decided.set(entry, {
+        kind: "convert:transfer",
+        item,
+        existing: tx,
+        reason: `Convierte el ${typeLabel(tx.type)} del ${formatIsoDmy(tx.occurredAt)} en «${tx.accountName}» (creado por bank-sync) en transferencia «${outName}» → «${inName}»`,
+      });
+    } else {
+      for (const entry of claimants) {
         decided.set(entry, {
           kind: "review",
-          item,
-          reason: `La otra pata parece ser el ${typeLabel(other.type)} del ${formatIsoDmy(other.occurredAt)} en «${other.accountName}»; conviértelo en transferencia en la app (no se modificó).`,
+          item: entry.item,
+          reason: `Varios movimientos del banco calzan con el mismo ${typeLabel(tx.type)} del ${formatIsoDmy(tx.occurredAt)} en «${tx.accountName}»; revísalo en la app (no se modificó).`,
         });
-        continue;
       }
     }
-    afterLoose.push(entry);
   }
 
   // Paso 7: crear.
@@ -404,6 +461,7 @@ export function planSync(input: PlanInput): SyncPlan {
     create: 0,
     link: 0,
     transfer: 0,
+    convert: 0,
     skipExisting: 0,
     skipPending: 0,
     skipInstallment: 0,
@@ -412,6 +470,7 @@ export function planSync(input: PlanInput): SyncPlan {
   const creates: PlannedCreate[] = [];
   const links: PlannedLink[] = [];
   const transfers: PlannedTransfer[] = [];
+  const conversions: PlannedConversion[] = [];
   for (const a of actions) {
     switch (a.kind) {
       case "create":
@@ -455,6 +514,24 @@ export function planSync(input: PlanInput): SyncPlan {
           note: buildNote(a.out.movement.description),
         });
         break;
+      case "convert:transfer":
+        counts.convert++;
+        conversions.push({
+          existing: {
+            transactionId: a.existing.id,
+            accountId: a.existing.accountId,
+            type: a.existing.type as "income" | "expense",
+            amountMinor: a.existing.amountMinor,
+          },
+          newLeg: {
+            accountId: a.item.account.accountId,
+            currency: a.item.account.currency,
+            amountMinor: a.item.amountMinor,
+            externalId: a.item.movement.externalId,
+          },
+          newDirection: a.item.movement.direction,
+        });
+        break;
       case "skip:existing":
         counts.skipExisting++;
         break;
@@ -469,5 +546,5 @@ export function planSync(input: PlanInput): SyncPlan {
         break;
     }
   }
-  return { actions, creates, links, transfers, counts };
+  return { actions, creates, links, transfers, conversions, counts };
 }

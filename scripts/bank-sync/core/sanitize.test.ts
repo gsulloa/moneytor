@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createRedactor, maskTail, sanitizeJson, sanitizeText } from "./sanitize.ts";
+import { createRedactor, maskTail, personNameVariants, sanitizeJson, sanitizeText } from "./sanitize.ts";
 
 test("maskTail deja los últimos 4", () => {
   assert.equal(maskTail("000123454321"), "****4321");
@@ -58,4 +58,24 @@ test("sanitizeJson redacta claves sensibles y convierte bigint", () => {
   assert.equal(out.name, "Cuenta Corriente");
   assert.equal(out.amount, "15");
   assert.deepEqual(out.nested, [{ token: "[redactado]", note: "ok" }]);
+});
+
+test("personNameVariants genera iniciales, apellidos y versiones sin tildes", () => {
+  const lower = personNameVariants("Juana Pérez Soto").map((v) => v.toLowerCase());
+  for (const expected of ["j perez", "j. pérez", "pérez soto", "perez", "soto"]) {
+    assert.ok(lower.includes(expected), expected);
+  }
+  assert.deepEqual(personNameVariants("Cuenta 1234"), []);
+  assert.deepEqual(personNameVariants("Juana"), []);
+});
+
+test("addPii de un nombre oculta variantes abreviadas por palabra completa", () => {
+  const r = createRedactor();
+  r.addPii("Juana Pérez Soto");
+  assert.equal(
+    r.text("TRANSFERENCIA A 12.345.678-9 J PEREZ"),
+    "TRANSFERENCIA A ****6789 [redactado]",
+  );
+  assert.equal(r.text("PAGO A PEREZ SOTO"), "PAGO A [redactado]");
+  assert.equal(r.text("SOTOMAYOR"), "SOTOMAYOR");
 });

@@ -1,0 +1,5 @@
+{ "accounts": [
+  { "ref": "d9-a", "name": "Cuenta A", "kind": "checking", "currency": "CLP", "movements": [
+    { "id": "d9-a-001", "date": "2026-10-20", "amount": "50000", "direction": "out", "description": "TRANSFERENCIA A CUENTA PROPIA" },
+    { "id": "d9-a-002", "date": "2026-10-21", "amount": "12990", "direction": "out", "description": "COMPRA JUMBO" }
+  ] } ] }

@@ -5,14 +5,18 @@ import {
   accountLinks,
   accounts,
   categories,
+  imports,
   transactions,
   type AccountType,
 } from "../../../src/db/schema.ts";
+import { BANK_SYNC_SOURCE_PREFIX } from "../../../src/lib/transaction-source.ts";
 import type { CategoryRef, EntryKind, HistoryRow } from "./categorize.ts";
 import type { ScriptDb } from "./db.ts";
 import type { ExistingTx } from "./engine.ts";
 import { BankSyncError } from "./errors.ts";
 import type { ProviderId } from "./provider.ts";
+
+const BANK_SYNC_LIKE = `${BANK_SYNC_SOURCE_PREFIX}%`;
 
 /** Q1. Resuelve el usuario por email. 0 filas → null; 2 → error. */
 export async function findUserIdByEmail(db: ScriptDb, email: string): Promise<string | null> {
@@ -191,9 +195,14 @@ export async function listWindowTransactions(
       amountMinor: transactions.amountMinor,
       occurredAt: transactions.occurredAt,
       externalId: transactions.externalId,
+      note: transactions.note,
+      // Creado por bank-sync = source de bank-sync Y cuelga de una importación de bank-sync
+      // (`link:existing` también escribe source en movimientos manuales/Excel).
+      createdByBankSync: sql<boolean>`coalesce(${transactions.source} like ${BANK_SYNC_LIKE} and ${imports.fileName} like ${BANK_SYNC_LIKE}, false)`,
     })
     .from(transactions)
     .innerJoin(accounts, and(eq(accounts.id, transactions.accountId), eq(accounts.userId, userId)))
+    .leftJoin(imports, and(eq(imports.id, transactions.importId), eq(imports.userId, userId)))
     .where(
       and(
         eq(transactions.userId, userId),
@@ -201,7 +210,11 @@ export async function listWindowTransactions(
         lte(transactions.occurredAt, to),
       ),
     );
-  return rows.map((r) => ({ ...r, amountMinor: Number(r.amountMinor) }));
+  return rows.map((r) => ({
+    ...r,
+    amountMinor: Number(r.amountMinor),
+    createdByBankSync: r.createdByBankSync === true,
+  }));
 }
 
 /**

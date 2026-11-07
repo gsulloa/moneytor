@@ -1,0 +1,5 @@
+{ "accounts": [
+  { "ref": "d9-b", "name": "Cuenta B", "kind": "checking", "currency": "CLP", "movements": [
+    { "id": "d9-b-001", "date": "2026-10-22", "amount": "50000", "direction": "in", "description": "TRANSFERENCIA RECIBIDA" },
+    { "id": "d9-b-002", "date": "2026-10-23", "amount": "8000", "direction": "out", "description": "UBER TRIP 99" }
+  ] } ] }

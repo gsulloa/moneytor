@@ -1,0 +1,64 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { planSync } from "./engine.ts";
+import type { LinkedAccount } from "./engine.ts";
+import { renderPlanTable, renderSummary } from "./render.ts";
+import { createRedactor } from "./sanitize.ts";
+
+const A: LinkedAccount = {
+  externalRef: "ref-A",
+  accountId: "A",
+  accountName: "Cuenta A",
+  currency: "CLP",
+  external: { ref: "ref-A", name: "Cuenta A", kind: "checking", currency: "CLP" },
+};
+
+test("la tabla queda alineada aunque la glosa se enmascare", () => {
+  const movement = (externalId: string, description: string) => ({
+    externalId,
+    date: "2026-10-20",
+    amountMinor: BigInt(1000),
+    direction: "out" as const,
+    description,
+    status: "posted" as const,
+  });
+  const plan = planSync({
+    range: { from: "2026-10-01", to: "2026-11-05" },
+    includePending: false,
+    items: [
+      { account: A, movement: movement("m1", "TRANSFERENCIA A 12.345.678-9 J PEREZ") },
+      { account: A, movement: movement("m2", "COMPRA X") },
+    ],
+    existingExternalKeys: new Set(),
+    windowTxs: [],
+    categorize: () => ({ via: "respaldo", categoryId: null, name: "Por categorizar" }),
+  });
+  const r = createRedactor();
+  r.addPii("Juana Pérez Soto");
+  const out = renderPlanTable(plan, (s) => r.text(s));
+  const lines = out.split("\n");
+  const col = lines[0].indexOf("Detalle");
+  assert.ok(col > 0);
+  const rows = lines.slice(2);
+  assert.equal(rows.length, 2);
+  for (const [i, line] of rows.entries()) {
+    assert.equal(line.indexOf(plan.actions[i].reason), col, line);
+  }
+  assert.ok(!out.includes("12.345.678-9"));
+  assert.ok(!out.includes("PEREZ"));
+});
+
+test("el resumen menciona las conversiones en transferencia", () => {
+  const counts = {
+    create: 0,
+    link: 0,
+    transfer: 0,
+    convert: 1,
+    skipExisting: 0,
+    skipPending: 0,
+    skipInstallment: 0,
+    review: 0,
+  };
+  assert.match(renderSummary(counts, true), /1 convertidos en transferencia/);
+  assert.match(renderSummary(counts, false), /1 por convertir en transferencia/);
+});

@@ -15,9 +15,12 @@ function signed(direction: "in" | "out", amount: number, currency: string): stri
   return `${direction === "out" ? "−" : "+"}${formatMoney(amount, currency)}`;
 }
 
+type Mask = (s: string) => string;
+const identity: Mask = (s) => s;
+
 type Row = { action: string; date: string; account: string; amount: string; glosa: string; detail: string };
 
-function rowOf(a: SyncAction): Row {
+function rowOf(a: SyncAction, mask: Mask): Row {
   if (a.kind === "transfer") {
     const out = signed("out", a.out.amountMinor, a.out.account.currency);
     const amount =
@@ -27,23 +30,38 @@ function rowOf(a: SyncAction): Row {
     return {
       action: a.kind,
       date: formatIsoDmy(a.out.movement.date),
-      account: `${a.out.account.accountName} → ${a.in.account.accountName}`,
+      account: mask(`${a.out.account.accountName} → ${a.in.account.accountName}`),
       amount,
-      glosa: truncate(a.out.movement.description, GLOSA_MAX),
-      detail: a.reason,
+      glosa: truncate(mask(a.out.movement.description), GLOSA_MAX),
+      detail: mask(a.reason),
+    };
+  }
+  if (a.kind === "convert:transfer") {
+    const m = a.item.movement;
+    const [outName, inName] =
+      m.direction === "in"
+        ? [a.existing.accountName, a.item.account.accountName]
+        : [a.item.account.accountName, a.existing.accountName];
+    return {
+      action: a.kind,
+      date: formatIsoDmy(m.date),
+      account: mask(`${outName} → ${inName}`),
+      amount: signed(m.direction, a.item.amountMinor, a.item.account.currency),
+      glosa: truncate(mask(m.description), GLOSA_MAX),
+      detail: mask(a.reason),
     };
   }
   return {
     action: a.kind,
     date: formatIsoDmy(a.item.movement.date),
-    account: a.item.account.accountName,
+    account: mask(a.item.account.accountName),
     amount: signed(a.item.movement.direction, a.item.amountMinor, a.item.account.currency),
-    glosa: truncate(a.item.movement.description, GLOSA_MAX),
-    detail: a.reason,
+    glosa: truncate(mask(a.item.movement.description), GLOSA_MAX),
+    detail: mask(a.reason),
   };
 }
 
-export function renderPlanTable(plan: SyncPlan): string {
+export function renderPlanTable(plan: SyncPlan, mask: Mask = identity): string {
   if (plan.actions.length === 0) return "No hay movimientos en el rango pedido.";
   const header: Row = {
     action: "Acción",
@@ -53,7 +71,7 @@ export function renderPlanTable(plan: SyncPlan): string {
     glosa: "Glosa",
     detail: "Detalle",
   };
-  const rows = [header, ...plan.actions.map(rowOf)];
+  const rows = [header, ...plan.actions.map((a) => rowOf(a, mask))];
   const widths = {
     action: Math.max(...rows.map((r) => r.action.length)),
     date: Math.max(...rows.map((r) => r.date.length)),
@@ -79,16 +97,16 @@ export function renderPlanTable(plan: SyncPlan): string {
 export function renderSummary(counts: SyncCounts, committed: boolean): string {
   const skipped = `omitidos: ${counts.skipExisting} existentes, ${counts.skipPending} pendientes, ${counts.skipInstallment} cuotas`;
   if (committed) {
-    return `Escrito: ${counts.create} creados · ${counts.link} enlazados · ${counts.transfer} transferencias · ${skipped} · ${counts.review} en revisión`;
+    return `Escrito: ${counts.create} creados · ${counts.link} enlazados · ${counts.transfer} transferencias · ${counts.convert} convertidos en transferencia · ${skipped} · ${counts.review} en revisión`;
   }
-  return `Plan: ${counts.create} por crear · ${counts.link} por enlazar · ${counts.transfer} transferencias · ${skipped} · ${counts.review} en revisión`;
+  return `Plan: ${counts.create} por crear · ${counts.link} por enlazar · ${counts.transfer} transferencias · ${counts.convert} por convertir en transferencia · ${skipped} · ${counts.review} en revisión`;
 }
 
-export function renderReviews(plan: SyncPlan): string {
+export function renderReviews(plan: SyncPlan, mask: Mask = identity): string {
   const reviews = plan.actions.filter((a) => a.kind === "review");
   if (reviews.length === 0) return "";
   const lines = reviews.map((a) => {
-    const r = rowOf(a);
+    const r = rowOf(a, mask);
     return `  - ${r.date} · ${r.account} · ${r.amount} · ${r.glosa}: ${r.detail}`;
   });
   return ["En revisión (no se escribió nada):", ...lines].join("\n");
