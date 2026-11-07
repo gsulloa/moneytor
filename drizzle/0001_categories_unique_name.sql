@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "categories_user_kind_name_uq" ON "categories" USING btree ("user_id","kind",lower("name"));
