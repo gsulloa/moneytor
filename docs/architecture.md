@@ -3,7 +3,7 @@
 ## Stack
 
 - **Base:** Next.js 16 (App Router, `src/`, TypeScript, Turbopack), React 19, Node 24.x, pnpm 10.
-- **UI:** Tailwind CSS 4 y shadcn/ui (`button`, `card`, `input`, `label`, `sonner`).
+- **UI:** Tailwind CSS 4 y shadcn/ui (`button`, `card`, `input`, `label`, `sonner`, `dialog`, `alert-dialog`).
 - **Base de datos:** Neon Postgres (Marketplace de Vercel), Drizzle ORM, drizzle-kit y `@neondatabase/serverless` con el driver HTTP. Validaciones con `zod`.
 - **Auth:** Neon Auth (Better Auth gestionado) con Google vía `@neon/auth` (0.8.x). Los usuarios quedan en el schema `neon_auth` de la misma base (`neon_auth.user`); la app no crea tablas de auth.
 - **Deploy:** Vercel Hobby (el repo personal se puede conectar; Hobby no permite repos de organizaciones).
@@ -77,6 +77,12 @@ El schema real está en `src/db/schema.ts` (migraciones en `drizzle/`). Cada cue
 ### `categories`
 `id`, `user_id`, `name`, `kind` (`income` | `expense`), `color`, `icon`, `archived_at`, `created_at`, `updated_at`.
 
+Índice único `categories_user_kind_name_uq` sobre `(user_id, kind, lower(name))`: sin distinguir mayúsculas e incluyendo archivadas (desarchivar nunca choca). `color` es una clave de la paleta fija e `icon` un nombre lucide de la allowlist (`src/lib/categories.ts`).
+
+Set por defecto: `listCategories(userId)` (`src/server/categories.ts`) lo siembra con `insert ... on conflict do nothing` solo cuando el usuario no tiene ninguna categoría (contando archivadas). Coste: 1 consulta por visita, 3 la primera vez; sin hook por request ni cron. Si el usuario elimina todas sus categorías, el set vuelve a aparecer.
+
+Eliminar solo borra categorías sin movimientos ni presupuestos; si tienen uso se archivan. El `kind` no se puede cambiar si la categoría tiene uso.
+
 ### `transactions`
 `id`, `user_id`, `account_id` (`on delete no action`), `category_id` (nullable, `on delete no action`), `type` (`income` | `expense` | `transfer`), `amount_minor` (bigint, check > 0), `occurred_at` (date), `note`, `transfer_group_id` (nullable), `created_at`, `updated_at`.
 
@@ -90,6 +96,6 @@ Una transferencia son dos filas enlazadas por `transfer_group_id`, cada una con 
 ### Reglas
 - El saldo se calcula, no se guarda: `initial_balance_minor + Σ movimientos`.
 - Toda tabla lleva `user_id` y toda consulta filtra por el `userId` de la sesión.
-- Cuentas y categorías se archivan con `archived_at`, no se borran.
-- Índices (todos en `transactions`): `(user_id, occurred_at)`, `(user_id, account_id)` y `(transfer_group_id)`.
+- Cuentas y categorías se archivan con `archived_at`; una categoría sin uso se puede eliminar.
+- Índices: en `transactions` `(user_id, occurred_at)`, `(user_id, account_id)` y `(transfer_group_id)`; en `categories` el único `(user_id, kind, lower(name))`.
 - La tabla `neon_auth.user` se declara en `src/db/neon-auth.ts`, fuera del schema que lee drizzle-kit, para que las migraciones no la creen. `db:migrate` requiere Neon Auth habilitado en la rama.

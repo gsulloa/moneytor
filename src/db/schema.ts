@@ -12,6 +12,7 @@ import {
   pgTable,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 import { neonAuthUser } from "./neon-auth";
@@ -63,16 +64,24 @@ export const accounts = pgTable(
   (t) => [check("accounts_currency_iso4217", sql`${t.currency} ~ '^[A-Z]{3}$'`)],
 );
 
-export const categories = pgTable("categories", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  userId: userId(),
-  name: text("name").notNull(),
-  kind: categoryKind("kind").notNull(),
-  color: text("color"),
-  icon: text("icon"),
-  archivedAt: timestamp("archived_at", { withTimezone: true }),
-  ...timestamps,
-});
+export const categories = pgTable(
+  "categories",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: userId(),
+    name: text("name").notNull(),
+    kind: categoryKind("kind").notNull(),
+    color: text("color"),
+    icon: text("icon"),
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [
+    // Único por usuario+tipo, sin distinguir mayúsculas e incluyendo archivadas.
+    // También hace idempotente el seed (`on conflict do nothing`).
+    uniqueIndex("categories_user_kind_name_uq").on(t.userId, t.kind, sql`lower(${t.name})`),
+  ],
+);
 
 export const transactions = pgTable(
   "transactions",
