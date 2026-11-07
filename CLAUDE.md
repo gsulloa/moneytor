@@ -29,8 +29,9 @@ Drizzle ORM + drizzle-kit, zod, Neon Auth (Google). Deploy en Vercel Hobby.
 | `pnpm dev` | Servidor de desarrollo (localhost:3000) |
 | `pnpm build` | Build de producción |
 | `pnpm lint` | ESLint |
-| `pnpm typecheck` | `tsc --noEmit` |
-| `pnpm check` | lint + typecheck + build (debe estar verde antes de cada PR) |
+| `pnpm typecheck` | `next typegen` + `tsc --noEmit` (funciona sin `.next`) |
+| `pnpm test` | Tests unitarios de lógica pura (`node --test`, `src/lib/*.test.ts`) |
+| `pnpm check` | lint + typecheck + test + build (debe estar verde antes de cada PR) |
 | `pnpm db:generate` | Genera migraciones SQL desde el schema |
 | `pnpm db:migrate` | Aplica migraciones |
 | `pnpm db:studio` | Drizzle Studio |
