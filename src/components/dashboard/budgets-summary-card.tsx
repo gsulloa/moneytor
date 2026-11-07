@@ -45,7 +45,7 @@ export function BudgetsSummaryCard({
   ].filter((p): p is string => p !== null);
 
   return (
-    <Card>
+    <Card className="rounded-2xl">
       <CardHeader>
         <CardTitle>Presupuestos</CardTitle>
         <CardAction>

@@ -1,6 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { displayExponent, formatMinorForInput, formatMoney, parseMoneyInput } from "./money.ts";
+import {
+  displayExponent,
+  formatMinorForInput,
+  formatMoney,
+  formatSignedMoney,
+  parseMoneyInput,
+} from "./money.ts";
 
 const INVALID = "Monto inválido. Usa el formato 100.000 o 1.234,56.";
 const ok = (minor: number) => ({ ok: true, minor });
@@ -72,4 +78,13 @@ test("format con moneda fuera de la tabla no lanza", () => {
   assert.equal(nbsp(formatMoney(100, "ab")), "1,00 ab"); // fallback genérico
   assert.ok(nbsp(formatMoney(-5, "XYZ")).includes("0,05"));
   assert.equal(formatMinorForInput(123456, "XYZ"), "1234,56");
+});
+
+test("formatSignedMoney", () => {
+  assert.equal(formatSignedMoney(1800, "CLP"), "+" + formatMoney(1800, "CLP"));
+  assert.equal(formatSignedMoney(BigInt(-500), "CLP"), "−" + formatMoney(500, "CLP"));
+  assert.equal(formatSignedMoney(0, "CLP"), formatMoney(0, "CLP"));
+  assert.equal(formatSignedMoney(1325, "USD"), "+" + formatMoney(1325, "USD"));
+  assert.ok(formatSignedMoney(1800, "CLP").startsWith("+$"));
+  assert.ok(formatSignedMoney(BigInt(-500), "CLP").startsWith("−$"));
 });

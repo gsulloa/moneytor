@@ -146,6 +146,7 @@ export async function saveTransactionAction(formData: FormData): Promise<SaveTra
 
   revalidatePath("/movimientos");
   revalidatePath("/cuentas");
+  revalidatePath("/dashboard");
   return { ok: true, message: id ? "Movimiento actualizado." : "Movimiento registrado." };
 }
 
@@ -165,5 +166,6 @@ export async function deleteTransactionAction(id: string): Promise<TransactionAc
 
   revalidatePath("/movimientos");
   revalidatePath("/cuentas");
+  revalidatePath("/dashboard");
   return { ok: true, message: "Movimiento eliminado." };
 }

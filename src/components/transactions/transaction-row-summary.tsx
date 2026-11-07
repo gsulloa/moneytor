@@ -13,7 +13,7 @@ export function amountDisplay(t: TransactionListItem): { text: string; className
   if (t.type === "income") {
     return {
       text: `+${formatMoney(t.amountMinor, currency)}`,
-      className: "text-emerald-600 dark:text-emerald-400",
+      className: "text-income",
     };
   }
   if (t.type === "expense") {

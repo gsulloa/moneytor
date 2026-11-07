@@ -1,10 +1,15 @@
 // Helpers puros del dashboard. Solo `import type` (lo corre `node --test`).
 // Sin literales BigInt (target ES2017): usar BigInt(n).
 import type { AccountListItem, AccountTypeValue } from "./accounts";
+import type { CategoryOption } from "./transactions";
 
 export const DASHBOARD_TOP_CATEGORIES = 5;
 export const DASHBOARD_RECENT_LIMIT = 5;
 export const DASHBOARD_BUDGETS_LIMIT = 5;
+/** Segmentos con nombre de la dona (el resto va en "Otras"). */
+export const DASHBOARD_DONUT_TOP = 5;
+/** Íconos de categoría alrededor de la dona. */
+export const DASHBOARD_RING_SLOTS = 12;
 
 export type BalanceAccount = {
   id: string;
@@ -42,6 +47,7 @@ export type CurrencySummary = {
   incomeMinor: bigint;
   expenseMinor: bigint;
   netMinor: bigint; // income - expense
+  expenses: CategoryExpense[]; // TODAS, ordenadas igual que topExpenses
   topExpenses: CategoryExpense[]; // máx. topN
   otherExpenses: { count: number; amountMinor: bigint; percent: number } | null;
 };
@@ -117,6 +123,7 @@ export function buildPeriodSummary(
       incomeMinor,
       expenseMinor,
       netMinor: incomeMinor - expenseMinor,
+      expenses,
       topExpenses,
       otherExpenses:
         rest.length > 0
@@ -129,4 +136,82 @@ export function buildPeriodSummary(
     });
   }
   return result.sort((a, b) => cmp(a.currency, b.currency));
+}
+
+export type DonutSegment = {
+  key: string;
+  name: string;
+  color: string | null;
+  isOther: boolean;
+  amountMinor: number;
+};
+
+/**
+ * Segmentos de la dona: top DASHBOARD_DONUT_TOP de `summary.topExpenses` + "Otras" si hay
+ * `otherExpenses`. [] si no hay resumen o no hay gasto.
+ */
+export function buildDonutSegments(summary: CurrencySummary | undefined): DonutSegment[] {
+  if (!summary || summary.expenseMinor <= ZERO) return [];
+  const segments: DonutSegment[] = summary.topExpenses.slice(0, DASHBOARD_DONUT_TOP).map((e) => ({
+    key: e.categoryId ?? "none",
+    name: e.name,
+    color: e.color,
+    isOther: false,
+    amountMinor: e.amountMinor,
+  }));
+  if (summary.otherExpenses) {
+    segments.push({
+      key: "other",
+      name: "Otras",
+      color: null,
+      isOther: true,
+      amountMinor: Number(summary.otherExpenses.amountMinor),
+    });
+  }
+  return segments;
+}
+
+/**
+ * Íconos alrededor de la dona: categorías de gasto activas por gasto del periodo desc y luego
+ * nombre (es). Si son más de DASHBOARD_RING_SLOTS: las primeras (slots - 1) y `overflow`.
+ */
+export function orderRingCategories(
+  categories: CategoryOption[],
+  expenses: CategoryExpense[],
+): { items: CategoryOption[]; overflow: boolean } {
+  const spent = new Map<string, number>();
+  for (const e of expenses) {
+    if (e.categoryId) spent.set(e.categoryId, e.amountMinor);
+  }
+  const sorted = categories
+    .filter((c) => c.kind === "expense" && !c.archived)
+    .sort(
+      (a, b) =>
+        (spent.get(b.id) ?? 0) - (spent.get(a.id) ?? 0) || a.name.localeCompare(b.name, "es"),
+    );
+  if (sorted.length > DASHBOARD_RING_SLOTS) {
+    return { items: sorted.slice(0, DASHBOARD_RING_SLOTS - 1), overflow: true };
+  }
+  return { items: sorted, overflow: false };
+}
+
+/**
+ * Moneda mostrada: la pedida en la URL; si no, la activa con más gasto (heurística de
+ * preselección: compara unidades menores, no suma ni convierte); si no hubo gasto, la de la
+ * primera cuenta activa. Empate: código ascendente (el resumen ya viene ordenado).
+ */
+export function pickDashboardCurrency(input: {
+  requested: string | null;
+  activeCurrencies: string[];
+  firstActiveCurrency: string;
+  summary: CurrencySummary[];
+}): string {
+  if (input.requested !== null) return input.requested;
+  let best: CurrencySummary | null = null;
+  for (const s of input.summary) {
+    if (s.expenseMinor <= ZERO) continue;
+    if (input.activeCurrencies.length > 0 && !input.activeCurrencies.includes(s.currency)) continue;
+    if (!best || s.expenseMinor > best.expenseMinor) best = s;
+  }
+  return best ? best.currency : input.firstActiveCurrency;
 }

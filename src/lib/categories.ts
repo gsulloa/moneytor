@@ -11,20 +11,24 @@ export const CATEGORY_KIND_LABELS: Record<
   income: { singular: "Ingreso", plural: "Ingresos" },
 };
 
+/** Tono por tema (contraste >= 3:1 contra fondo y tarjeta). Debe coincidir con `--cat-*` de globals.css. */
 export const CATEGORY_COLORS = {
-  slate: { label: "Gris", hex: "#64748b" },
-  red: { label: "Rojo", hex: "#ef4444" },
-  orange: { label: "Naranjo", hex: "#f97316" },
-  amber: { label: "Ámbar", hex: "#f59e0b" },
-  lime: { label: "Lima", hex: "#84cc16" },
-  emerald: { label: "Esmeralda", hex: "#10b981" },
-  teal: { label: "Turquesa", hex: "#14b8a6" },
-  sky: { label: "Celeste", hex: "#0ea5e9" },
-  blue: { label: "Azul", hex: "#3b82f6" },
-  violet: { label: "Violeta", hex: "#8b5cf6" },
-  pink: { label: "Rosado", hex: "#ec4899" },
-  rose: { label: "Frambuesa", hex: "#f43f5e" },
+  slate: { label: "Gris", light: "#475569", dark: "#94a3b8" },
+  red: { label: "Rojo", light: "#dc2626", dark: "#f87171" },
+  orange: { label: "Naranjo", light: "#ea580c", dark: "#fb923c" },
+  amber: { label: "Ámbar", light: "#b45309", dark: "#fbbf24" },
+  lime: { label: "Lima", light: "#4d7c0f", dark: "#a3e635" },
+  emerald: { label: "Esmeralda", light: "#059669", dark: "#34d399" },
+  teal: { label: "Turquesa", light: "#0d9488", dark: "#2dd4bf" },
+  sky: { label: "Celeste", light: "#0284c7", dark: "#38bdf8" },
+  blue: { label: "Azul", light: "#2563eb", dark: "#60a5fa" },
+  violet: { label: "Violeta", light: "#7c3aed", dark: "#a78bfa" },
+  pink: { label: "Rosado", light: "#db2777", dark: "#f472b6" },
+  rose: { label: "Frambuesa", light: "#e11d48", dark: "#fb7185" },
 } as const;
+/** Color de "Otras" en la dona (no es una categoría guardada). */
+export const CATEGORY_OTHER_COLOR = { light: "#64748b", dark: "#64748b" } as const;
+
 export type CategoryColor = keyof typeof CATEGORY_COLORS;
 export const CATEGORY_COLOR_KEYS = Object.keys(CATEGORY_COLORS) as [
   CategoryColor,
@@ -81,10 +85,11 @@ export function normalizeCategoryColor(color: string | null | undefined): Catego
   return color && color in CATEGORY_COLORS ? (color as CategoryColor) : DEFAULT_CATEGORY_COLOR;
 }
 
-/** Hex de la paleta con fallback seguro para valores null/desconocidos de la DB. */
-export function categoryColorHex(color: string | null | undefined): string {
-  return CATEGORY_COLORS[normalizeCategoryColor(color)].hex;
+/** Color de la categoría para el tema activo: `var(--cat-<clave>)` (fallback slate). Sin JS de tema. */
+export function categoryColorVar(color: string | null | undefined): string {
+  return `var(--cat-${normalizeCategoryColor(color)})`;
 }
+export const CATEGORY_OTHER_COLOR_VAR = "var(--cat-other)";
 
 /** Nombre de icono válido para la UI (fallback `tag`). */
 export function normalizeCategoryIcon(icon: string | null | undefined): CategoryIconName {

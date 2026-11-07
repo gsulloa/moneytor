@@ -167,6 +167,7 @@ export async function saveTransferAction(formData: FormData): Promise<SaveTransf
 
   revalidatePath("/movimientos");
   revalidatePath("/cuentas");
+  revalidatePath("/dashboard");
   return {
     ok: true,
     message: groupId ? "Transferencia actualizada." : "Transferencia registrada.",
@@ -189,5 +190,6 @@ export async function deleteTransferAction(groupId: string): Promise<Transaction
 
   revalidatePath("/movimientos");
   revalidatePath("/cuentas");
+  revalidatePath("/dashboard");
   return { ok: true, message: "Transferencia eliminada." };
 }

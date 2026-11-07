@@ -1,5 +1,6 @@
 import { LogOut } from "lucide-react";
 import { signOutAction } from "@/app/actions/auth";
+import { ThemeToggle } from "@/components/app-shell/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { getCurrentUser } from "@/server/auth";
 
@@ -9,7 +10,8 @@ export async function UserMenu() {
   const initial = label.charAt(0).toUpperCase();
 
   return (
-    <div className="flex items-center gap-3">
+    <div className="flex items-center gap-2">
+      <ThemeToggle />
       <div className="flex size-8 items-center justify-center rounded-full bg-muted text-sm font-medium">
         {initial}
       </div>

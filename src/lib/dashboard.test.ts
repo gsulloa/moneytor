@@ -1,12 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildDonutSegments,
   buildPeriodSummary,
   groupBalancesByCurrency,
+  orderRingCategories,
+  pickDashboardCurrency,
   sharePercent,
   type PeriodSummaryRow,
 } from "./dashboard.ts";
 import type { AccountListItem } from "./accounts.ts";
+import type { CategoryOption } from "./transactions.ts";
 
 const acc = (
   id: string,
@@ -102,10 +106,70 @@ test("buildPeriodSummary top N", () => {
   const rows = amounts.map((a) => row("CLP", "expense", `Cat ${a}`, a, 280));
   const [clp] = buildPeriodSummary(rows, 5);
   assert.equal(clp.topExpenses.length, 5);
+  assert.equal(clp.expenses.length, 7);
   assert.deepEqual(clp.otherExpenses, { count: 2, amountMinor: BigInt(30), percent: 10 });
 });
 
 test("buildPeriodSummary null category", () => {
   const [clp] = buildPeriodSummary([row("CLP", "expense", null, 100, 100)]);
   assert.equal(clp.topExpenses[0].name, "Sin categoría");
+});
+
+test("buildDonutSegments", () => {
+  const amounts = [10, 20, 30, 40, 50, 60, 70];
+  const rows = amounts.map((a) => row("CLP", "expense", `Cat ${a}`, a, 280));
+  const [clp] = buildPeriodSummary(rows);
+  const seg = buildDonutSegments(clp);
+  assert.equal(seg.length, 6);
+  assert.equal(seg[0].name, "Cat 70");
+  assert.equal(seg[5].isOther, true);
+  assert.equal(seg[5].key, "other");
+  assert.equal(seg[5].amountMinor, 30);
+
+  const [two] = buildPeriodSummary([
+    row("CLP", "expense", "A", 60, 100),
+    row("CLP", "expense", "B", 40, 100),
+  ]);
+  assert.equal(buildDonutSegments(two).length, 2);
+  assert.equal(buildDonutSegments(two).some((s) => s.isOther), false);
+  assert.deepEqual(buildDonutSegments(undefined), []);
+});
+
+const cat = (id: string, name: string, kind: "expense" | "income" = "expense", archived = false): CategoryOption => ({
+  id,
+  name,
+  kind,
+  color: null,
+  icon: null,
+  archived,
+});
+
+test("orderRingCategories", () => {
+  const [clp] = buildPeriodSummary([
+    row("CLP", "expense", "b", 500, 800),
+    row("CLP", "expense", "c", 300, 800),
+  ]);
+  const cats = [cat("a", "a"), cat("b", "b"), cat("c", "c"), cat("d", "d"), cat("i", "i", "income"), cat("z", "z", "expense", true)];
+  const { items, overflow } = orderRingCategories(cats, clp.expenses);
+  assert.deepEqual(items.map((c) => c.id), ["b", "c", "a", "d"]);
+  assert.equal(overflow, false);
+
+  const many = Array.from({ length: 13 }, (_, i) => cat(`k${i}`, `Cat ${String(i).padStart(2, "0")}`));
+  const r = orderRingCategories(many, []);
+  assert.equal(r.items.length, 11);
+  assert.equal(r.overflow, true);
+});
+
+test("pickDashboardCurrency", () => {
+  const [clp, usd] = buildPeriodSummary([
+    row("CLP", "expense", "A", 1000, 1000),
+    row("USD", "expense", "A", 2000, 2000),
+  ]);
+  const base = { activeCurrencies: ["CLP", "USD"], firstActiveCurrency: "CLP", summary: [clp, usd] };
+  assert.equal(pickDashboardCurrency({ ...base, requested: "JPY" }), "JPY");
+  assert.equal(pickDashboardCurrency({ ...base, requested: null }), "USD");
+  assert.equal(pickDashboardCurrency({ ...base, requested: null, summary: [] }), "CLP");
+  assert.equal(pickDashboardCurrency({ ...base, requested: null, activeCurrencies: ["CLP"] }), "CLP");
+  const tie = buildPeriodSummary([row("USD", "expense", "A", 5, 5), row("CLP", "expense", "A", 5, 5)]);
+  assert.equal(pickDashboardCurrency({ ...base, requested: null, summary: tie }), "CLP");
 });
