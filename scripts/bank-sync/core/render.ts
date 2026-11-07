@@ -1,0 +1,109 @@
+// Render de texto (tabla, resumen, revisiones, cuentas sin enlace). Puro: devuelve strings.
+// La salida pasa por el redactor antes de imprimirse (lo hace run.ts con writeOut).
+import { formatIsoDmy } from "../../../src/lib/import.ts";
+import { formatMoney } from "../../../src/lib/money.ts";
+import type { SyncAction, SyncCounts, SyncPlan } from "./engine.ts";
+import type { ExternalAccount } from "./provider.ts";
+
+const GLOSA_MAX = 38;
+
+function truncate(s: string, max: number): string {
+  return s.length <= max ? s : `${s.slice(0, max - 1)}…`;
+}
+
+function signed(direction: "in" | "out", amount: number, currency: string): string {
+  return `${direction === "out" ? "−" : "+"}${formatMoney(amount, currency)}`;
+}
+
+type Row = { action: string; date: string; account: string; amount: string; glosa: string; detail: string };
+
+function rowOf(a: SyncAction): Row {
+  if (a.kind === "transfer") {
+    const out = signed("out", a.out.amountMinor, a.out.account.currency);
+    const amount =
+      a.out.account.currency !== a.in.account.currency
+        ? `${out} → ${signed("in", a.in.amountMinor, a.in.account.currency)}`
+        : out;
+    return {
+      action: a.kind,
+      date: formatIsoDmy(a.out.movement.date),
+      account: `${a.out.account.accountName} → ${a.in.account.accountName}`,
+      amount,
+      glosa: truncate(a.out.movement.description, GLOSA_MAX),
+      detail: a.reason,
+    };
+  }
+  return {
+    action: a.kind,
+    date: formatIsoDmy(a.item.movement.date),
+    account: a.item.account.accountName,
+    amount: signed(a.item.movement.direction, a.item.amountMinor, a.item.account.currency),
+    glosa: truncate(a.item.movement.description, GLOSA_MAX),
+    detail: a.reason,
+  };
+}
+
+export function renderPlanTable(plan: SyncPlan): string {
+  if (plan.actions.length === 0) return "No hay movimientos en el rango pedido.";
+  const header: Row = {
+    action: "Acción",
+    date: "Fecha",
+    account: "Cuenta",
+    amount: "Monto",
+    glosa: "Glosa",
+    detail: "Detalle",
+  };
+  const rows = [header, ...plan.actions.map(rowOf)];
+  const widths = {
+    action: Math.max(...rows.map((r) => r.action.length)),
+    date: Math.max(...rows.map((r) => r.date.length)),
+    account: Math.max(...rows.map((r) => r.account.length)),
+    amount: Math.max(...rows.map((r) => r.amount.length)),
+    glosa: Math.max(...rows.map((r) => r.glosa.length)),
+  };
+  const line = (r: Row) =>
+    [
+      r.action.padEnd(widths.action),
+      r.date.padEnd(widths.date),
+      r.account.padEnd(widths.account),
+      r.amount.padStart(widths.amount),
+      r.glosa.padEnd(widths.glosa),
+      r.detail,
+    ].join("  ");
+  const sep = "-".repeat(
+    widths.action + widths.date + widths.account + widths.amount + widths.glosa + 10 + 7,
+  );
+  return [line(header), sep, ...rows.slice(1).map(line)].join("\n");
+}
+
+export function renderSummary(counts: SyncCounts, committed: boolean): string {
+  const skipped = `omitidos: ${counts.skipExisting} existentes, ${counts.skipPending} pendientes, ${counts.skipInstallment} cuotas`;
+  if (committed) {
+    return `Escrito: ${counts.create} creados · ${counts.link} enlazados · ${counts.transfer} transferencias · ${skipped} · ${counts.review} en revisión`;
+  }
+  return `Plan: ${counts.create} por crear · ${counts.link} por enlazar · ${counts.transfer} transferencias · ${skipped} · ${counts.review} en revisión`;
+}
+
+export function renderReviews(plan: SyncPlan): string {
+  const reviews = plan.actions.filter((a) => a.kind === "review");
+  if (reviews.length === 0) return "";
+  const lines = reviews.map((a) => {
+    const r = rowOf(a);
+    return `  - ${r.date} · ${r.account} · ${r.amount} · ${r.glosa}: ${r.detail}`;
+  });
+  return ["En revisión (no se escribió nada):", ...lines].join("\n");
+}
+
+export function renderUnlinked(
+  rows: { external: ExternalAccount; reason: string; suggestion: string | null }[],
+): string {
+  if (rows.length === 0) return "";
+  const lines = rows.map((r) => {
+    const base = `  - «${r.external.name}» (${r.external.kind}, ${r.external.currency}, ref ${r.external.ref}): ${r.reason}.`;
+    const tail = r.suggestion
+      ? ` Sugerida: «${r.suggestion}». Corre con --link para enlazarla.`
+      : " No tienes una cuenta activa de esa moneda: créala en /cuentas y corre con --link.";
+    return base + tail;
+  });
+  return ["Cuentas del banco sin enlace (no se sincronizaron):", ...lines].join("\n");
+}

@@ -1,0 +1,151 @@
+# Bank-sync
+
+## Qué es
+
+Scripts **locales** (`pnpm bank-sync <proveedor> --email <email>`) que bajan los movimientos de tu banco y los agregan a moneytor solo cuando corresponde. Nada corre en Vercel: el script se conecta directo a Neon con `DATABASE_URL` y escribe con una transacción (todo o nada). Sin `--commit` es un ensayo (dry-run) que solo muestra el plan.
+
+## Instalación
+
+```bash
+pnpm install
+```
+
+- Solo para bancos que usan navegador: `pnpm exec playwright install chromium`. Nunca se instala en `postinstall`.
+- `.env.local` con `DATABASE_URL` / `DATABASE_URL_UNPOOLED` (por ejemplo con `vercel env pull .env.local`). Se usa `DATABASE_URL_UNPOOLED` si existe. El script muestra `host:puerto/base` al iniciar para que confirmes a qué base apunta.
+
+## Uso
+
+```bash
+pnpm bank-sync <proveedor> --email tu@email.com [opciones]
+pnpm bank-sync --help
+pnpm bank-sync <proveedor> --help   # incluye los parámetros del proveedor
+```
+
+| Opción | Qué hace |
+|---|---|
+| `--email <email>` | Obligatorio. Email de tu usuario de moneytor (debes haber entrado una vez a la app). |
+| `--from` / `--to` `<AAAA-MM-DD>` | Rango. Por defecto, los últimos 30 días (con hoy). Máximo 365 días, `--to` no puede ser futuro. |
+| `--commit` | Escribe en la base. Sin esto, solo muestra el plan. |
+| `--link` | Pregunta a qué cuenta de moneytor corresponde cada cuenta del banco sin enlace. Los enlaces se guardan **aunque no uses `--commit`**: es una configuración confirmada cuenta a cuenta, no una escritura de movimientos. |
+| `--include-pending` | Incluye pendientes o no facturados. |
+| `--headful` | Navegador visible (segundo factor, captcha). |
+| `--save-session` | Guarda la sesión del navegador en `.bank-sync/sessions/<proveedor>.json` (permisos 0600). |
+| `--capture <carpeta>` | Guarda respuestas crudas **sanitizadas**. |
+
+**Credenciales:** cada proveedor declara sus parámetros (por ejemplo `--rut`, `--password`). El orden de resolución es argumento → variable de entorno → prompt (oculto si es secreto, solo con terminal). **No pases contraseñas como argumento**: quedan en el historial del shell. Usa la variable de entorno o deja que el script la pida. Las credenciales nunca se guardan.
+
+## Flujo recomendado
+
+1. `--link`: enlaza las cuentas del banco con tus cuentas de moneytor (una sola vez por cuenta).
+2. Dry-run: revisa la tabla y el resumen.
+3. `--commit`: escribe.
+
+Ejemplo con el proveedor de prueba:
+
+```bash
+pnpm bank-sync fake --email tu@email.com --file fixtures/fake.json --link
+pnpm bank-sync fake --email tu@email.com --file fixtures/fake.json
+pnpm bank-sync fake --email tu@email.com --file fixtures/fake.json --commit
+```
+
+Las cuentas del banco sin enlace **no se consultan**: se listan con una sugerencia y la instrucción de correr con `--link`. Un enlace a una cuenta archivada, de otra moneda o que no es tuya se trata como sin enlace.
+
+## Qué decide el motor
+
+Para cada movimiento decide la primera regla que aplica:
+
+| # | Condición | Acción |
+|---|---|---|
+| 0 | Monto no positivo o mayor a `MAX_SAFE_INTEGER`, fecha fuera de `--from..--to`, sin id | `review` |
+| 1 | Pendiente y sin `--include-pending` | `skip:pending` |
+| 2 | Cuota `n > 1` | `skip:installment` |
+| 3 | `(cuenta, external_id)` ya existe | `skip:existing` (un id repetido en el mismo lote va a `review`) |
+| 4 | Un movimiento **sin enlazar** de la misma cuenta, mismo monto, mismo tipo y ±3 días | `link:existing` (si hay varios candidatos, o varios movimientos reclaman el mismo, `review`) |
+| 5 | Otra pata de transferencia dentro del lote (ver abajo) | `transfer` |
+| 6 | Glosa de transferencia y la contraparte ya existe suelta (ingreso o gasto) en otra cuenta, misma moneda, mismo monto, ±3 días | `review` con sugerencia (no se modifica nada) |
+| 7 | Nada de lo anterior | `create` (`out` → gasto, `in` → ingreso) |
+
+**Mismo tipo** en el enlace: una salida calza con un gasto o con una pata `out` de transferencia; una entrada, con un ingreso o una pata `in`. Así también se enlazan transferencias registradas a mano.
+
+**Transferencias dentro del lote** (una salida `a` y una entrada `b` en cuentas distintas, a ±3 días). Se empareja solo si la pareja es única en ambos sentidos:
+
+- *Fuerte* (primera pasada): mismo `external_id`, o el `counterparty.accountRef` de uno es la cuenta del otro. Si la moneda es la misma, los montos deben ser iguales.
+- *Normal* (segunda pasada): misma moneda, mismo monto y glosa de transferencia en alguno; monedas distintas, glosa de transferencia en ambos.
+- Si hay varias contrapartes posibles, todos van a `review`.
+- Glosa de transferencia (`TRANSFER_HINT_RE` en `scripts/bank-sync/core/text.ts`): pago de tarjeta, pago recibido, traspaso, transferencia, TEF, Wise, carga de saldo, abono de pago.
+
+Una transferencia se escribe como las dos patas con la **fecha de la pata de salida**, la glosa de la salida como nota y el `external_id` de cada pata.
+
+## Categorización
+
+1. **Historial:** la categoría más usada (luego la más reciente) para el mismo comercio y tipo. El comercio sale de la glosa sin números ni símbolos (`UBER TRIP 4471` → `UBER TRIP`).
+2. **`scripts/bank-sync/rules.json`** (ignorado por git; copia `rules.example.json`): reglas en orden, la primera que calza gana.
+
+   ```json
+   { "rules": [
+     { "pattern": "UBER|CABIFY", "category": "Transporte" },
+     { "pattern": "REMUNERACION", "category": "Sueldo", "kind": "income" }
+   ] }
+   ```
+
+   `pattern` es una expresión regular sin distinguir mayúsculas, aplicada a la glosa normalizada (mayúsculas, sin tildes). La categoría debe existir y estar activa, si no se ignora con un aviso.
+3. **«Por categorizar»:** se crea (por tipo) dentro de la transacción si falta. Si existe archivada, la corrida falla antes de escribir: restáurala en `/categorias`.
+
+## Cuotas
+
+La compra se registra **completa** en la fecha de compra (cuota 1, con el monto total y la nota `(N cuotas)`). Las cuotas `n > 1` se omiten (`skip:installment`). Más adelante podrá ser configurable. Los proveedores deben entregar el monto total en la cuota 1.
+
+## Pendientes
+
+Se omiten por defecto. `--include-pending` puede duplicar si el banco cambia el id al contabilizar el movimiento.
+
+## Transferencias entre proveedores
+
+Si la otra pata ya existe como gasto o ingreso suelto (por ejemplo, sincronizada antes desde otro banco), el movimiento queda en `review` y se convierte a mano en la app: el script nunca modifica movimientos existentes salvo ponerles `external_id` y `source` al enlazarlos.
+
+## Deshacer
+
+`/movimientos/importar` → **Deshacer importación** en la fila `bank-sync:<proveedor> <desde>..<hasta>`. Revierte los movimientos creados. Los movimientos enlazados (`link:existing`) **conservan** su `external_id` y `source` (no llevan `import_id`, para no borrar algo cargado a mano), así que una nueva corrida los ve como existentes y no duplica. Una corrida que solo enlaza no crea fila de importación. Las categorías creadas se mantienen.
+
+## Sesión y capturas
+
+- `--save-session` guarda el estado del navegador en `.bank-sync/sessions/` (carpeta 0700, archivo 0600). `.bank-sync/` está en `.gitignore`.
+- `--capture <carpeta>` debe estar **dentro de `.bank-sync/`** (por ejemplo `.bank-sync/captures`) o **fuera del repo**; cualquier otra ruta dentro del repo es un error de uso. Cada archivo queda 0600.
+- Todo log, tabla y captura pasa por el redactor: RUT, emails, números de cuenta/tarjeta (≥ 9 dígitos), contraseñas, tokens y nombres de titular se enmascaran (`****6789`, `[redactado]`, `***`). Los proveedores deben registrar los datos personales que conozcan con `ctx.redact(...)` apenas los obtengan (nombre del titular, RUT, números de cuenta). Los secretos de `params` se registran solos.
+- La base guarda la glosa sin enmascarar (es tu propia base); los logs y la tabla sí la enmascaran.
+
+## Seguridad y advertencias
+
+- Automatizar el acceso a un banco puede infringir sus términos de uso. Úsalo bajo tu responsabilidad y solo con tus propias cuentas.
+- Un login fallido repetido puede **bloquear tu clave**: el script hace como máximo **1 intento de login por corrida** y no reintenta.
+- Sin bypass de segundo factor ni de captcha: si el banco lo pide, completa el paso a mano con `--headful` (`ctx.waitForHuman`).
+- Ritmo humano: pausas aleatorias entre cuentas.
+- Las credenciales no se persisten. Corre siempre un dry-run antes de `--commit`.
+- Los scripts corren como administrador local: el `userId` sale solo de `--email`, y toda consulta filtra por él.
+
+## Agregar un proveedor
+
+El contrato está en `scripts/bank-sync/core/provider.ts`.
+
+1. Crea `scripts/bank-sync/providers/<id>/index.ts` que exporte `create<X>Provider(): BankProvider` (una instancia nueva por corrida; puede guardar estado de sesión en su closure). Implementa `login`, `listAccounts` y `fetchMovements`, y declara `params` (flag, env, secreto, obligatorio, prompt). El core los resuelve y los agrega a `--help`.
+2. Pon los normalizadores **puros** en `providers/<id>/parse.ts`, con tests (`*.test.ts`, que `pnpm test` ejecuta solo) y fixtures **sanitizadas** en `providers/<id>/fixtures/`.
+3. En `core/registry.ts`, reemplaza el `null` de tu proveedor (cada entrada está separada por un comentario para evitar conflictos de merge entre PR paralelos).
+4. Reglas: `externalId` estable entre corridas (id del banco o hash de fecha|monto|glosa|índice del día); `amountMinor` `bigint` positivo en unidades menores; la compra en cuotas con el monto total en la cuota 1; nunca el número de cuenta completo en `ExternalAccount.ref`.
+5. Helpers del core: `ctx.browser()` (Playwright perezoso, locale es-CL), `ctx.waitForHuman()` (2FA con timeout), `ctx.humanPause()`, `ctx.capture.save()` (sanitiza antes de escribir), `ctx.redact()` y `BankSyncError` con código (`auth`, `blocked`, `second_factor`, `captcha`, `maintenance`, `provider`, …).
+6. Para probar el motor con tu capa de navegación simulada, `runSync(options, provider)` se exporta desde `core/run.ts`.
+7. Reglas de código en `scripts/`: imports relativos con extensión `.ts`, `import type` para tipos, sin `enum`, sin `@/…`, sin `server-only` ni `src/server/*`, sin `0n` (usa `BigInt(0)`), sin `import.meta` ni top-level await.
+
+## Banco Falabella
+
+<!-- sección de BS-2 -->
+_Pendiente: BS-2 (#30)._
+
+## Banco de Chile
+
+<!-- sección de BS-3 -->
+_Pendiente: BS-3 (#31)._
+
+## Wise
+
+<!-- sección de BS-4 -->
+_Pendiente: BS-4 (#32)._

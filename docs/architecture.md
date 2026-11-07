@@ -92,6 +92,7 @@ Consultas por carga de pantalla (todas filtradas por `user_id`, agregadas en SQL
 | `/categorias` | 1 (3 la primera vez: select, seed y select) | `listCategories`. |
 | `/presupuestos` | 2 | Categorías y presupuestos con progreso en una sola consulta. |
 | Mutación (Server Action) | 1–2 (+ diagnóstico solo si falla) + las consultas de la página re-renderizada por `revalidatePath` | Movimiento o transferencia: lectura de moneda + sentencia única. |
+| `pnpm bank-sync` (local) | ~8 por corrida (+1 transacción con `--commit`) | Despierta Neon una vez; uso manual y esporádico, no pasa por Vercel. |
 
 - **Sin polling:** el grep `setInterval|setTimeout|router.refresh|next/image|<img|remotePatterns` sobre `src`, y `crons` en `vercel.json`, no devuelven resultados (al momento de MT-10; la única coincidencia de `next/image` es el matcher de `src/proxy.ts`, que excluye `_next/image`).
 - **Neon** (uso personal): compute de 0,25 CU con scale-to-zero a 5 min. Una sesión de ~5 min mantiene el compute despierto ~10 min (uso + cola de 5 min) ≈ 0,04 CU-h. Con 3–10 sesiones al día, **≈ 4–13 CU-h/mes** frente a 100. Almacenamiento: ~200 B por movimiento con índices; 10.000 movimientos ≈ 2–4 MB.
@@ -124,7 +125,7 @@ Set por defecto: `listCategories(userId)` (`src/server/categories.ts`) lo siembr
 Eliminar solo borra categorías sin movimientos ni presupuestos; si tienen uso se archivan. El `kind` no se puede cambiar si la categoría tiene uso.
 
 ### `transactions`
-`id`, `user_id`, `account_id` (`on delete no action`), `category_id` (nullable, `on delete no action`), `type` (`income` | `expense` | `transfer`), `amount_minor` (bigint, check > 0), `occurred_at` (date), `note`, `transfer_group_id` (nullable), `transfer_direction` (nullable, enum `transfer_direction`: `out` | `in`), `import_id` (nullable, FK a `imports`, `on delete cascade`; índice parcial `where import_id is not null`), `created_at`, `updated_at`.
+`id`, `user_id`, `account_id` (`on delete no action`), `category_id` (nullable, `on delete no action`), `type` (`income` | `expense` | `transfer`), `amount_minor` (bigint, check > 0), `occurred_at` (date), `note`, `transfer_group_id` (nullable), `transfer_direction` (nullable, enum `transfer_direction`: `out` | `in`), `import_id` (nullable, FK a `imports`, `on delete cascade`; índice parcial `where import_id is not null`), `external_id` (nullable; id del banco, solo en filas de bank-sync), `source` (nullable; `bank-sync:<proveedor>`, null = manual), `created_at`, `updated_at`. Índice único parcial `transactions_user_account_external_id_uq` sobre `(user_id, account_id, external_id) where external_id is not null`: garantía final contra duplicados de bank-sync, incluso con dos corridas en paralelo.
 
 Check `transactions_transfer_consistency`: una `transfer` debe tener `transfer_group_id` y `transfer_direction` y no tener `category_id`; un `income`/`expense` no puede tener `transfer_group_id` ni `transfer_direction`.
 
@@ -132,6 +133,9 @@ Una transferencia son dos filas `transfer` con el mismo `transfer_group_id`: la 
 
 ### `imports`
 `id`, `user_id`, `file_name`, `row_count` (check > 0), `created_at`; índice `(user_id, created_at)`. Una fila por importación desde Excel/CSV (no se guarda el archivo). Ver [Importación](#importación-excelcsv).
+
+### `account_links`
+`id`, `user_id`, `account_id` (FK a `accounts`, `on delete cascade`), `provider`, `external_ref`, `created_at`; único `(user_id, provider, external_ref)`. Enlaza una cuenta externa de un proveedor de bank-sync con una cuenta de moneytor. Solo la usan los scripts locales (ver [Bank-sync](#bank-sync-scripts-locales)).
 
 ### `budgets`
 `id`, `user_id`, `category_id` (`on delete no action`), `period` (`weekly` | `monthly`), `amount_minor` (bigint, check > 0), `currency` (check `^[A-Z]{3}$`), `starts_on`, `created_at`, `updated_at`. El progreso se calcula al leer. Índice único `budgets_user_category_period_currency_uq` sobre `(user_id, category_id, period, currency)` (migración `0002`): se permite semanal y mensual para la misma categoría, o la misma categoría en dos monedas. Los presupuestos se **borran** (sin archivado; nada los referencia). `starts_on` es `min(hoy, inicio del periodo visto)` (`budgetStartsOn` en `src/lib/periods.ts`): al crear mirando un periodo pasado (`?fecha=`), el presupuesto empieza en ese periodo (lunes o día 1 según su tipo) y aparece en esa vista y en las siguientes; mirando hoy o el futuro, empieza hoy. Aparece en todo periodo cuyo fin sea `>= starts_on`, y el primer periodo cuenta completo.
@@ -141,7 +145,7 @@ Una transferencia son dos filas `transfer` con el mismo `transfer_group_id`: la 
 - Los totales de ingresos/gastos (resúmenes, presupuestos, dashboard) filtran `type in ('income','expense')`; las transferencias solo afectan saldos.
 - Toda tabla lleva `user_id` y toda consulta filtra por el `userId` de la sesión.
 - Cuentas y categorías se archivan con `archived_at`; una categoría sin uso se puede eliminar.
-- Índices: en `transactions` `(user_id, occurred_at)`, `(user_id, account_id)` y el único `(transfer_group_id, transfer_direction)` (a lo sumo una salida y una entrada por grupo; la columna líder sirve para buscar el par); en `categories` el único `(user_id, kind, lower(name))`; en `budgets` el único `(user_id, category_id, period, currency)`.
+- Índices: en `transactions` `(user_id, occurred_at)`, `(user_id, account_id)` y el único `(transfer_group_id, transfer_direction)` (a lo sumo una salida y una entrada por grupo; la columna líder sirve para buscar el par); en `categories` el único `(user_id, kind, lower(name))`; en `budgets` el único `(user_id, category_id, period, currency)`; en `transactions` también el único parcial `(user_id, account_id, external_id) where external_id is not null`; en `account_links` el único `(user_id, provider, external_ref)`.
 - La tabla `neon_auth.user` se declara en `src/db/neon-auth.ts`, fuera del schema que lee drizzle-kit, para que las migraciones no la creen. `db:migrate` requiere Neon Auth habilitado en la rama.
 
 ## Montos y monedas
@@ -187,3 +191,11 @@ Una transferencia son dos filas `transfer` con el mismo `transfer_group_id`: la 
 - **4 peticiones por carga, en paralelo** (`getDashboardData` en `src/server/dashboard.ts`): saldos (`listAccountsQuery`), `db.batch` con el resumen del periodo (`periodSummaryQuery` sin cambios: un agregado por moneda/tipo/categoría + `sum() over` para los totales) y las categorías activas (`activeCategoriesQuery`, para el teclado y los íconos), presupuestos (`listBudgetsQuery`) y últimos 5 movimientos (`listTransactionsQuery` con `limit 5`). Si el usuario no tiene categorías activas, una vez se llama `listCategories` (siembra las por defecto). Sin migración: usan los índices `(user_id, occurred_at)` y `(user_id, account_id)`.
 - Ingresos/gastos filtran `type in ('income','expense')`; los movimientos en cuentas archivadas cuentan en el resumen; los saldos y su total por moneda solo incluyen cuentas activas (total sumado en JS con BigInt sobre filas ya agregadas en SQL).
 - Dona en SVG propio, sin librería de gráficos. Son Server Components salvo el sheet de ingreso rápido (`src/components/quick-entry/*`, teclado calculadora que llama a `saveTransactionAction`), el swipe de periodo y el selector de tema. Las acciones de movimientos y transferencias revalidan también `/dashboard`.
+
+## Bank-sync (scripts locales)
+
+- Scripts que corren **en la máquina del usuario** (`pnpm bank-sync <proveedor> --email <email>`, `scripts/bank-sync/`); nada de esto se despliega ni pasa por Vercel. Bajan movimientos de un banco, deciden una acción por cada uno (`skip:existing`, `link:existing`, `transfer`, `skip:pending`, `skip:installment`, `create`, `review`) y, solo con `--commit`, los escriben.
+- **Driver distinto al de la app:** usan `postgres` (postgres.js, TCP) con `drizzle-orm/postgres-js` para tener una **transacción interactiva real** (la app usa neon-http, que no las tiene). Una corrida es todo o nada. No importan `src/server/*` ni `getDb()` (una regla de ESLint lo impide).
+- **Aislamiento:** los scripts corren como administrador local y no usan `requireUser()`. El `userId` sale únicamente de `--email` (consulta a `neon_auth.user`) y se pasa explícitamente a cada consulta de `scripts/bank-sync/core/repo.ts`, que filtra siempre por `user_id`; las escrituras validan que cuentas y categorías sean del mismo usuario dentro de la transacción.
+- **Deshacer:** los movimientos nuevos cuelgan de una fila de `imports` (`bank-sync:<proveedor> <desde>..<hasta>`), así que "Deshacer importación" los revierte. Los movimientos existentes que solo se enlazan conservan su `external_id`.
+- Guía de uso y de cómo agregar proveedores: [`docs/bank-sync.md`](bank-sync.md).

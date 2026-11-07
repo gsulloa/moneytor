@@ -120,6 +120,9 @@ export const transactions = pgTable(
     transferGroupId: uuid("transfer_group_id"),
     transferDirection: transferDirection("transfer_direction"),
     importId: uuid("import_id").references(() => imports.id, { onDelete: "cascade" }),
+    // bank-sync (scripts locales): id del banco y origen (`bank-sync:<proveedor>`; null = manual).
+    externalId: text("external_id"),
+    source: text("source"),
     ...timestamps,
   },
   (t) => [
@@ -139,6 +142,28 @@ export const transactions = pgTable(
       t.transferGroupId,
       t.transferDirection,
     ),
+    // Garantía final contra duplicados de bank-sync, incluso con dos corridas en paralelo.
+    uniqueIndex("transactions_user_account_external_id_uq")
+      .on(t.userId, t.accountId, t.externalId)
+      .where(sql`${t.externalId} is not null`),
+  ],
+);
+
+// Enlace entre una cuenta externa de un proveedor de bank-sync y una cuenta de moneytor.
+export const accountLinks = pgTable(
+  "account_links",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: userId(),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => accounts.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(),
+    externalRef: text("external_ref").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("account_links_user_provider_ref_uq").on(t.userId, t.provider, t.externalRef),
   ],
 );
 
@@ -175,6 +200,7 @@ export type Category = typeof categories.$inferSelect;
 export type NewCategory = typeof categories.$inferInsert;
 export type Transaction = typeof transactions.$inferSelect;
 export type NewTransaction = typeof transactions.$inferInsert;
+export type AccountLink = typeof accountLinks.$inferSelect;
 export type ImportRecord = typeof imports.$inferSelect;
 export type Budget = typeof budgets.$inferSelect;
 export type NewBudget = typeof budgets.$inferInsert;

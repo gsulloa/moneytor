@@ -1,0 +1,226 @@
+// TODAS las consultas del script viven aquí y TODAS reciben `userId` (salvo findUserIdByEmail,
+// que lo resuelve). El `userId` sale únicamente de --email; nunca del proveedor ni de stdin.
+import { and, eq, gte, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";
+import {
+  accountLinks,
+  accounts,
+  categories,
+  transactions,
+  type AccountType,
+} from "../../../src/db/schema.ts";
+import type { CategoryRef, EntryKind, HistoryRow } from "./categorize.ts";
+import type { ScriptDb } from "./db.ts";
+import type { ExistingTx } from "./engine.ts";
+import { BankSyncError } from "./errors.ts";
+import type { ProviderId } from "./provider.ts";
+
+/** Q1. Resuelve el usuario por email. 0 filas → null; 2 → error. */
+export async function findUserIdByEmail(db: ScriptDb, email: string): Promise<string | null> {
+  const rows = await db.execute<{ id: string }>(
+    sql`select id from neon_auth."user" where lower(email) = lower(${email}) limit 2`,
+  );
+  if (rows.length === 0) return null;
+  if (rows.length > 1) {
+    throw new BankSyncError("user_not_found", "Hay más de un usuario con ese email.");
+  }
+  return String(rows[0].id);
+}
+
+/** Q2. Cuentas del usuario. */
+export async function listUserAccounts(
+  db: ScriptDb,
+  userId: string,
+): Promise<{ id: string; name: string; type: AccountType; currency: string; archived: boolean }[]> {
+  const rows = await db
+    .select({
+      id: accounts.id,
+      name: accounts.name,
+      type: accounts.type,
+      currency: accounts.currency,
+      archivedAt: accounts.archivedAt,
+    })
+    .from(accounts)
+    .where(eq(accounts.userId, userId));
+  return rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    type: r.type,
+    currency: r.currency,
+    archived: r.archivedAt !== null,
+  }));
+}
+
+export type AccountLinkRow = {
+  externalRef: string;
+  accountId: string;
+  accountName: string;
+  currency: string;
+  archived: boolean;
+};
+
+/** Q3. Enlaces del proveedor. El join filtra por user_id: un enlace a una cuenta ajena no aparece. */
+export async function listAccountLinks(
+  db: ScriptDb,
+  userId: string,
+  provider: ProviderId,
+): Promise<AccountLinkRow[]> {
+  const rows = await db
+    .select({
+      externalRef: accountLinks.externalRef,
+      accountId: accounts.id,
+      accountName: accounts.name,
+      currency: accounts.currency,
+      archivedAt: accounts.archivedAt,
+    })
+    .from(accountLinks)
+    .innerJoin(accounts, and(eq(accounts.id, accountLinks.accountId), eq(accounts.userId, userId)))
+    .where(and(eq(accountLinks.userId, userId), eq(accountLinks.provider, provider)));
+  return rows.map((r) => ({
+    externalRef: r.externalRef,
+    accountId: r.accountId,
+    accountName: r.accountName,
+    currency: r.currency,
+    archived: r.archivedAt !== null,
+  }));
+}
+
+/** Q4. Categorías del usuario. */
+export async function listUserCategories(db: ScriptDb, userId: string): Promise<CategoryRef[]> {
+  const rows = await db
+    .select({
+      id: categories.id,
+      name: categories.name,
+      kind: categories.kind,
+      archivedAt: categories.archivedAt,
+    })
+    .from(categories)
+    .where(eq(categories.userId, userId));
+  return rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    kind: r.kind,
+    archived: r.archivedAt !== null,
+  }));
+}
+
+/** Q5. Historial agregado en SQL: nota + tipo + categoría activa. */
+export async function listCategoryHistory(db: ScriptDb, userId: string): Promise<HistoryRow[]> {
+  const rows = await db
+    .select({
+      note: transactions.note,
+      type: transactions.type,
+      categoryId: transactions.categoryId,
+      count: sql<number>`count(*)::int`,
+      lastAt: sql<string>`max(${transactions.occurredAt})::text`,
+    })
+    .from(transactions)
+    .innerJoin(
+      categories,
+      and(
+        eq(categories.id, transactions.categoryId),
+        eq(categories.userId, userId),
+        isNull(categories.archivedAt),
+      ),
+    )
+    .where(
+      and(
+        eq(transactions.userId, userId),
+        inArray(transactions.type, ["income", "expense"]),
+        isNotNull(transactions.note),
+      ),
+    )
+    .groupBy(transactions.note, transactions.type, transactions.categoryId);
+  const out: HistoryRow[] = [];
+  for (const r of rows) {
+    if (r.note === null || r.categoryId === null) continue;
+    out.push({
+      note: r.note,
+      type: r.type as EntryKind,
+      categoryId: r.categoryId,
+      count: Number(r.count),
+      lastAt: r.lastAt,
+    });
+  }
+  return out;
+}
+
+const ID_BATCH = 1000;
+
+/** Q6. Claves `${accountId}|${externalId}` que ya existen. */
+export async function findExistingExternalKeys(
+  db: ScriptDb,
+  userId: string,
+  accountIds: string[],
+  externalIds: string[],
+): Promise<Set<string>> {
+  const keys = new Set<string>();
+  const accs = [...new Set(accountIds)];
+  const exts = [...new Set(externalIds)];
+  if (accs.length === 0 || exts.length === 0) return keys;
+  for (let i = 0; i < exts.length; i += ID_BATCH) {
+    const rows = await db
+      .select({ accountId: transactions.accountId, externalId: transactions.externalId })
+      .from(transactions)
+      .where(
+        and(
+          eq(transactions.userId, userId),
+          inArray(transactions.accountId, accs),
+          inArray(transactions.externalId, exts.slice(i, i + ID_BATCH)),
+        ),
+      );
+    for (const r of rows) keys.add(`${r.accountId}|${r.externalId}`);
+  }
+  return keys;
+}
+
+/** Q7. Movimientos de TODAS las cuentas del usuario en [from, to] (el llamador pasa from-3 y to+3). */
+export async function listWindowTransactions(
+  db: ScriptDb,
+  userId: string,
+  from: string,
+  to: string,
+): Promise<ExistingTx[]> {
+  const rows = await db
+    .select({
+      id: transactions.id,
+      accountId: transactions.accountId,
+      accountName: accounts.name,
+      accountCurrency: accounts.currency,
+      type: transactions.type,
+      transferDirection: transactions.transferDirection,
+      amountMinor: transactions.amountMinor,
+      occurredAt: transactions.occurredAt,
+      externalId: transactions.externalId,
+    })
+    .from(transactions)
+    .innerJoin(accounts, and(eq(accounts.id, transactions.accountId), eq(accounts.userId, userId)))
+    .where(
+      and(
+        eq(transactions.userId, userId),
+        gte(transactions.occurredAt, from),
+        lte(transactions.occurredAt, to),
+      ),
+    );
+  return rows.map((r) => ({ ...r, amountMinor: Number(r.amountMinor) }));
+}
+
+/**
+ * W0 (--link). Valida en la misma sentencia que la cuenta es del usuario y está activa.
+ * El upsert solo puede tocar la fila con el mismo user_id (es parte de la clave).
+ */
+export async function upsertAccountLink(
+  db: ScriptDb,
+  userId: string,
+  provider: ProviderId,
+  externalRef: string,
+  accountId: string,
+): Promise<boolean> {
+  const rows = await db.execute(sql`
+    insert into account_links (user_id, account_id, provider, external_ref)
+    select ${userId}::uuid, a.id, ${provider}::text, ${externalRef}::text
+    from accounts a
+    where a.id = ${accountId}::uuid and a.user_id = ${userId}::uuid and a.archived_at is null
+    on conflict (user_id, provider, external_ref) do update set account_id = excluded.account_id
+    returning id`);
+  return rows.length > 0;
+}

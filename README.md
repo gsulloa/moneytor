@@ -38,3 +38,4 @@ Deploy y configuración de producción (OAuth de Google, migraciones, smoke test
 | `pnpm db:generate` | Genera migraciones SQL con drizzle-kit |
 | `pnpm db:migrate` | Aplica las migraciones (usa `DATABASE_URL_UNPOOLED`) |
 | `pnpm db:studio` | Drizzle Studio |
+| `pnpm bank-sync` | Sincroniza movimientos bancarios desde tu máquina ([guía](docs/bank-sync.md)) |

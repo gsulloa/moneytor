@@ -41,6 +41,7 @@ export type TransactionListItem = {
   amountMinor: number;
   occurredAt: string; // "YYYY-MM-DD"
   note: string | null;
+  source: string | null; // null = manual; "bank-sync:<proveedor>"
   account: { id: string; name: string; currency: string; archived: boolean };
   category: {
     id: string;
