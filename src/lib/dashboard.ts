@@ -1,7 +1,6 @@
 // Helpers puros del dashboard. Solo `import type` (lo corre `node --test`).
 // Sin literales BigInt (target ES2017): usar BigInt(n).
 import type { AccountListItem, AccountTypeValue } from "./accounts";
-import type { CurrencyCode } from "./money";
 
 export const DASHBOARD_TOP_CATEGORIES = 5;
 export const DASHBOARD_RECENT_LIMIT = 5;
@@ -14,14 +13,14 @@ export type BalanceAccount = {
   balanceMinor: number;
 };
 export type CurrencyBalances = {
-  currency: CurrencyCode;
+  currency: string;
   totalMinor: bigint;
   accounts: BalanceAccount[];
 };
 
-/** Fila de `periodSummaryQuery` ya validada (moneda conocida). */
+/** Fila del agregado; la moneda puede no estar en CURRENCY_CODES. */
 export type PeriodSummaryRow = {
-  currency: CurrencyCode;
+  currency: string;
   type: "income" | "expense";
   categoryId: string | null;
   categoryName: string | null;
@@ -39,7 +38,7 @@ export type CategoryExpense = {
   percent: number; // % entero del gasto total de la moneda
 };
 export type CurrencySummary = {
-  currency: CurrencyCode;
+  currency: string;
   incomeMinor: bigint;
   expenseMinor: bigint;
   netMinor: bigint; // income - expense
@@ -62,7 +61,7 @@ export function sharePercent(part: bigint, total: bigint): number {
 
 /** Agrupa cuentas ACTIVAS por moneda (código asc), total con BigInt; respeta el orden de entrada. */
 export function groupBalancesByCurrency(accounts: AccountListItem[]): CurrencyBalances[] {
-  const byCurrency = new Map<CurrencyCode, CurrencyBalances>();
+  const byCurrency = new Map<string, CurrencyBalances>();
   for (const a of accounts) {
     if (a.archived) continue;
     let group = byCurrency.get(a.currency);
@@ -85,7 +84,7 @@ export function buildPeriodSummary(
   rows: PeriodSummaryRow[],
   topN: number = DASHBOARD_TOP_CATEGORIES,
 ): CurrencySummary[] {
-  const byCurrency = new Map<CurrencyCode, PeriodSummaryRow[]>();
+  const byCurrency = new Map<string, PeriodSummaryRow[]>();
   for (const r of rows) {
     const list = byCurrency.get(r.currency);
     if (list) list.push(r);

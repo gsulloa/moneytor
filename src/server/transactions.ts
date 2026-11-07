@@ -144,7 +144,7 @@ function toTransactionListItem(r: TransactionRow): TransactionListItem {
     account: {
       id: r.accountId,
       name: r.accountName,
-      currency: r.accountCurrency as CurrencyCode,
+      currency: r.accountCurrency,
       archived: r.accountArchivedAt !== null,
     },
     category: r.categoryId
@@ -164,7 +164,7 @@ function toTransactionListItem(r: TransactionRow): TransactionListItem {
         ? {
             accountId: r.cpAccountId,
             accountName: r.cpAccountName ?? "",
-            currency: r.cpAccountCurrency as CurrencyCode,
+            currency: r.cpAccountCurrency ?? "",
             archived: r.cpAccountArchivedAt !== null,
             amountMinor: r.cpAmountMinor,
           }

@@ -104,9 +104,30 @@ function toBigInt(minor: number | bigint): bigint {
   return BigInt(minor);
 }
 
+const intlExponents = new Map<string, number>();
+/**
+ * Exponente para MOSTRAR un monto. Tabla ISO si la moneda está soportada; si no (p. ej. una
+ * moneda insertada a mano en la DB), el que use Intl para ese código; si Intl no lo acepta, 2.
+ * Nunca lanza. Para PARSEAR se sigue usando `currencyExponent` (solo monedas soportadas).
+ */
+export function displayExponent(currency: string): number {
+  if (isCurrencyCode(currency)) return CURRENCIES[currency].exponent;
+  let exp = intlExponents.get(currency);
+  if (exp === undefined) {
+    try {
+      exp =
+        new Intl.NumberFormat("es-CL", { style: "currency", currency }).resolvedOptions()
+          .maximumFractionDigits ?? 2;
+    } catch {
+      exp = 2;
+    }
+    intlExponents.set(currency, exp);
+  }
+  return exp;
+}
+
 /** Arma "[-]ent<sep>dec" a partir de unidades menores, sin miles. */
-function decimalString(minor: number | bigint, currency: CurrencyCode, sep: string): string {
-  const exp = currencyExponent(currency);
+function decimalString(minor: number | bigint, exp: number, sep: string): string {
   const big = toBigInt(minor);
   const neg = big < BigInt(0);
   const abs = neg ? -big : big;
@@ -115,26 +136,47 @@ function decimalString(minor: number | bigint, currency: CurrencyCode, sep: stri
   return (neg ? "-" : "") + decimal;
 }
 
-const formatters = new Map<CurrencyCode, Intl.NumberFormat>();
+const formatters = new Map<string, Intl.NumberFormat | null>();
+const plainFormatters = new Map<number, Intl.NumberFormat>();
 
-/** Formatea unidades menores con Intl es-CL, p. ej. formatMoney(100000, "CLP") === "$100.000". */
-export function formatMoney(minor: number | bigint, currency: CurrencyCode): string {
-  const exp = currencyExponent(currency);
-  const value = decimalString(minor, currency, ".");
-  let fmt = formatters.get(currency);
+function plainFormatter(exp: number): Intl.NumberFormat {
+  let fmt = plainFormatters.get(exp);
   if (!fmt) {
-    fmt = new Intl.NumberFormat("es-CL", {
-      style: "currency",
-      currency,
-      minimumFractionDigits: exp,
-      maximumFractionDigits: exp,
-    });
-    formatters.set(currency, fmt);
+    fmt = new Intl.NumberFormat("es-CL", { minimumFractionDigits: exp, maximumFractionDigits: exp });
+    plainFormatters.set(exp, fmt);
   }
-  return fmt.format(value as `${number}`);
+  return fmt;
 }
 
-/** Valor para precargar un input editable: sin miles, coma decimal. 123456 USD → "1234,56"; -5 CLP → "-5". */
-export function formatMinorForInput(minor: number, currency: CurrencyCode): string {
-  return decimalString(minor, currency, ",");
+/**
+ * Formatea unidades menores con Intl es-CL, p. ej. formatMoney(100000, "CLP") === "$100.000".
+ * Acepta cualquier código y no lanza por la moneda: si Intl no lo acepta, "<número> <código>".
+ */
+export function formatMoney(minor: number | bigint, currency: string): string {
+  const exp = displayExponent(currency);
+  const value = decimalString(minor, exp, ".") as `${number}`;
+  let fmt = formatters.get(currency);
+  if (fmt === undefined) {
+    try {
+      fmt = new Intl.NumberFormat("es-CL", {
+        style: "currency",
+        currency,
+        minimumFractionDigits: exp,
+        maximumFractionDigits: exp,
+      });
+    } catch {
+      fmt = null; // código que Intl no acepta
+    }
+    formatters.set(currency, fmt);
+  }
+  if (fmt) return fmt.format(value);
+  return `${plainFormatter(exp).format(value)} ${currency}`;
+}
+
+/**
+ * Valor para precargar un input editable: sin miles, coma decimal. 123456 USD → "1234,56"; -5 CLP → "-5".
+ * Acepta cualquier código (ver displayExponent).
+ */
+export function formatMinorForInput(minor: number, currency: string): string {
+  return decimalString(minor, displayExponent(currency), ",");
 }

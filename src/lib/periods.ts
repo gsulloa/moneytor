@@ -42,3 +42,15 @@ export function periodFor(dateIso: string, period: Period): PeriodRange {
     end: toIso(new Date(Date.UTC(y, m, 0))),
   };
 }
+
+/**
+ * `starts_on` de un presupuesto nuevo: hoy, salvo que se cree mirando un periodo pasado
+ * (`referenceDate` < hoy). En ese caso empieza al inicio del periodo visto (lunes o día 1
+ * según `period`) para que aparezca en esa vista. Nunca después de hoy. Fechas "YYYY-MM-DD"
+ * (la comparación de strings ISO equivale a la de fechas).
+ */
+export function budgetStartsOn(today: string, referenceDate: string | null, period: Period): string {
+  if (!referenceDate || referenceDate >= today) return today;
+  const start = periodFor(referenceDate, period).start;
+  return start < today ? start : today;
+}

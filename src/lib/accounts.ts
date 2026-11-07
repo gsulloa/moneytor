@@ -16,7 +16,7 @@ export type AccountListItem = {
   id: string;
   name: string;
   type: AccountTypeValue;
-  currency: CurrencyCode;
+  currency: string; // puede ser una moneda fuera de CURRENCY_CODES (insertada a mano); mostrar solo con formatMoney
   initialBalanceMinor: number;
   balanceMinor: number;
   archived: boolean;

@@ -88,6 +88,21 @@ function TransactionForm({
     transaction ? formatMinorForInput(transaction.amountMinor, transaction.account.currency) : "",
   );
   const [amountNotice, setAmountNotice] = useState<string | null>(null);
+  // Último monto escrito por moneda: al volver a una moneda se restaura (al editar, se siembra con el original).
+  // Map mutable creado una vez; solo se muta en handlers.
+  const [amountsByCurrency] = useState(
+    () =>
+      new Map<string, string>(
+        transaction
+          ? [
+              [
+                transaction.account.currency,
+                formatMinorForInput(transaction.amountMinor, transaction.account.currency),
+              ],
+            ]
+          : [],
+      ),
+  );
 
   const categoryOptions = categoriesFor(type);
   const selectedAccount = accountOptions.find((a) => a.id === accountId);
@@ -97,10 +112,14 @@ function TransactionForm({
     const next = accountOptions.find((a) => a.id === nextId)?.currency;
     setAccountId(nextId);
     if (prev && next && prev !== next) {
-      if (amount.trim() !== "") {
-        setAmountNotice(`La cuenta está en ${next}. Vuelve a ingresar el monto.`);
-      }
-      setAmount("");
+      if (amount.trim() !== "") amountsByCurrency.set(prev, amount);
+      const restored = amountsByCurrency.get(next) ?? "";
+      setAmount(restored);
+      setAmountNotice(
+        restored === "" && amount.trim() !== ""
+          ? `La cuenta está en ${next}. Vuelve a ingresar el monto.`
+          : null,
+      );
     }
   }
 

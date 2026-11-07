@@ -34,7 +34,14 @@ Archivos: `src/server/neon-auth.ts` (instancia perezosa), `src/server/auth.ts` (
 - **`requireUser()`** es la única fuente de `userId` para `src/server/*`; no recibe argumentos y redirige al login sin sesión.
 - **Build sin env:** `getAuth()` es perezoso (no lee `process.env` al importar), así `pnpm build` pasa sin variables. Route handler y proxy lo evalúan por request.
 - **Cookie de sesión en caché:** el proxy la valida localmente (JWT, TTL 5 min, sin red); solo cada ~5 min hay una llamada a Neon Auth para re-emitirla. El proxy reenvía las cookies refrescadas en los headers del request para que el Server Component no vaya upstream ni intente setear cookies durante el render.
-- **Google:** en desarrollo usa las credenciales compartidas de Neon; las propias van en MT-10, y el dominio de producción debe agregarse a los *trusted domains* de Neon Auth.
+- **Google:** producción usa credenciales OAuth propias (guía en [`docs/deploy.md`](deploy.md)).
+
+## Aislamiento por usuario y RLS
+
+- **Regla:** `userId` solo sale de `requireUser()` (nunca del cliente). Toda query de `src/server/*` filtra por `user_id`; los joins con `accounts`/`categories`/contraparte de transferencia también; updates y deletes llevan la propiedad en el `WHERE`; las referencias cruzadas (cuenta, categoría, contraparte) se validan en la misma sentencia contra el mismo usuario.
+- **Auditoría MT-10 (#12):** sin fugas de aislamiento. Se endureció `categoryInUse` (`src/server/categories.ts`), cuyas subconsultas ahora también filtran por `user_id` (no era explotable, pero se repite por defensa en profundidad).
+- **Revisión rápida:** `grep -n "user_id\|userId" src/server/*.ts`.
+- **Decisión RLS: no se activa.** La app usa un único rol (dueño de las tablas) por el driver HTTP `neon-http`: el dueño se salta RLS salvo con `FORCE ROW LEVEL SECURITY`, y el driver no tiene transacciones interactivas para hacer `set_config('app.user_id', …)` por request. La alternativa de Neon (RLS con JWT: rol `authenticated` + JWT de Neon Auth en cada conexión) obliga a reescribir la capa de datos y, si falla, deja la app sin datos en producción. La defensa es la capa única `src/server/*` + `requireUser()` + ownership en SQL + la auditoría. Revisar si se migra a un driver con transacciones o al Data API de Neon.
 
 ## cacheComponents y datos por usuario
 
@@ -44,6 +51,18 @@ Se mantiene `cacheComponents: true` (con `partialPrefetching`): el shell (layout
 - **Prohibido** `"use cache"` / `"use cache: remote"` en funciones que devuelvan datos de usuario o lean la sesión. React `cache()` (memo por request) sí está permitido.
 - **Prohibido** `export const dynamic`, `revalidate`, `fetchCache` y `runtime` en segmentos (incompatibles con `cacheComponents`).
 - Nada de `new Date()`/`Date.now()`/`Math.random()` en código prerenderizado; si hace falta, dentro de `<Suspense>` tras `await connection()`.
+
+## Cabeceras de seguridad
+
+`next.config.ts` → `headers()` las aplica a todas las rutas:
+
+- `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`.
+- `X-Frame-Options: DENY` y `Content-Security-Policy: frame-ancestors 'none'`: anti-clickjacking.
+- `Permissions-Policy` restrictiva (sin cámara, micrófono, geolocalización, pagos, USB ni topics).
+- **HSTS** lo envía Vercel (`max-age=63072000; includeSubDomains; preload`); no se duplica.
+- **Sin CSP completa:** Next usa scripts inline (payload RSC, hidratación) y haría falta un nonce por request vía proxy, lo que fuerza render dinámico y rompe el shell estático de `cacheComponents`. Queda como seguimiento.
+- **Neon Auth no se ve afectado:** usa una ventana emergente solo si la app corre dentro de un iframe; con `DENY` siempre redirige a página completa. Por eso no se pone `Cross-Origin-Opener-Policy`.
+- Las Server Actions ya validan `Origin` (protección CSRF integrada de Next).
 
 ## Límites de la capa gratuita
 
@@ -57,6 +76,26 @@ Se mantiene `cacheComponents: true` (con `partialPrefetching`): el shell (layout
 | Vercel: 5K optimizaciones de imagen al mes | No usar `next/image` con imágenes remotas. Iconos SVG (lucide). |
 | Vercel: logs de runtime de 1 h, 100 deploys al día | Errores con mensajes claros en la UI. No empujar commits en bucle. |
 | Hobby: uso no comercial | App personal, sin pagos ni anuncios. |
+
+## Consumo estimado de capa gratuita
+
+Consultas por carga de pantalla (todas filtradas por `user_id`, agregadas en SQL y en paralelo con `Promise.all`):
+
+| Pantalla | Viajes a la DB por carga | Detalle |
+|---|---|---|
+| Shell, login, navegación | 0 | Prerender estático (`cacheComponents`), sale de la CDN. |
+| Sesión (`requireUser`) | 0 (≈1 llamada a Neon Auth cada ~5 min) | El proxy valida la cookie JWT localmente; la re-emisión periódica consulta `neon_auth` en la misma base, así que también cuenta como actividad de cómputo. |
+| `/dashboard` | 4 | Saldos, resumen del mes, presupuestos y últimos 5 movimientos. |
+| `/cuentas` | 1 | `listAccountsQuery` (saldo calculado en SQL). |
+| `/movimientos` (incluye transferencias) | 3 | Cuentas, categorías y página de 50 por cursor. |
+| `/categorias` | 1 (3 la primera vez: select, seed y select) | `listCategories`. |
+| `/presupuestos` | 2 | Categorías y presupuestos con progreso en una sola consulta. |
+| Mutación (Server Action) | 1–2 (+ diagnóstico solo si falla) + las consultas de la página re-renderizada por `revalidatePath` | Movimiento o transferencia: lectura de moneda + sentencia única. |
+
+- **Sin polling:** el grep `setInterval|setTimeout|router.refresh|next/image|<img|remotePatterns` sobre `src`, y `crons` en `vercel.json`, no devuelven resultados (al momento de MT-10; la única coincidencia de `next/image` es el matcher de `src/proxy.ts`, que excluye `_next/image`).
+- **Neon** (uso personal): compute de 0,25 CU con scale-to-zero a 5 min. Una sesión de ~5 min mantiene el compute despierto ~10 min (uso + cola de 5 min) ≈ 0,04 CU-h. Con 3–10 sesiones al día, **≈ 4–13 CU-h/mes** frente a 100. Almacenamiento: ~200 B por movimiento con índices; 10.000 movimientos ≈ 2–4 MB.
+- **Vercel:** ~50–150 ms de CPU activa por render (la espera de I/O no cuenta). Con ~50 cargas al día, **< 10 min de CPU/mes** frente a 4 h. Invocaciones (proxy + renders + actions + prefetch): ~300–800 al día, **< 25K/mes** frente a 1M. Optimizaciones de imagen: 0.
+- Cómo revisarlo cada mes: [`docs/deploy.md#monitorear-el-consumo`](deploy.md#monitorear-el-consumo).
 
 ## Modelo de datos
 
@@ -91,7 +130,7 @@ Check `transactions_transfer_consistency`: una `transfer` debe tener `transfer_g
 Una transferencia son dos filas `transfer` con el mismo `transfer_group_id`: la de la cuenta origen con `transfer_direction = 'out'` y la de destino con `'in'`, cada una con `amount_minor > 0` en la moneda de su cuenta (misma moneda ⇒ montos iguales, exigido al escribir; monedas distintas ⇒ pueden diferir). Se eligió una columna explícita en vez de montos con signo (el check `> 0` y MT-6/MT-8 asumen montos positivos) o de una convención implícita (no validable por la DB).
 
 ### `budgets`
-`id`, `user_id`, `category_id` (`on delete no action`), `period` (`weekly` | `monthly`), `amount_minor` (bigint, check > 0), `currency` (check `^[A-Z]{3}$`), `starts_on`, `created_at`, `updated_at`. El progreso se calcula al leer. Índice único `budgets_user_category_period_currency_uq` sobre `(user_id, category_id, period, currency)` (migración `0002`): se permite semanal y mensual para la misma categoría, o la misma categoría en dos monedas. Los presupuestos se **borran** (sin archivado; nada los referencia). `starts_on` es el día de creación en `APP_TIME_ZONE`: el presupuesto aparece en todo periodo cuyo fin sea `>= starts_on` y el primer periodo cuenta completo.
+`id`, `user_id`, `category_id` (`on delete no action`), `period` (`weekly` | `monthly`), `amount_minor` (bigint, check > 0), `currency` (check `^[A-Z]{3}$`), `starts_on`, `created_at`, `updated_at`. El progreso se calcula al leer. Índice único `budgets_user_category_period_currency_uq` sobre `(user_id, category_id, period, currency)` (migración `0002`): se permite semanal y mensual para la misma categoría, o la misma categoría en dos monedas. Los presupuestos se **borran** (sin archivado; nada los referencia). `starts_on` es `min(hoy, inicio del periodo visto)` (`budgetStartsOn` en `src/lib/periods.ts`): al crear mirando un periodo pasado (`?fecha=`), el presupuesto empieza en ese periodo (lunes o día 1 según su tipo) y aparece en esa vista y en las siguientes; mirando hoy o el futuro, empieza hoy. Aparece en todo periodo cuyo fin sea `>= starts_on`, y el primer periodo cuenta completo.
 
 ### Reglas
 - El saldo se calcula, no se guarda: `initial_balance_minor + Σ movimientos`.
@@ -107,6 +146,8 @@ Una transferencia son dos filas `transfer` con el mismo `transfer_group_id`: la 
 - El exponente sale de una tabla fija ISO-4217, no de `Intl`: define lo almacenado, y ICU del runtime puede discrepar (COP=0 en ICU, 2 en ISO).
 - Entrada es-CL: coma decimal, puntos de miles bien agrupados, punto decimal solo con 1-2 dígitos; `-` solo donde se permita (p. ej. saldo inicial).
 - `formatMoney` formatea con `es-CL`; sin aritmética float (strings + `BigInt`).
+- **Lectura tolerante:** `formatMoney`/`formatMinorForInput` aceptan cualquier código (p. ej. una moneda insertada a mano); exponente de la tabla, si no el de `Intl`, si no 2; si `Intl` rechaza el código, número es-CL + código. Nunca lanzan por la moneda. Las cuentas con moneda fuera de la tabla se muestran (saldos, dashboard, presupuestos) pero no admiten movimientos nuevos.
+- **Precisión:** los `sum()` se castean a `bigint` y se mapean con `Number` (`mapWith(Number)` en `listAccountsQuery`, `periodSummaryQuery`, `listBudgetsQuery`). Es exacto hasta 2^53−1 unidades menores (≈ 9×10^15: 90 billones de USD con centavos), suficiente para uso personal; los totales por moneda en JS usan `BigInt`. Por encima, `formatMoney` lanzaría «Monto fuera de rango».
 - Saldo de cuenta = inicial + ingresos − gastos − transferencias `out` + transferencias `in`, en una sola consulta SQL (`listAccountsQuery` en `src/server/accounts.ts`).
 
 ## Movimientos

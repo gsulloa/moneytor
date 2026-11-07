@@ -83,6 +83,24 @@ function TransferForm({
       ? formatMinorForInput(legs.to.amountMinor, legs.to.currency)
       : "",
   );
+  // Último monto escrito por moneda (origen y destino): al volver a una moneda se restaura.
+  // Maps mutables creados una vez; solo se mutan en handlers.
+  const [amountsFrom] = useState(
+    () =>
+      new Map<string, string>(
+        legs
+          ? [[legs.from.currency, formatMinorForInput(legs.from.amountMinor, legs.from.currency)]]
+          : [],
+      ),
+  );
+  const [amountsIn] = useState(
+    () =>
+      new Map<string, string>(
+        legs && legs.from.currency !== legs.to.currency
+          ? [[legs.to.currency, formatMinorForInput(legs.to.amountMinor, legs.to.currency)]]
+          : [],
+      ),
+  );
   const [amountNotice, setAmountNotice] = useState<string | null>(null);
   const [amountInNotice, setAmountInNotice] = useState<string | null>(null);
   const [occurredAt] = useState(() => transfer?.occurredAt ?? todayIsoDate());
@@ -96,10 +114,14 @@ function TransferForm({
     const next = accountOptions.find((a) => a.id === nextId)?.currency;
     setFromId(nextId);
     if (fromCur && next && fromCur !== next) {
-      if (amount.trim() !== "") {
-        setAmountNotice(`La cuenta está en ${next}. Vuelve a ingresar el monto.`);
-      }
-      setAmount("");
+      if (amount.trim() !== "") amountsFrom.set(fromCur, amount);
+      const restored = amountsFrom.get(next) ?? "";
+      setAmount(restored);
+      setAmountNotice(
+        restored === "" && amount.trim() !== ""
+          ? `La cuenta está en ${next}. Vuelve a ingresar el monto.`
+          : null,
+      );
     }
   }
 
@@ -107,10 +129,14 @@ function TransferForm({
     const next = accountOptions.find((a) => a.id === nextId)?.currency;
     setToId(nextId);
     if (toCur && next && toCur !== next) {
-      if (amountIn.trim() !== "") {
-        setAmountInNotice(`La cuenta está en ${next}. Vuelve a ingresar el monto.`);
-      }
-      setAmountIn("");
+      if (amountIn.trim() !== "") amountsIn.set(toCur, amountIn);
+      const restored = amountsIn.get(next) ?? "";
+      setAmountIn(restored);
+      setAmountInNotice(
+        restored === "" && amountIn.trim() !== ""
+          ? `La cuenta está en ${next}. Vuelve a ingresar el monto.`
+          : null,
+      );
     }
   }
 

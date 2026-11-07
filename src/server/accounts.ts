@@ -8,7 +8,6 @@ import {
   type AccountListItem,
   type AccountTypeValue,
 } from "../lib/accounts";
-import type { CurrencyCode } from "../lib/money";
 
 // tsc falla si el enum de la DB y la constante del cliente divergen.
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
@@ -133,7 +132,7 @@ export async function listAccountsWithBalance(userId: string): Promise<AccountLi
     id: r.id,
     name: r.name,
     type: r.type as AccountTypeValue,
-    currency: r.currency as CurrencyCode,
+    currency: r.currency,
     initialBalanceMinor: r.initialBalanceMinor,
     balanceMinor: r.balanceMinor,
     archived: r.archivedAt !== null,
