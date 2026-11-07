@@ -1,0 +1,81 @@
+import { Plus } from "lucide-react";
+import Link from "next/link";
+import { TransactionFilters } from "@/components/transactions/transaction-filters";
+import { TransactionFormDialog } from "@/components/transactions/transaction-form-dialog";
+import { TransactionOptionsProvider } from "@/components/transactions/transaction-options";
+import { TransactionsList } from "@/components/transactions/transactions-list";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import type { CategoryKindValue } from "@/lib/categories";
+import {
+  parseTransactionSearchParams,
+  type AccountOption,
+  type CategoryOption,
+} from "@/lib/transactions";
+import { listAccountsWithBalance } from "@/server/accounts";
+import { requireUser } from "@/server/auth";
+import { listCategories } from "@/server/categories";
+import { listTransactions } from "@/server/transactions";
+
+export async function TransactionsSection({
+  searchParams,
+}: Pick<PageProps<"/movimientos">, "searchParams">) {
+  const userId = await requireUser();
+  const { filters, cursor } = parseTransactionSearchParams(await searchParams);
+  const [accountRows, categoryRows, page] = await Promise.all([
+    listAccountsWithBalance(userId),
+    listCategories(userId),
+    listTransactions(userId, filters, cursor),
+  ]);
+  const accounts: AccountOption[] = accountRows.map((a) => ({
+    id: a.id,
+    name: a.name,
+    currency: a.currency,
+    archived: a.archived,
+  }));
+  const categories: CategoryOption[] = categoryRows.map((c) => ({
+    id: c.id,
+    name: c.name,
+    kind: c.kind as CategoryKindValue,
+    color: c.color,
+    icon: c.icon,
+    archived: c.archivedAt !== null,
+  }));
+  const hasActiveAccount = accounts.some((a) => !a.archived);
+
+  return (
+    <TransactionOptionsProvider accounts={accounts} categories={categories}>
+      <div className="flex flex-col gap-4">
+        {hasActiveAccount ? (
+          <div>
+            <TransactionFormDialog
+              trigger={
+                <Button>
+                  <Plus aria-hidden="true" /> Nuevo movimiento
+                </Button>
+              }
+            />
+          </div>
+        ) : (
+          <Card>
+            <CardContent className="flex flex-col items-start gap-2 text-sm text-muted-foreground">
+              <p>Para registrar movimientos primero crea una cuenta.</p>
+              <Link href="/cuentas" className={buttonVariants({ variant: "outline", size: "sm" })}>
+                Ir a Cuentas
+              </Link>
+            </CardContent>
+          </Card>
+        )}
+        {accounts.length > 0 ? (
+          <TransactionFilters filters={filters} accounts={accounts} categories={categories} />
+        ) : null}
+        <TransactionsList
+          items={page.items}
+          filters={filters}
+          cursor={cursor}
+          nextCursor={page.nextCursor}
+        />
+      </div>
+    </TransactionOptionsProvider>
+  );
+}
