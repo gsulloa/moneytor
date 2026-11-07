@@ -158,7 +158,75 @@ _Pendiente: BS-2 (#30)._
 ## Banco de Chile
 
 <!-- sección de BS-3 -->
-_Pendiente: BS-3 (#31)._
+Usa **Playwright solo para el login** (Auth0 con Incapsula) y, una vez dentro, llama la **API JSON
+interna del portal** desde la misma sesión del navegador (sin leer pantallas).
+
+```bash
+pnpm bank-sync bancochile --email tu@email.com [--rut 12345678-9] [--headful] [--from …] [--to …] [--capture .bank-sync/captures] [--save-session] [--commit]
+```
+
+| Parámetro | Variable | Descripción |
+|---|---|---|
+| `--rut` | `BANCOCHILE_RUT` | RUT del titular, con o sin puntos y guion. Se normaliza y se valida el dígito verificador antes de abrir el navegador. |
+| `--password` | `BANCOCHILE_PASSWORD` | Clave de internet (secreto; se pide oculta si falta). |
+
+Requisito: `pnpm exec playwright install chromium`.
+
+### Qué se importa
+
+- **Cuenta corriente** CLP: `bancochile:cc:<últimos 4>`. La cartola se baja en ventanas de 45 días, con paginación.
+- **Tarjetas de crédito**: cada tarjeta son **dos cuentas**, nacional CLP (`bancochile:tc:<últimos 4>:CLP`) e
+  internacional USD (`bancochile:tc:<últimos 4>:USD`). Se leen los movimientos no facturados más los estados de
+  cuenta de los periodos de facturación que cruzan el rango.
+- **No se importan** la línea de crédito (`LCD`) ni los seguros (D-1).
+
+### Decisiones
+
+- **No facturados = registrados (D-2).** El portal no distingue pendientes de autorización, así que se
+  importan como `posted` y aparecen sin `--include-pending`.
+- **Id de tarjeta sin glosa (D-3).** Las compras no traen un id estable (`idMovimiento` e `idComprobante` cambian en
+  cada consulta). El id es un hash de origen (NAC/INT), fecha, sentido, monto absoluto y total de cuotas. Se excluye la
+  glosa porque puede diferir entre no facturado y facturado, y el motor solo enlaza con movimientos sin `external_id`.
+  Las compras idénticas del mismo día reciben un ordinal (`:2`, `:3`…).
+- **Id de cuenta corriente (D-4).** Se usa el `id` del banco sin el número de cuenta (`cc:<fecha hora:monto:tipo:n>`).
+- **Contraparte (D-5).** De `detalleGlosa` se toma `Nombre Origen/Destino` y se agrega a la glosa. Así `WISE CHILE SPA`
+  queda visible para emparejar con Wise (BS-4) como transferencia.
+- **Moneda de origen (D-6).** Si la compra fue en otra moneda que la de la cuenta, el monto original se agrega a la glosa.
+- **Cuotas (D-7).** Las filas facturadas del grupo `cuotas` (cuota 2 o posterior de compras anteriores) se informan con
+  `installments` y el motor las omite (`skip:installment`).
+- **Zona horaria (D-9).** Las fechas del banco se interpretan en `America/Santiago`.
+
+### Riesgos conocidos
+
+- Se asume que el monto de la cuota 1 es el **monto total** de la compra; verifícalo con la primera captura real.
+- Si el banco cambia monto o fecha al facturar, el id cambia y habría un duplicado: revisa el plan antes de `--commit`.
+- Las compras idénticas el mismo día dependen del ordinal.
+- La paginación de la cartola no está verificada con más de 100 movimientos.
+- Los textos de error del login (clave bloqueada, Mi Pass, mantención) son heurísticos.
+- `tipoTarjeta` y `nombreTitular` de los bodies de tarjeta se derivan del nombre del producto.
+
+### Primera corrida real
+
+```bash
+pnpm exec playwright install chromium   # una vez
+export BANCOCHILE_RUT=12.345.678-9      # tu RUT; la clave la pide oculta
+pnpm bank-sync bancochile --email tu@email.com --headful --link --capture .bank-sync/captures
+```
+
+Un solo login: enlaza las cuentas con `--link` y en la misma corrida baja los últimos 30 días en modo ensayo (sin
+`--commit`). Revisa la tabla y las capturas sanitizadas en `.bank-sync/captures/bancochile-*` antes de compartirlas o
+de usar `--commit`.
+
+### Errores frecuentes
+
+- **RUT inválido**: error de configuración; no se abre el navegador.
+- **Credenciales rechazadas**: no se reintenta, para no bloquear la clave.
+- **Clave bloqueada**: desbloquéala en el banco.
+- **Mi Pass u otro segundo factor**: el script espera hasta 3 minutos a que lo apruebes.
+- **Captcha**: corre con `--headful` y resuélvelo en el navegador.
+- **Mantención**: intenta más tarde.
+- **Sesión expirada**: borra `.bank-sync/sessions/bancochile.json`.
+- **HTTP 429**: detente y vuelve a intentar más tarde.
 
 ## Wise
 
