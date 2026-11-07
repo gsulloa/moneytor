@@ -71,7 +71,7 @@ export function PeriodNav({
             <Link
               href={todayHref}
               aria-label="Ir al periodo actual"
-              className={cn(buttonVariants({ variant: "outline", size: "sm" }), "min-h-9 cursor-pointer")}
+              className={cn(buttonVariants({ variant: "outline", size: "sm" }), "min-h-11 cursor-pointer")}
             >
               Hoy
             </Link>
