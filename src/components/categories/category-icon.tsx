@@ -37,7 +37,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import {
-  categoryColorHex,
+  categoryColorVar,
   normalizeCategoryIcon,
   type CategoryIconName,
 } from "@/lib/categories";
@@ -85,12 +85,14 @@ export function CategoryIcon({
   icon,
   color,
   className,
+  iconClassName,
 }: {
   icon: string | null;
   color: string | null;
   className?: string;
+  iconClassName?: string;
 }) {
-  const hex = categoryColorHex(color);
+  const c = categoryColorVar(color);
   const Icon = CATEGORY_ICON_COMPONENTS[normalizeCategoryIcon(icon)];
   return (
     <span
@@ -99,9 +101,12 @@ export function CategoryIcon({
         "flex size-9 shrink-0 items-center justify-center rounded-full",
         className,
       )}
-      style={{ backgroundColor: `${hex}26`, color: hex }}
+      style={{
+        color: c,
+        backgroundColor: `color-mix(in srgb, ${c} var(--cat-tint), transparent)`,
+      }}
     >
-      <Icon className="size-5" />
+      <Icon className={cn("size-5", iconClassName)} />
     </span>
   );
 }

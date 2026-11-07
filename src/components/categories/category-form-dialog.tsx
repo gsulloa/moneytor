@@ -18,6 +18,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   CATEGORY_COLORS,
+  categoryColorVar,
   CATEGORY_ICON_NAMES,
   CATEGORY_KIND_LABELS,
   CATEGORY_KINDS,
@@ -128,7 +129,7 @@ export function CategoryFormDialog({
             <legend className="mb-1.5 text-sm font-medium">Color</legend>
             <div className="grid grid-cols-6 gap-2">
               {(Object.keys(CATEGORY_COLORS) as CategoryColor[]).map((key) => {
-                const { label, hex } = CATEGORY_COLORS[key];
+                const { label } = CATEGORY_COLORS[key];
                 return (
                   <label
                     key={key}
@@ -144,7 +145,7 @@ export function CategoryFormDialog({
                     />
                     <span
                       className="size-8 rounded-full ring-offset-2 ring-offset-background peer-checked:ring-2 peer-checked:ring-foreground peer-focus-visible:ring-2 peer-focus-visible:ring-ring"
-                      style={{ backgroundColor: hex }}
+                      style={{ backgroundColor: categoryColorVar(key) }}
                     />
                     <span className="sr-only">{label}</span>
                   </label>

@@ -1,7 +1,7 @@
 import { CategoryIcon } from "@/components/categories/category-icon";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { categoryColorHex } from "@/lib/categories";
+import { categoryColorVar } from "@/lib/categories";
 import type { CurrencySummary } from "@/lib/dashboard";
 import { formatMoney } from "@/lib/money";
 
@@ -42,7 +42,7 @@ export function ExpensesByCategoryCard({ summary }: { summary: CurrencySummary[]
                         className="h-full rounded-full"
                         style={{
                           width: `${e.percent}%`,
-                          backgroundColor: categoryColorHex(e.color),
+                          backgroundColor: categoryColorVar(e.color),
                         }}
                       />
                     </div>
