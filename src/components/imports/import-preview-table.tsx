@@ -89,8 +89,14 @@ export function ImportPreviewTable({
                     <TableCell>{d.toAccount ? `${d.account} → ${d.toAccount}` : d.account}</TableCell>
                     <TableCell>{d.category}</TableCell>
                     <TableCell className="text-right whitespace-nowrap tabular-nums">{d.amount}</TableCell>
-                    <TableCell className="max-w-48 truncate" title={d.note || undefined}>
-                      {d.note || <span className="text-muted-foreground">—</span>}
+                    <TableCell>
+                      {d.note ? (
+                        <span className="block max-w-48 truncate" title={d.note}>
+                          {d.note}
+                        </span>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
                     </TableCell>
                     <TableCell className="min-w-56 whitespace-normal">
                       {r.messages.length > 0 ? (
