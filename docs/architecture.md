@@ -93,3 +93,11 @@ Una transferencia son dos filas enlazadas por `transfer_group_id`, cada una con 
 - Cuentas y categorías se archivan con `archived_at`, no se borran.
 - Índices (todos en `transactions`): `(user_id, occurred_at)`, `(user_id, account_id)` y `(transfer_group_id)`.
 - La tabla `neon_auth.user` se declara en `src/db/neon-auth.ts`, fuera del schema que lee drizzle-kit, para que las migraciones no la creen. `db:migrate` requiere Neon Auth habilitado en la rama.
+
+## Montos y monedas
+
+- `src/lib/money.ts` es la única vía para parsear y formatear montos (unidades menores, enteros).
+- El exponente sale de una tabla fija ISO-4217, no de `Intl`: define lo almacenado, y ICU del runtime puede discrepar (COP=0 en ICU, 2 en ISO).
+- Entrada es-CL: coma decimal, puntos de miles bien agrupados, punto decimal solo con 1-2 dígitos; `-` solo donde se permita (p. ej. saldo inicial).
+- `formatMoney` formatea con `es-CL`; sin aritmética float (strings + `BigInt`).
+- Saldo de cuenta = inicial + ingresos − gastos, en una sola consulta SQL (`listAccountsQuery` en `src/server/accounts.ts`). Las transferencias suman 0 hasta MT-7.
