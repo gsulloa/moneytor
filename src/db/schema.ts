@@ -8,6 +8,7 @@ import {
   check,
   date,
   index,
+  integer,
   pgEnum,
   pgTable,
   text,
@@ -84,6 +85,23 @@ export const categories = pgTable(
   ],
 );
 
+// Una importación desde Excel/CSV. Borrarla elimina en cascada los movimientos con su `import_id`
+// (ambas patas de cada transferencia llevan el mismo `import_id`).
+export const imports = pgTable(
+  "imports",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: userId(),
+    fileName: text("file_name").notNull(),
+    rowCount: integer("row_count").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check("imports_row_count_positive", sql`${t.rowCount} > 0`),
+    index("imports_user_created_at_idx").on(t.userId, t.createdAt),
+  ],
+);
+
 export const transactions = pgTable(
   "transactions",
   {
@@ -101,6 +119,7 @@ export const transactions = pgTable(
     note: text("note"),
     transferGroupId: uuid("transfer_group_id"),
     transferDirection: transferDirection("transfer_direction"),
+    importId: uuid("import_id").references(() => imports.id, { onDelete: "cascade" }),
     ...timestamps,
   },
   (t) => [
@@ -111,6 +130,10 @@ export const transactions = pgTable(
     ),
     index("transactions_user_occurred_at_idx").on(t.userId, t.occurredAt),
     index("transactions_user_account_idx").on(t.userId, t.accountId),
+    // Parcial: hace barato el DELETE ... CASCADE de una importación sin ocupar espacio para movimientos manuales.
+    index("transactions_import_id_idx")
+      .on(t.importId)
+      .where(sql`${t.importId} is not null`),
     // Máx. una salida y una entrada por grupo; la columna líder sirve para buscar el par.
     uniqueIndex("transactions_transfer_group_direction_uq").on(
       t.transferGroupId,
@@ -152,6 +175,7 @@ export type Category = typeof categories.$inferSelect;
 export type NewCategory = typeof categories.$inferInsert;
 export type Transaction = typeof transactions.$inferSelect;
 export type NewTransaction = typeof transactions.$inferInsert;
+export type ImportRecord = typeof imports.$inferSelect;
 export type Budget = typeof budgets.$inferSelect;
 export type NewBudget = typeof budgets.$inferInsert;
 export type AccountType = (typeof accountType.enumValues)[number];
