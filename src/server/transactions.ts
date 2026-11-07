@@ -132,15 +132,10 @@ export function listTransactionsQuery(
     .limit(limit);
 }
 
-export async function listTransactions(
-  userId: string,
-  filters: TransactionFilters,
-  cursor: TransactionCursor | null,
-): Promise<{ items: TransactionListItem[]; nextCursor: TransactionCursor | null }> {
-  const rows = await listTransactionsQuery(userId, filters, cursor);
-  const hasMore = rows.length > TRANSACTIONS_PAGE_SIZE;
-  const page = rows.slice(0, TRANSACTIONS_PAGE_SIZE);
-  const items: TransactionListItem[] = page.map((r) => ({
+type TransactionRow = Awaited<ReturnType<typeof listTransactionsQuery>>[number];
+
+function toTransactionListItem(r: TransactionRow): TransactionListItem {
+  return {
     id: r.id,
     type: r.type as TransactionTypeValue,
     amountMinor: r.amountMinor,
@@ -174,10 +169,30 @@ export async function listTransactions(
             amountMinor: r.cpAmountMinor,
           }
         : null,
-  }));
+  };
+}
+
+export async function listTransactions(
+  userId: string,
+  filters: TransactionFilters,
+  cursor: TransactionCursor | null,
+): Promise<{ items: TransactionListItem[]; nextCursor: TransactionCursor | null }> {
+  const rows = await listTransactionsQuery(userId, filters, cursor);
+  const hasMore = rows.length > TRANSACTIONS_PAGE_SIZE;
+  const page = rows.slice(0, TRANSACTIONS_PAGE_SIZE);
+  const items = page.map(toTransactionListItem);
   const last = page[page.length - 1];
   const nextCursor = hasMore && last ? { occurredAt: last.occurredAt, id: last.id } : null;
   return { items, nextCursor };
+}
+
+/** Los `limit` movimientos más recientes (una fila por transferencia), sin filtros. */
+export async function listRecentTransactions(
+  userId: string,
+  limit: number,
+): Promise<TransactionListItem[]> {
+  const rows = await listTransactionsQuery(userId, {}, null, limit);
+  return rows.map(toTransactionListItem);
 }
 
 export function insertTransactionSql(userId: string, input: TransactionInput): SQL {
