@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "budgets_user_category_period_currency_uq" ON "budgets" USING btree ("user_id","category_id","period","currency");

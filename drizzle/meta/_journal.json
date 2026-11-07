@@ -15,6 +15,13 @@
       "when": 1794077830673,
       "tag": "0001_categories_unique_name",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1794080235977,
+      "tag": "0002_budgets_unique",
+      "breakpoints": true
     }
   ]
 }

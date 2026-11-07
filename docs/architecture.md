@@ -3,7 +3,7 @@
 ## Stack
 
 - **Base:** Next.js 16 (App Router, `src/`, TypeScript, Turbopack), React 19, Node 24.x, pnpm 10.
-- **UI:** Tailwind CSS 4 y shadcn/ui (`button`, `card`, `input`, `label`, `sonner`, `dialog`, `alert-dialog`).
+- **UI:** Tailwind CSS 4 y shadcn/ui (`button`, `card`, `input`, `label`, `sonner`, `dialog`, `alert-dialog`, `progress`).
 - **Base de datos:** Neon Postgres (Marketplace de Vercel), Drizzle ORM, drizzle-kit y `@neondatabase/serverless` con el driver HTTP. Validaciones con `zod`.
 - **Auth:** Neon Auth (Better Auth gestionado) con Google vía `@neon/auth` (0.8.x). Los usuarios quedan en el schema `neon_auth` de la misma base (`neon_auth.user`); la app no crea tablas de auth.
 - **Deploy:** Vercel Hobby (el repo personal se puede conectar; Hobby no permite repos de organizaciones).
@@ -91,13 +91,13 @@ Check `transactions_transfer_consistency`: una `transfer` debe tener `transfer_g
 Una transferencia son dos filas enlazadas por `transfer_group_id`, cada una con el monto en la moneda de su cuenta, lo que permite transferencias entre monedas.
 
 ### `budgets`
-`id`, `user_id`, `category_id` (`on delete no action`), `period` (`weekly` | `monthly`), `amount_minor` (bigint, check > 0), `currency` (check `^[A-Z]{3}$`), `starts_on`, `created_at`, `updated_at`. El progreso se calcula al leer.
+`id`, `user_id`, `category_id` (`on delete no action`), `period` (`weekly` | `monthly`), `amount_minor` (bigint, check > 0), `currency` (check `^[A-Z]{3}$`), `starts_on`, `created_at`, `updated_at`. El progreso se calcula al leer. Índice único `budgets_user_category_period_currency_uq` sobre `(user_id, category_id, period, currency)` (migración `0002`): se permite semanal y mensual para la misma categoría, o la misma categoría en dos monedas. Los presupuestos se **borran** (sin archivado; nada los referencia). `starts_on` es el día de creación en `APP_TIME_ZONE`: el presupuesto aparece en todo periodo cuyo fin sea `>= starts_on` y el primer periodo cuenta completo.
 
 ### Reglas
 - El saldo se calcula, no se guarda: `initial_balance_minor + Σ movimientos`.
 - Toda tabla lleva `user_id` y toda consulta filtra por el `userId` de la sesión.
 - Cuentas y categorías se archivan con `archived_at`; una categoría sin uso se puede eliminar.
-- Índices: en `transactions` `(user_id, occurred_at)`, `(user_id, account_id)` y `(transfer_group_id)`; en `categories` el único `(user_id, kind, lower(name))`.
+- Índices: en `transactions` `(user_id, occurred_at)`, `(user_id, account_id)` y `(transfer_group_id)`; en `categories` el único `(user_id, kind, lower(name))`; en `budgets` el único `(user_id, category_id, period, currency)`.
 - La tabla `neon_auth.user` se declara en `src/db/neon-auth.ts`, fuera del schema que lee drizzle-kit, para que las migraciones no la creen. `db:migrate` requiere Neon Auth habilitado en la rama.
 
 ## Montos y monedas
@@ -114,3 +114,12 @@ Una transferencia son dos filas enlazadas por `transfer_group_id`, cada una con 
 - **Escrituras de una sola sentencia** (el driver neon-http no tiene transacciones interactivas): crear es `INSERT ... SELECT ... FOR SHARE OF accounts, categories` y editar es `WITH refs AS (... FOR SHARE) UPDATE ... FROM refs`. Las validaciones (cuenta y categoría del usuario, moneda de la cuenta, `kind` de la categoría igual al tipo, no archivadas) van en el `WHERE`; si devuelve 0 filas se hace una lectura de diagnóstico solo para dar un mensaje específico. En edición se permite mantener la cuenta/categoría archivada actual, pero no cambiar a una archivada.
 - **Carreras con cuentas y categorías** (READ COMMITTED): borrar en paralelo es seguro (`FOR SHARE` choca con el `DELETE`); un cambio de `kind`, archivado o moneda que llega primero también (el `FOR SHARE` espera y re-evalúa el `WHERE` ⇒ 0 filas). Queda una ventana residual aceptada: si el `INSERT` toma el lock primero y el `UPDATE` de la categoría/cuenta arranca durante esa sentencia, su `NOT EXISTS` no ve el movimiento sin confirmar y puede cambiar `kind` o moneda igual. Cerrarla requiere `SERIALIZABLE` o una transacción interactiva.
 - Solo se crean, editan y borran `income` y `expense`. Las transferencias se listan en solo lectura hasta MT-7.
+
+## Presupuestos
+
+- **Periodos**: semana ISO (lunes a domingo) y mes calendario (1 al último día), derivados al leer con `periodFor` (`src/lib/periods.ts`); sin cron.
+- **"Hoy"** se decide con `APP_TIME_ZONE = "Europe/Madrid"` (constante en `src/lib/periods.ts`; cambiar ahí).
+- **Progreso**: una sola consulta agregada para todos los presupuestos (`listBudgetsQuery` en `src/server/budgets.ts`). Suma solo `type = 'expense'` de la misma categoría, en cuentas del usuario con la moneda del presupuesto y dentro del rango del periodo. Las transferencias quedan fuera por tipo y porque el check de consistencia les prohíbe tener categoría.
+- **Umbrales**: aviso desde 80 %, excedido desde 100 % (comparación con `BigInt`, sin float).
+- **Otros periodos**: `?fecha=YYYY-MM-DD` muestra, para cada presupuesto, el periodo de su tipo que contiene esa fecha.
+- **Escrituras**: crear solo con categorías de gasto activas del usuario, validado en un `INSERT ... SELECT ... FOR SHARE`; editar monto, periodo y moneda (la categoría no se cambia).

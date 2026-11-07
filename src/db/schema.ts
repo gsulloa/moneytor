@@ -130,6 +130,13 @@ export const budgets = pgTable(
   (t) => [
     check("budgets_amount_minor_positive", sql`${t.amountMinor} > 0`),
     check("budgets_currency_iso4217", sql`${t.currency} ~ '^[A-Z]{3}$'`),
+    // Un presupuesto por categoría+periodo+moneda (permite semanal y mensual a la vez).
+    uniqueIndex("budgets_user_category_period_currency_uq").on(
+      t.userId,
+      t.categoryId,
+      t.period,
+      t.currency,
+    ),
   ],
 );
 
