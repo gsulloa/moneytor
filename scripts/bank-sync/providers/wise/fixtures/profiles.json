@@ -1,0 +1,43 @@
+[
+  {
+    "type": "PERSONAL",
+    "id": 14575282,
+    "publicId": "a1b2c3d4-e5f6-7890-1234-567890abcdef",
+    "userId": 9889627,
+    "firstName": "Oliver",
+    "lastName": "Wilson",
+    "preferredName": "Oli",
+    "email": "oliver.wilson@example.com",
+    "dateOfBirth": "1985-05-20",
+    "currentState": "VISIBLE",
+    "address": {
+      "id": 36086782,
+      "addressFirstLine": "24 Willow Creek Lane",
+      "city": "Bristol",
+      "countryIso2Code": "GB",
+      "countryIso3Code": "gbr",
+      "postCode": "BS1 6AE",
+      "stateCode": null
+    },
+    "contactDetails": {
+      "email": "oliver.contact@example.com",
+      "phoneNumber": "+447700900123"
+    }
+  },
+  {
+    "type": "BUSINESS",
+    "id": 14575290,
+    "userId": 9889627,
+    "businessName": "Wilson Consulting",
+    "currentState": "VISIBLE",
+    "address": {
+      "id": 36086782,
+      "addressFirstLine": "24 Willow Creek Lane",
+      "city": "Bristol",
+      "countryIso2Code": "GB",
+      "countryIso3Code": "gbr",
+      "postCode": "BS1 6AE",
+      "stateCode": null
+    }
+  }
+]

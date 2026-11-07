@@ -1,0 +1,110 @@
+[
+  {
+    "id": 200001,
+    "currency": "EUR",
+    "type": "STANDARD",
+    "name": null,
+    "icon": null,
+    "investmentState": "NOT_INVESTED",
+    "amount": {
+      "value": 1234.56,
+      "currency": "EUR"
+    },
+    "reservedAmount": {
+      "value": 0,
+      "currency": "EUR"
+    },
+    "cashAmount": {
+      "value": 1234.56,
+      "currency": "EUR"
+    },
+    "totalWorth": {
+      "value": 1234.56,
+      "currency": "EUR"
+    },
+    "visible": true,
+    "creationTime": "2026-01-05T10:00:00.000Z",
+    "modificationTime": "2026-10-31T10:00:00.000Z"
+  },
+  {
+    "id": 200002,
+    "currency": "CLP",
+    "type": "STANDARD",
+    "name": null,
+    "icon": null,
+    "investmentState": "NOT_INVESTED",
+    "amount": {
+      "value": 250000,
+      "currency": "CLP"
+    },
+    "reservedAmount": {
+      "value": 0,
+      "currency": "CLP"
+    },
+    "cashAmount": {
+      "value": 250000,
+      "currency": "CLP"
+    },
+    "totalWorth": {
+      "value": 250000,
+      "currency": "CLP"
+    },
+    "visible": true,
+    "creationTime": "2026-01-05T10:00:00.000Z",
+    "modificationTime": "2026-10-31T10:00:00.000Z"
+  },
+  {
+    "id": 200003,
+    "currency": "USD",
+    "type": "STANDARD",
+    "name": null,
+    "icon": null,
+    "investmentState": "NOT_INVESTED",
+    "amount": {
+      "value": 10.01,
+      "currency": "USD"
+    },
+    "reservedAmount": {
+      "value": 0,
+      "currency": "USD"
+    },
+    "cashAmount": {
+      "value": 10.01,
+      "currency": "USD"
+    },
+    "totalWorth": {
+      "value": 10.01,
+      "currency": "USD"
+    },
+    "visible": true,
+    "creationTime": "2026-01-05T10:00:00.000Z",
+    "modificationTime": "2026-10-31T10:00:00.000Z"
+  },
+  {
+    "id": 200004,
+    "currency": "JPY",
+    "type": "STANDARD",
+    "name": null,
+    "icon": null,
+    "investmentState": "NOT_INVESTED",
+    "amount": {
+      "value": 8500,
+      "currency": "JPY"
+    },
+    "reservedAmount": {
+      "value": 0,
+      "currency": "JPY"
+    },
+    "cashAmount": {
+      "value": 8500,
+      "currency": "JPY"
+    },
+    "totalWorth": {
+      "value": 8500,
+      "currency": "JPY"
+    },
+    "visible": true,
+    "creationTime": "2026-01-05T10:00:00.000Z",
+    "modificationTime": "2026-10-31T10:00:00.000Z"
+  }
+]
