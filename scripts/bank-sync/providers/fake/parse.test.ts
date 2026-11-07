@@ -42,6 +42,17 @@ test("date y daysAgo juntos es un error", () => {
   );
 });
 
+test("las fixtures D9 (corrida 1 y 2) parsean con 2 movimientos cada una", () => {
+  for (const name of ["fake-d9-run1.json", "fake-d9-run2.json"]) {
+    const f = parseFakeFile(readFileSync(`scripts/bank-sync/fixtures/${name}`, "utf8"));
+    assert.equal(
+      f.accounts.reduce((n, a) => n + a.movements.length, 0),
+      2,
+      name,
+    );
+  }
+});
+
 test("la fixture canónica tiene 3 cuentas y 12 movimientos", () => {
   const f = parseFakeFile(readFileSync("scripts/bank-sync/fixtures/fake.json", "utf8"));
   assert.equal(fakeAccounts(f).length, 3);

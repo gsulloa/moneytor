@@ -13,7 +13,7 @@ import {
   type ConfirmImportResult,
   type FindDuplicatesResult,
 } from "@/lib/import";
-import { todayInTimeZone } from "@/lib/periods";
+import { APP_TIME_ZONE, todayInTimeZone } from "@/lib/periods";
 import { requireUser } from "@/server/auth";
 import { deleteImport, executeImport, findDuplicateLines, listImportRefs } from "@/server/imports";
 
@@ -148,9 +148,28 @@ export async function undoImportAction(
     console.error(err);
     return { ok: false, message: "No pudimos deshacer la importación. Intenta de nuevo." };
   }
-  if (!res.ok) return { ok: false, message: "No encontramos esa importación." };
+  if (!res.ok) {
+    if (res.reason === "blocked") {
+      const fecha = new Intl.DateTimeFormat("es-CL", {
+        dateStyle: "medium",
+        timeStyle: "short",
+        timeZone: APP_TIME_ZONE,
+      }).format(new Date(res.blockedBy.createdAt));
+      return {
+        ok: false,
+        message: `No se puede deshacer todavía: la importación «${res.blockedBy.fileName}» del ${fecha} convirtió movimientos de esta en transferencias. Deshaz esa primero.`,
+      };
+    }
+    return { ok: false, message: "No encontramos esa importación." };
+  }
   revalidatePath("/movimientos");
   revalidatePath("/movimientos/importar");
   revalidatePath("/cuentas");
-  return { ok: true, message: "Importación deshecha." };
+  const restoredNote =
+    res.restored === 1
+      ? " 1 movimiento volvió a ser gasto o ingreso."
+      : res.restored > 1
+        ? ` ${res.restored} movimientos volvieron a ser gasto o ingreso.`
+        : "";
+  return { ok: true, message: `Importación deshecha.${restoredNote}` };
 }

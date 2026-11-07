@@ -43,6 +43,8 @@ function tx(over: Partial<ExistingTx> = {}): ExistingTx {
     amountMinor: 10000,
     occurredAt: "2025-08-20",
     externalId: null,
+    note: null,
+    createdByBankSync: false,
     ...over,
   };
 }
@@ -226,10 +228,119 @@ test("counts cuadran y el orden es determinista", () => {
   );
   const c = p1.counts;
   assert.equal(
-    c.create + c.link + c.transfer + c.skipExisting + c.skipPending + c.skipInstallment + c.review,
+    c.create + c.link + c.transfer + c.convert + c.skipExisting + c.skipPending + c.skipInstallment + c.review,
     p1.actions.length,
   );
   assert.equal(c.transfer, 1);
   assert.equal(c.skipPending, 1);
   assert.equal(c.create, 2);
+});
+
+// --- D9: conversión de la pata suelta creada por bank-sync ---
+const out20 = (over: Partial<ExternalMovement> = {}) =>
+  mv({ description: "TRANSFERENCIA A CUENTA PROPIA", direction: "out", date: "2025-08-20", amountMinor: BigInt(50000), ...over });
+const in22 = (over: Partial<ExternalMovement> = {}) =>
+  mv({ description: "TRANSFERENCIA RECIBIDA", direction: "in", date: "2025-08-22", amountMinor: BigInt(50000), ...over });
+const looseA = (over: Partial<ExistingTx> = {}) =>
+  tx({
+    accountId: "A",
+    accountName: "Cuenta A",
+    type: "expense",
+    amountMinor: 50000,
+    occurredAt: "2025-08-20",
+    externalId: "d9-a-001",
+    createdByBankSync: true,
+    ...over,
+  });
+
+test("D9: gasto suelto de bank-sync + ingreso con glosa en otra cuenta → convert:transfer", () => {
+  const p = plan([{ account: B, movement: in22({ externalId: "d9-b-001" }) }], { windowTxs: [looseA()] });
+  assert.deepEqual(kinds(p), ["convert:transfer"]);
+  assert.equal(p.counts.convert, 1);
+  assert.equal(p.conversions.length, 1);
+  const c = p.conversions[0];
+  assert.equal(c.existing.type, "expense");
+  assert.equal(c.newDirection, "in");
+  assert.equal(c.newLeg.accountId, "B");
+  assert.equal(c.newLeg.externalId, "d9-b-001");
+  assert.deepEqual([p.creates.length, p.transfers.length, p.links.length], [0, 0, 0]);
+});
+
+test("D9: dirección inversa (existente ingreso en B, movimiento out en A)", () => {
+  const existing = looseA({ accountId: "B", accountName: "Cuenta B", type: "income", occurredAt: "2025-08-22" });
+  const p = plan([{ account: A, movement: out20({ date: "2025-08-21" }) }], { windowTxs: [existing] });
+  assert.deepEqual(kinds(p), ["convert:transfer"]);
+  assert.equal(p.conversions[0].newDirection, "out");
+  assert.equal(p.conversions[0].existing.type, "income");
+});
+
+test("D9: pata manual (sin external_id) queda en review", () => {
+  const p = plan([{ account: B, movement: in22() }], {
+    windowTxs: [looseA({ createdByBankSync: false, externalId: null })],
+  });
+  assert.deepEqual(kinds(p), ["review"]);
+  assert.match(p.actions[0].reason, /no creó bank-sync/);
+});
+
+test("D9: pata manual enlazada (con external_id) queda en review", () => {
+  const p = plan([{ account: B, movement: in22() }], {
+    windowTxs: [looseA({ createdByBankSync: false, externalId: "x" })],
+  });
+  assert.deepEqual(kinds(p), ["review"]);
+});
+
+test("D9: nunca propone una pata que ya es transferencia", () => {
+  const p = plan([{ account: B, movement: in22() }], {
+    windowTxs: [looseA({ type: "transfer", transferDirection: "out" })],
+  });
+  assert.deepEqual(kinds(p), ["create"]);
+});
+
+test("D9: ventana de 3 días, monto distinto y falta de glosa no convierten", () => {
+  const far = plan([{ account: B, movement: in22({ date: "2025-08-24" }) }], {
+    windowTxs: [looseA({ occurredAt: "2025-08-20" })],
+  });
+  assert.deepEqual(kinds(far), ["create"]);
+  const amount = plan([{ account: B, movement: in22({ amountMinor: BigInt(49999) }) }], { windowTxs: [looseA()] });
+  assert.deepEqual(kinds(amount), ["create"]);
+  const noHint = plan([{ account: B, movement: in22({ description: "ABONO VARIOS" }) }], { windowTxs: [looseA()] });
+  assert.deepEqual(kinds(noHint), ["create"]);
+});
+
+test("D9: entre monedas exige glosa también en la nota existente", () => {
+  const w = acc("W", "USD");
+  const wise = mv({ description: "WISE CARGA DE SALDO", direction: "in", date: "2025-08-22", amountMinor: BigInt(1999) });
+  const withNote = plan([{ account: w, movement: wise }], {
+    windowTxs: [looseA({ note: "TRANSFERENCIA A WISE" })],
+  });
+  assert.deepEqual(kinds(withNote), ["convert:transfer"]);
+  const noNote = plan([{ account: w, movement: wise }], { windowTxs: [looseA({ note: "COMPRA X" })] });
+  assert.deepEqual(kinds(noNote), ["create"]);
+});
+
+test("D9: ambigüedad → review; dos movimientos que reclaman la misma pata → ambos review", () => {
+  const two = plan([{ account: B, movement: in22() }], {
+    windowTxs: [looseA(), looseA({ externalId: "d9-a-009" })],
+  });
+  assert.deepEqual(kinds(two), ["review"]);
+  const c = acc("C");
+  const same = plan(
+    [
+      { account: B, movement: in22() },
+      { account: c, movement: in22() },
+    ],
+    { windowTxs: [looseA()] },
+  );
+  assert.deepEqual(kinds(same), ["review", "review"]);
+});
+
+test("D9: si el lote trae ambas patas gana transfer", () => {
+  const p = plan(
+    [
+      { account: A, movement: out20({ date: "2025-08-21" }) },
+      { account: B, movement: in22() },
+    ],
+    { windowTxs: [looseA()] },
+  );
+  assert.deepEqual(kinds(p), ["transfer"]);
 });

@@ -123,6 +123,14 @@ export const transactions = pgTable(
     // bank-sync (scripts locales): id del banco y origen (`bank-sync:<proveedor>`; null = manual).
     externalId: text("external_id"),
     source: text("source"),
+    // D9 (bank-sync): estado previo de una pata suelta que una corrida posterior convirtió en transferencia.
+    // "Deshacer importación" de esa corrida la restaura (ver src/server/imports.ts).
+    convertedByImportId: uuid("converted_by_import_id").references(() => imports.id, {
+      onDelete: "set null",
+    }),
+    preConversionCategoryId: uuid("pre_conversion_category_id").references(() => categories.id, {
+      onDelete: "no action",
+    }),
     ...timestamps,
   },
   (t) => [
@@ -137,6 +145,9 @@ export const transactions = pgTable(
     index("transactions_import_id_idx")
       .on(t.importId)
       .where(sql`${t.importId} is not null`),
+    index("transactions_converted_by_import_id_idx")
+      .on(t.convertedByImportId)
+      .where(sql`${t.convertedByImportId} is not null`),
     // Máx. una salida y una entrada por grupo; la columna líder sirve para buscar el par.
     uniqueIndex("transactions_transfer_group_direction_uq").on(
       t.transferGroupId,

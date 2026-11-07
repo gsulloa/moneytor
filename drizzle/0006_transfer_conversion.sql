@@ -1,0 +1,5 @@
+ALTER TABLE "transactions" ADD COLUMN "converted_by_import_id" uuid;--> statement-breakpoint
+ALTER TABLE "transactions" ADD COLUMN "pre_conversion_category_id" uuid;--> statement-breakpoint
+ALTER TABLE "transactions" ADD CONSTRAINT "transactions_converted_by_import_id_imports_id_fk" FOREIGN KEY ("converted_by_import_id") REFERENCES "public"."imports"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "transactions" ADD CONSTRAINT "transactions_pre_conversion_category_id_categories_id_fk" FOREIGN KEY ("pre_conversion_category_id") REFERENCES "public"."categories"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "transactions_converted_by_import_id_idx" ON "transactions" USING btree ("converted_by_import_id") WHERE "transactions"."converted_by_import_id" is not null;

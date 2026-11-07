@@ -1,8 +1,10 @@
 // Escritura atómica: una sola transacción por corrida (todo o nada).
 // Los movimientos nuevos cuelgan de una fila de `imports` para poder deshacer la corrida desde la app.
 // `link:existing` NO pone import_id: deshacer no debe borrar un movimiento cargado a mano.
+// Las conversiones (D9) guardan el estado previo de la pata en `converted_by_import_id` y
+// `pre_conversion_category_id` para que "Deshacer importación" la restaure.
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, like, sql } from "drizzle-orm";
 import {
   accounts,
   categories,
@@ -12,7 +14,7 @@ import {
 } from "../../../src/db/schema.ts";
 import { DEFAULT_CATEGORY_COLOR } from "../../../src/lib/categories.ts";
 import { UNIQUE_VIOLATION, pgErrorCode } from "../../../src/lib/pg-errors.ts";
-import { bankSyncSource } from "../../../src/lib/transaction-source.ts";
+import { BANK_SYNC_SOURCE_PREFIX, bankSyncSource } from "../../../src/lib/transaction-source.ts";
 import {
   UNCATEGORIZED_CATEGORY_ICON,
   UNCATEGORIZED_CATEGORY_NAME,
@@ -28,6 +30,7 @@ export type CommitResult = {
   created: number;
   linked: number;
   transfers: number;
+  converted: number;
   categoriesCreated: number;
 };
 
@@ -44,11 +47,16 @@ export async function commitPlan(
   range: DateRange,
   plan: SyncPlan,
 ): Promise<CommitResult> {
-  const { creates, links, transfers } = plan;
-  if (creates.length === 0 && links.length === 0 && transfers.length === 0) {
-    return { importId: null, created: 0, linked: 0, transfers: 0, categoriesCreated: 0 };
+  const { creates, links, transfers, conversions } = plan;
+  if (
+    creates.length === 0 &&
+    links.length === 0 &&
+    transfers.length === 0 &&
+    conversions.length === 0
+  ) {
+    return { importId: null, created: 0, linked: 0, transfers: 0, converted: 0, categoriesCreated: 0 };
   }
-  const rowCount = creates.length + transfers.length;
+  const rowCount = creates.length + transfers.length + conversions.length;
   const source = bankSyncSource(provider);
 
   try {
@@ -61,6 +69,7 @@ export async function commitPlan(
         expectedCurrency.set(t.out.accountId, t.out.currency);
         expectedCurrency.set(t.in.accountId, t.in.currency);
       }
+      for (const c of conversions) expectedCurrency.set(c.newLeg.accountId, c.newLeg.currency);
       const accountIds = [...expectedCurrency.keys()];
       const found = await tx
         .select({ id: accounts.id, currency: accounts.currency })
@@ -194,6 +203,62 @@ export async function commitPlan(
         }
       }
 
+      // 5b. Conversiones (D9): la pata suelta creada por bank-sync pasa a transferencia y se crea la otra pata.
+      const bankSyncLike = `${BANK_SYNC_SOURCE_PREFIX}%`;
+      const conversionRows: NewTransaction[] = [];
+      for (const c of conversions) {
+        const groupId = randomUUID();
+        const existingDirection = c.newDirection === "in" ? "out" : "in";
+        const updated = await tx
+          .update(transactions)
+          .set({
+            type: "transfer",
+            categoryId: null,
+            preConversionCategoryId: sql`${transactions.categoryId}`, // en SET se lee el valor anterior
+            transferGroupId: groupId,
+            transferDirection: existingDirection,
+            convertedByImportId: importId,
+          })
+          .where(
+            and(
+              eq(transactions.id, c.existing.transactionId),
+              eq(transactions.userId, userId),
+              eq(transactions.accountId, c.existing.accountId),
+              eq(transactions.type, c.existing.type),
+              eq(transactions.amountMinor, c.existing.amountMinor),
+              isNull(transactions.transferGroupId),
+              isNull(transactions.convertedByImportId),
+              like(transactions.source, bankSyncLike),
+              sql`exists (select 1 from ${imports} where ${imports.id} = ${transactions.importId} and ${imports.userId} = ${userId} and ${imports.fileName} like ${bankSyncLike})`,
+            ),
+          )
+          .returning({
+            id: transactions.id,
+            occurredAt: transactions.occurredAt,
+            note: transactions.note,
+          });
+        if (updated.length !== 1) {
+          throw new BankSyncError(
+            "conflict",
+            "Un movimiento a convertir en transferencia cambió durante la corrida (¿otra corrida o una edición en paralelo?). No se escribió nada; vuelve a correr.",
+          );
+        }
+        conversionRows.push({
+          userId,
+          accountId: c.newLeg.accountId,
+          categoryId: null,
+          type: "transfer",
+          amountMinor: c.newLeg.amountMinor,
+          occurredAt: updated[0].occurredAt,
+          note: updated[0].note,
+          transferGroupId: groupId,
+          transferDirection: c.newDirection,
+          externalId: c.newLeg.externalId,
+          source,
+          importId,
+        });
+      }
+
       // 6. Movimientos nuevos.
       const rows: NewTransaction[] = [];
       for (const c of creates) {
@@ -232,6 +297,7 @@ export async function commitPlan(
           });
         }
       }
+      rows.push(...conversionRows);
       let inserted = 0;
       for (let i = 0; i < rows.length; i += INSERT_BATCH) {
         const res = await tx
@@ -240,7 +306,7 @@ export async function commitPlan(
           .returning({ id: transactions.id });
         inserted += res.length;
       }
-      if (inserted !== creates.length + 2 * transfers.length) {
+      if (inserted !== creates.length + 2 * transfers.length + conversions.length) {
         throw new BankSyncError("db", "No se insertaron todas las filas esperadas. No se escribió nada.");
       }
 
@@ -249,6 +315,7 @@ export async function commitPlan(
         created: creates.length,
         linked: links.length,
         transfers: transfers.length,
+        converted: conversions.length,
         categoriesCreated,
       };
     });

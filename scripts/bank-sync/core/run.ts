@@ -269,8 +269,9 @@ export async function runSync(
       }
     }
 
-    out(renderPlanTable(plan));
-    out(renderReviews(plan));
+    const mask = (s: string) => redactor.text(s);
+    out(renderPlanTable(plan, mask));
+    out(renderReviews(plan, mask));
     out(renderSummary(plan.counts, false));
 
     if (!common.commit) {
@@ -281,15 +282,24 @@ export async function runSync(
 
     const result = await commitPlan(db, userId, opts.providerId, range, plan);
     if (result.importId) {
+      const extras: string[] = [];
+      if (result.linked > 0) extras.push("los movimientos enlazados conservan su enlace");
+      if (result.converted === 1) {
+        extras.push("el movimiento convertido en transferencia vuelve a ser gasto o ingreso");
+      } else if (result.converted > 1) {
+        extras.push(
+          `los ${result.converted} movimientos convertidos en transferencia vuelven a ser gasto o ingreso`,
+        );
+      }
       out(
-        `Importación «bank-sync:${opts.providerId} ${range.from}..${range.to}» creada. Para deshacer: /movimientos/importar → Deshacer importación (los movimientos enlazados conservan su enlace).`,
+        `Importación «bank-sync:${opts.providerId} ${range.from}..${range.to}» creada. Para deshacer: /movimientos/importar → Deshacer importación${extras.length > 0 ? ` (${extras.join("; ")})` : ""}.`,
       );
     } else if (result.linked === 0) {
       out("Nada que escribir.");
     } else {
       out("Movimientos enlazados (no se creó importación; no hay nada que deshacer).");
     }
-    out(renderSummary(plan.counts, true));
+    if (result.importId !== null || result.linked > 0) out(renderSummary(plan.counts, true));
     if (result.categoriesCreated > 0) out(`Se creó la categoría «${UNCATEGORIZED_CATEGORY_NAME}».`);
     success = true;
   } finally {

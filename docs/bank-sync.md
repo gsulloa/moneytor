@@ -62,7 +62,7 @@ Para cada movimiento decide la primera regla que aplica:
 | 3 | `(cuenta, external_id)` ya existe | `skip:existing` (un id repetido en el mismo lote va a `review`) |
 | 4 | Un movimiento **sin enlazar** de la misma cuenta, mismo monto, mismo tipo y ±3 días | `link:existing` (si hay varios candidatos, o varios movimientos reclaman el mismo, `review`) |
 | 5 | Otra pata de transferencia dentro del lote (ver abajo) | `transfer` |
-| 6 | Glosa de transferencia y la contraparte ya existe suelta (ingreso o gasto) en otra cuenta, misma moneda, mismo monto, ±3 días | `review` con sugerencia (no se modifica nada) |
+| 6 | Glosa de transferencia y la contraparte ya existe suelta (ingreso o gasto) en otra cuenta, ±3 días: misma moneda y mismo monto, o monedas distintas con glosa de transferencia también en la nota existente | `convert:transfer` si la creó bank-sync; `review` si es manual, de Excel o ambigua |
 | 7 | Nada de lo anterior | `create` (`out` → gasto, `in` → ingreso) |
 
 **Mismo tipo** en el enlace: una salida calza con un gasto o con una pata `out` de transferencia; una entrada, con un ingreso o una pata `in`. Así también se enlazan transferencias registradas a mano.
@@ -99,19 +99,34 @@ La compra se registra **completa** en la fecha de compra (cuota 1, con el monto 
 
 Se omiten por defecto. `--include-pending` puede duplicar si el banco cambia el id al contabilizar el movimiento.
 
-## Transferencias entre proveedores
+## Transferencias entre corridas (D9)
 
-Si la otra pata ya existe como gasto o ingreso suelto (por ejemplo, sincronizada antes desde otro banco), el movimiento queda en `review` y se convierte a mano en la app: el script nunca modifica movimientos existentes salvo ponerles `external_id` y `source` al enlazarlos.
+Si la otra pata ya existe como gasto o ingreso suelto **creado por bank-sync** (por ejemplo, en una corrida anterior de otro banco), el motor la convierte en transferencia de forma atómica y la tabla muestra la acción `convert:transfer`; el resumen cuenta "por convertir en transferencia" (dry-run) o "convertidos en transferencia" (`--commit`).
+
+- **Creado por bank-sync** significa `source = 'bank-sync:<proveedor>'` **y** que la fila cuelgue de una importación de bank-sync. Un movimiento cargado a mano o por Excel que se enlazó con `link:existing` tiene `source` de bank-sync pero no importación de bank-sync: queda en `review` aunque esté enlazado.
+- La pata existente conserva cuenta, monto, fecha, nota, `external_id` e importación; pasa a `transfer` con la dirección opuesta a la del movimiento del banco y con la categoría vacía.
+- La pata nueva toma la fecha y la nota de la existente (las dos patas de una transferencia comparten ambas), su propio monto y `external_id`, y cuelga de la importación de la corrida actual.
+- Entre monedas distintas se exige además glosa de transferencia en la nota de la pata existente.
+- Varias contrapartes posibles, o varios movimientos del banco que reclaman la misma, van a `review`.
+
+Ejemplo con las fixtures de prueba:
+
+```bash
+pnpm bank-sync fake --email tu@email.com --file fixtures/fake-d9-run1.json --from 2026-10-01 --to 2026-11-05 --commit  # cuenta A: gasto suelto
+pnpm bank-sync fake --email tu@email.com --file fixtures/fake-d9-run2.json --from 2026-10-01 --to 2026-11-05          # cuenta B: convert:transfer
+```
 
 ## Deshacer
 
 `/movimientos/importar` → **Deshacer importación** en la fila `bank-sync:<proveedor> <desde>..<hasta>`. Revierte los movimientos creados. Los movimientos enlazados (`link:existing`) **conservan** su `external_id` y `source` (no llevan `import_id`, para no borrar algo cargado a mano), así que una nueva corrida los ve como existentes y no duplica. Una corrida que solo enlaza no crea fila de importación. Las categorías creadas se mantienen.
 
+**Garantía con conversiones (D9).** Deshacer la corrida que convirtió restaura la pata original exactamente (tipo, categoría, grupo y dirección nulos, `external_id` e importación originales) gracias a `converted_by_import_id` y `pre_conversion_category_id`, todo en una sola sentencia. En cambio, deshacer una corrida cuyas filas fueron convertidas por una corrida **posterior** se bloquea con un mensaje: hay que deshacer en orden inverso (la última primero).
+
 ## Sesión y capturas
 
 - `--save-session` guarda el estado del navegador en `.bank-sync/sessions/` (carpeta 0700, archivo 0600). `.bank-sync/` está en `.gitignore`.
 - `--capture <carpeta>` debe estar **dentro de `.bank-sync/`** (por ejemplo `.bank-sync/captures`) o **fuera del repo**; cualquier otra ruta dentro del repo es un error de uso. Cada archivo queda 0600.
-- Todo log, tabla y captura pasa por el redactor: RUT, emails, números de cuenta/tarjeta (≥ 9 dígitos), contraseñas, tokens y nombres de titular se enmascaran (`****6789`, `[redactado]`, `***`). Los proveedores deben registrar los datos personales que conozcan con `ctx.redact(...)` apenas los obtengan (nombre del titular, RUT, números de cuenta). Los secretos de `params` se registran solos.
+- Todo log, tabla y captura pasa por el redactor: RUT, emails, números de cuenta/tarjeta (≥ 9 dígitos), contraseñas, tokens y nombres de titular se enmascaran (`****6789`, `[redactado]`, `***`). Los proveedores deben registrar los datos personales que conozcan con `ctx.redact(...)` apenas los obtengan (nombre del titular, RUT, números de cuenta). Los secretos de `params` se registran solos. Al registrar un nombre de titular con `ctx.redact(nombre)` se ocultan también sus variantes (inicial más apellido, apellidos, apellido solo, con y sin tildes, por palabra completa). Es heurístico: revisa la captura antes de compartirla. Los apellidos de menos de 4 letras no se ocultan solos.
 - La base guarda la glosa sin enmascarar (es tu propia base); los logs y la tabla sí la enmascaran.
 
 ## Seguridad y advertencias
