@@ -1,0 +1,39 @@
+{
+  "mensaje": "",
+  "existenEstadosDeCuenta": true,
+  "numeroCuenta": "OPACO-TEST-1111%3D",
+  "listaNacional": [
+    {
+      "fechaFacturacion": "2026-10-25",
+      "existeEstadoCuentaNacional": "S",
+      "existeEstadoCuentaInternacional": "S"
+    },
+    {
+      "fechaFacturacion": "2026-09-25",
+      "existeEstadoCuentaNacional": "S",
+      "existeEstadoCuentaInternacional": "S"
+    },
+    {
+      "fechaFacturacion": "2026-08-25",
+      "existeEstadoCuentaNacional": "S",
+      "existeEstadoCuentaInternacional": "S"
+    }
+  ],
+  "listaInternacional": [
+    {
+      "fechaFacturacion": "2026-10-25",
+      "existeEstadoCuentaNacional": "S",
+      "existeEstadoCuentaInternacional": "S"
+    },
+    {
+      "fechaFacturacion": "2026-09-25",
+      "existeEstadoCuentaNacional": "S",
+      "existeEstadoCuentaInternacional": "S"
+    },
+    {
+      "fechaFacturacion": "2026-08-25",
+      "existeEstadoCuentaNacional": "S",
+      "existeEstadoCuentaInternacional": "S"
+    }
+  ]
+}

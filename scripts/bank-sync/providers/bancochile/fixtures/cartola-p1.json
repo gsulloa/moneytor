@@ -1,0 +1,77 @@
+{
+  "moneda": "CLP",
+  "saldoFinal": "1000000",
+  "totalCargos": "180990",
+  "totalAbonos": "1600000",
+  "saldoDisponible": "1000000",
+  "lineaCredito": "0",
+  "pagina": [
+    {
+      "idCuenta": "CTD12345671",
+      "cantidadRegistros": "100",
+      "totalRegistros": "5",
+      "indiceInicio": "1",
+      "indiceTermino": "100",
+      "masPaginas": "S"
+    }
+  ],
+  "movimientos": [
+    {
+      "id": "CTD12345671:20261003 10:15:00:100000:abono:1",
+      "tipo": "abono",
+      "monto": "100000",
+      "saldo": "900000",
+      "fecha": "20261003 10:15:00",
+      "fechaContable": "03/10/2026",
+      "fechaContableMovimiento": 1791039600000,
+      "descripcion": "Traspaso De:",
+      "detalleGlosa": [
+        "Nombre Origen: WISE CHILE SPA",
+        "Rut Origen: 76.123.456-0",
+        "Banco: JP MORGAN"
+      ],
+      "canal": "Internet",
+      "numeroDocumento": "0",
+      "nombreCuenta": "CUENTA CORRIENTE",
+      "numeroCuenta": "12345671",
+      "idCuenta": "CTD12345671",
+      "infoDataGlosaAdicional": "Texto largo de relleno sintético Texto largo de relleno sintético Texto largo de relleno sintético Texto largo de relleno sintético Texto largo de relleno sintético Texto largo de relleno sintético Texto largo de relleno sintético Texto largo de relleno sintético"
+    },
+    {
+      "id": "CTD12345671:20261005 18:02:11:25990:cargo:1",
+      "tipo": "cargo",
+      "monto": "25990",
+      "saldo": "874010",
+      "fecha": "20261005 18:02:11",
+      "fechaContable": "05/10/2026",
+      "fechaContableMovimiento": 1791212400000,
+      "descripcion": "Compra Nacional SUPERMERCADO LIDER",
+      "detalleGlosa": [],
+      "canal": "Internet",
+      "numeroDocumento": "0",
+      "nombreCuenta": "CUENTA CORRIENTE",
+      "numeroCuenta": "12345671",
+      "idCuenta": "CTD12345671",
+      "infoDataGlosaAdicional": "Texto largo de relleno sintético Texto largo de relleno sintético Texto largo de relleno sintético Texto largo de relleno sintético Texto largo de relleno sintético Texto largo de relleno sintético Texto largo de relleno sintético Texto largo de relleno sintético"
+    },
+    {
+      "id": "CTD12345671:20261027 09:00:00:150000:cargo:1",
+      "tipo": "cargo",
+      "monto": "150000",
+      "saldo": "724010",
+      "fecha": "20261027 09:00:00",
+      "fechaContable": "27/10/2026",
+      "fechaContableMovimiento": 1793113200000,
+      "descripcion": "Pago Tarjeta de Credito",
+      "detalleGlosa": [
+        "Tarjeta: ****1111"
+      ],
+      "canal": "Internet",
+      "numeroDocumento": "0",
+      "nombreCuenta": "CUENTA CORRIENTE",
+      "numeroCuenta": "12345671",
+      "idCuenta": "CTD12345671",
+      "infoDataGlosaAdicional": "Texto largo de relleno sintético Texto largo de relleno sintético Texto largo de relleno sintético Texto largo de relleno sintético Texto largo de relleno sintético Texto largo de relleno sintético Texto largo de relleno sintético Texto largo de relleno sintético"
+    }
+  ]
+}

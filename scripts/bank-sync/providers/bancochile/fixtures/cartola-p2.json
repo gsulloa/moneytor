@@ -1,0 +1,57 @@
+{
+  "moneda": "CLP",
+  "saldoFinal": "1000000",
+  "totalCargos": "180990",
+  "totalAbonos": "1600000",
+  "saldoDisponible": "1000000",
+  "lineaCredito": "0",
+  "pagina": [
+    {
+      "idCuenta": "CTD12345671",
+      "cantidadRegistros": "100",
+      "totalRegistros": "5",
+      "indiceInicio": "101",
+      "indiceTermino": "105",
+      "masPaginas": "N"
+    }
+  ],
+  "movimientos": [
+    {
+      "id": "CTD12345671:20261030 08:00:00:1500000:abono:1",
+      "tipo": "abono",
+      "monto": "1500000",
+      "saldo": "2224010",
+      "fecha": "20261030 08:00:00",
+      "fechaContable": "30/10/2026",
+      "fechaContableMovimiento": 1793372400000,
+      "descripcion": "Remuneracion",
+      "detalleGlosa": [
+        "Nombre Origen: EMPRESA EJEMPLO SPA",
+        "Rut Origen: 77.777.777-7"
+      ],
+      "canal": "Internet",
+      "numeroDocumento": "0",
+      "nombreCuenta": "CUENTA CORRIENTE",
+      "numeroCuenta": "12345671",
+      "idCuenta": "CTD12345671",
+      "infoDataGlosaAdicional": "Texto largo de relleno sintético Texto largo de relleno sintético Texto largo de relleno sintético Texto largo de relleno sintético Texto largo de relleno sintético Texto largo de relleno sintético Texto largo de relleno sintético Texto largo de relleno sintético"
+    },
+    {
+      "id": "CTD12345671:20260915 12:00:00:5000:cargo:1",
+      "tipo": "cargo",
+      "monto": "5000",
+      "saldo": "100000",
+      "fecha": "20260915 12:00:00",
+      "fechaContable": "15/09/2026",
+      "fechaContableMovimiento": 1789484400000,
+      "descripcion": "Compra Nacional KIOSCO",
+      "detalleGlosa": [],
+      "canal": "Internet",
+      "numeroDocumento": "0",
+      "nombreCuenta": "CUENTA CORRIENTE",
+      "numeroCuenta": "12345671",
+      "idCuenta": "CTD12345671",
+      "infoDataGlosaAdicional": "Texto largo de relleno sintético Texto largo de relleno sintético Texto largo de relleno sintético Texto largo de relleno sintético Texto largo de relleno sintético Texto largo de relleno sintético Texto largo de relleno sintético Texto largo de relleno sintético"
+    }
+  ]
+}

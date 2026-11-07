@@ -1,0 +1,66 @@
+{
+  "existeEstadoCuenta": true,
+  "resumen": {
+    "montoFacturadoUsd": 0
+  },
+  "seccionPagos": {
+    "transaccionesTarjetas": [
+      {
+        "fechaTransaccion": null,
+        "fechaTransaccionString": null,
+        "montoDolar": -30,
+        "montoMonedaOrigen": null,
+        "descripcion": "",
+        "grupo": "pagos",
+        "totales": true,
+        "nombreTitular": "PEREZ SOTO MARIA JOSE",
+        "tituloTarjeta": "****1111",
+        "idComprobante": "c3ludGhldGljLW5vbmNlLWkxLXh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eA=="
+      },
+      {
+        "fechaTransaccion": 1791471600000,
+        "fechaTransaccionString": "08/10/2026",
+        "montoDolar": -30,
+        "montoMonedaOrigen": -30,
+        "descripcion": "PAGO DOLARES",
+        "grupo": "pagos",
+        "totales": false,
+        "nombreTitular": "PEREZ SOTO MARIA JOSE",
+        "tituloTarjeta": "****1111",
+        "idComprobante": "c3ludGhldGljLW5vbmNlLWkyLXh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eA=="
+      }
+    ]
+  },
+  "seccionCompras": {
+    "transaccionesTarjetas": [
+      {
+        "fechaTransaccion": 1792076400000,
+        "fechaTransaccionString": "15/10/2026",
+        "montoDolar": 9.99,
+        "montoMonedaOrigen": 9.99,
+        "descripcion": "SPOTIFY",
+        "grupo": "generico",
+        "totales": false,
+        "nombreTitular": "PEREZ SOTO MARIA JOSE",
+        "tituloTarjeta": "****1111",
+        "idComprobante": "c3ludGhldGljLW5vbmNlLWkzLXh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eA=="
+      },
+      {
+        "fechaTransaccion": null,
+        "fechaTransaccionString": null,
+        "montoDolar": 9.99,
+        "montoMonedaOrigen": null,
+        "descripcion": "",
+        "grupo": "TOTAL DE COMPRAS",
+        "totales": true,
+        "nombreTitular": "PEREZ SOTO MARIA JOSE",
+        "tituloTarjeta": "****1111",
+        "idComprobante": "c3ludGhldGljLW5vbmNlLWk0LXh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eA=="
+      }
+    ]
+  },
+  "seccionComisiones": {
+    "mensajeSinTransacciones": "SIN MOVIMIENTOS",
+    "transaccionesTarjetas": null
+  }
+}
