@@ -1,0 +1,26 @@
+{
+  "holder": { "name": "Juana Pérez Soto", "rut": "12.345.678-9" },
+  "accounts": [
+    { "ref": "cc-4321", "name": "Cuenta Corriente", "kind": "checking", "currency": "CLP", "number": "000123454321",
+      "movements": [
+        { "id": "fk-cc-001", "daysAgo": 20, "amount": "15990", "direction": "out", "description": "COMPRA JUMBO LAS CONDES 0012345" },
+        { "id": "fk-cc-002", "daysAgo": 18, "amount": "8500", "direction": "out", "description": "UBER TRIP 4471" },
+        { "id": "fk-cc-003", "daysAgo": 15, "amount": "1500000", "direction": "in", "description": "ABONO REMUNERACION ACME SPA" },
+        { "id": "fk-cc-004", "daysAgo": 12, "amount": "250000", "direction": "out", "description": "PAGO TARJETA CMR" },
+        { "id": "fk-cc-005", "daysAgo": 10, "amount": "32000", "direction": "out", "description": "FARMACIA CRUZ VERDE 221" },
+        { "id": "fk-cc-006", "daysAgo": 5, "amount": "9990", "direction": "out", "description": "CINE HOYTS" },
+        { "id": "fk-cc-007", "daysAgo": 2, "amount": "12000", "direction": "out", "description": "STARBUCKS COSTANERA", "status": "pending" },
+        { "id": "fk-cc-008", "daysAgo": 7, "amount": "45000", "direction": "out", "description": "TRANSFERENCIA A 12.345.678-9 J PEREZ" }
+      ] },
+    { "ref": "cmr-8765", "name": "Tarjeta CMR", "kind": "credit_card", "currency": "CLP", "number": "5412000011118765",
+      "movements": [
+        { "id": "fk-cmr-001", "daysAgo": 25, "amount": "120000", "direction": "out", "description": "COMPRA FALABELLA.COM", "installments": { "current": 1, "total": 6 } },
+        { "id": "fk-cmr-002", "daysAgo": 14, "amount": "20000", "direction": "out", "description": "FALABELLA.COM CUOTA 2/6", "installments": { "current": 2, "total": 6 } },
+        { "id": "fk-cmr-003", "daysAgo": 11, "amount": "250000", "direction": "in", "description": "PAGO RECIBIDO GRACIAS" }
+      ] },
+    { "ref": "usd-1111", "name": "Cuenta Dólares", "kind": "checking", "currency": "USD", "number": "998877661111",
+      "movements": [
+        { "id": "fk-usd-001", "daysAgo": 6, "amount": "1999", "direction": "out", "description": "NETFLIX.COM" }
+      ] }
+  ]
+}

@@ -1,0 +1,22 @@
+// Registro de proveedores. Las entradas están separadas por una línea de comentario a propósito:
+// así cada PR paralelo (BS-2/3/4) cambia una línea distinta y no hay conflictos de git.
+import type { ProviderFactory, ProviderId } from "./provider.ts";
+
+export type ProviderLoader = () => Promise<ProviderFactory>;
+
+export const PROVIDERS: Record<ProviderId, ProviderLoader | null> = {
+  fake: async () => (await import("../providers/fake/index.ts")).createFakeProvider,
+  // BS-2 (#30): reemplazar null por async () => (await import("../providers/falabella/index.ts")).createFalabellaProvider
+  falabella: null,
+  // BS-3 (#31): reemplazar null por el loader de ../providers/bancochile/index.ts
+  bancochile: null,
+  // BS-4 (#32): reemplazar null por el loader de ../providers/wise/index.ts
+  wise: null,
+};
+
+export const PENDING_UNIT: Record<ProviderId, string | null> = {
+  fake: null,
+  falabella: "BS-2 (#30)",
+  bancochile: "BS-3 (#31)",
+  wise: "BS-4 (#32)",
+};

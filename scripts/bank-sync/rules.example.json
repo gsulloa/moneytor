@@ -1,0 +1,9 @@
+{
+  "rules": [
+    { "pattern": "UBER|CABIFY|DIDI|RED MOVILIDAD", "category": "Transporte" },
+    { "pattern": "JUMBO|LIDER|UNIMARC|SANTA ISABEL|TOTTUS", "category": "Comida" },
+    { "pattern": "FARMACIA|CRUZ VERDE|SALCOBRAND|AHUMADA", "category": "Salud" },
+    { "pattern": "NETFLIX|SPOTIFY|CINE|HOYTS", "category": "Ocio" },
+    { "pattern": "REMUNERACION|SUELDO", "category": "Sueldo", "kind": "income" }
+  ]
+}
