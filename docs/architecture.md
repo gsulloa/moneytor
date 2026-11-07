@@ -88,6 +88,7 @@ Consultas por carga de pantalla (todas filtradas por `user_id`, agregadas en SQL
 | `/dashboard` | 4 | Saldos, resumen del mes, presupuestos y últimos 5 movimientos. |
 | `/cuentas` | 1 | `listAccountsQuery` (saldo calculado en SQL). |
 | `/movimientos` (incluye transferencias) | 3 | Cuentas, categorías y página de 50 por cursor. |
+| `/movimientos/importar` | 3 | Cuentas, categorías y últimas 10 importaciones. Confirmar una importación: 4 (cuentas, categorías, duplicados, una sentencia de inserción en bloque). |
 | `/categorias` | 1 (3 la primera vez: select, seed y select) | `listCategories`. |
 | `/presupuestos` | 2 | Categorías y presupuestos con progreso en una sola consulta. |
 | Mutación (Server Action) | 1–2 (+ diagnóstico solo si falla) + las consultas de la página re-renderizada por `revalidatePath` | Movimiento o transferencia: lectura de moneda + sentencia única. |
@@ -123,11 +124,14 @@ Set por defecto: `listCategories(userId)` (`src/server/categories.ts`) lo siembr
 Eliminar solo borra categorías sin movimientos ni presupuestos; si tienen uso se archivan. El `kind` no se puede cambiar si la categoría tiene uso.
 
 ### `transactions`
-`id`, `user_id`, `account_id` (`on delete no action`), `category_id` (nullable, `on delete no action`), `type` (`income` | `expense` | `transfer`), `amount_minor` (bigint, check > 0), `occurred_at` (date), `note`, `transfer_group_id` (nullable), `transfer_direction` (nullable, enum `transfer_direction`: `out` | `in`), `created_at`, `updated_at`.
+`id`, `user_id`, `account_id` (`on delete no action`), `category_id` (nullable, `on delete no action`), `type` (`income` | `expense` | `transfer`), `amount_minor` (bigint, check > 0), `occurred_at` (date), `note`, `transfer_group_id` (nullable), `transfer_direction` (nullable, enum `transfer_direction`: `out` | `in`), `import_id` (nullable, FK a `imports`, `on delete cascade`; índice parcial `where import_id is not null`), `created_at`, `updated_at`.
 
 Check `transactions_transfer_consistency`: una `transfer` debe tener `transfer_group_id` y `transfer_direction` y no tener `category_id`; un `income`/`expense` no puede tener `transfer_group_id` ni `transfer_direction`.
 
 Una transferencia son dos filas `transfer` con el mismo `transfer_group_id`: la de la cuenta origen con `transfer_direction = 'out'` y la de destino con `'in'`, cada una con `amount_minor > 0` en la moneda de su cuenta (misma moneda ⇒ montos iguales, exigido al escribir; monedas distintas ⇒ pueden diferir). Se eligió una columna explícita en vez de montos con signo (el check `> 0` y MT-6/MT-8 asumen montos positivos) o de una convención implícita (no validable por la DB).
+
+### `imports`
+`id`, `user_id`, `file_name`, `row_count` (check > 0), `created_at`; índice `(user_id, created_at)`. Una fila por importación desde Excel/CSV (no se guarda el archivo). Ver [Importación](#importación-excelcsv).
 
 ### `budgets`
 `id`, `user_id`, `category_id` (`on delete no action`), `period` (`weekly` | `monthly`), `amount_minor` (bigint, check > 0), `currency` (check `^[A-Z]{3}$`), `starts_on`, `created_at`, `updated_at`. El progreso se calcula al leer. Índice único `budgets_user_category_period_currency_uq` sobre `(user_id, category_id, period, currency)` (migración `0002`): se permite semanal y mensual para la misma categoría, o la misma categoría en dos monedas. Los presupuestos se **borran** (sin archivado; nada los referencia). `starts_on` es `min(hoy, inicio del periodo visto)` (`budgetStartsOn` en `src/lib/periods.ts`): al crear mirando un periodo pasado (`?fecha=`), el presupuesto empieza en ese periodo (lunes o día 1 según su tipo) y aparece en esa vista y en las siguientes; mirando hoy o el futuro, empieza hoy. Aparece en todo periodo cuyo fin sea `>= starts_on`, y el primer periodo cuenta completo.
@@ -157,6 +161,16 @@ Una transferencia son dos filas `transfer` con el mismo `transfer_group_id`: la 
 - **Carreras con cuentas y categorías** (READ COMMITTED): borrar en paralelo es seguro (`FOR SHARE` choca con el `DELETE`); un cambio de `kind`, archivado o moneda que llega primero también (el `FOR SHARE` espera y re-evalúa el `WHERE` ⇒ 0 filas). Queda una ventana residual aceptada: si el `INSERT` toma el lock primero y el `UPDATE` de la categoría/cuenta arranca durante esa sentencia, su `NOT EXISTS` no ve el movimiento sin confirmar y puede cambiar `kind` o moneda igual. Cerrarla requiere `SERIALIZABLE` o una transacción interactiva.
 - **Transferencias**: escrituras de una sola sentencia (`WITH refs AS (… accounts src, accounts dst … FOR SHARE OF src, dst) INSERT … SELECT … CROSS JOIN (VALUES ('out'), ('in'))`; `UPDATE … FROM refs` sobre ambas patas; `DELETE … WHERE transfer_group_id AND user_id`). No se usa `db.batch`: un segundo `INSERT … SELECT` sin filas no falla y dejaría una pata huérfana, mientras que con una sentencia las validaciones condicionan ambas patas y cualquier fallo revierte todo. El par se localiza por `transfer_group_id` + `user_id`; el `transfer_group_id` lo genera el servidor. Listado: una fila por transferencia (la pata `out` sin filtro de cuenta; con filtro de cuenta, la pata de esa cuenta), con el cursor sin cambios.
 - Ingresos/gastos se editan con el form de movimiento; transferencias con su propio form.
+
+## Importación Excel/CSV
+
+`/movimientos/importar`: subir `.xlsx`/`.csv` → vista previa con estado por fila → confirmar. Plantilla descargable generada en el cliente.
+
+- **Parseo en el navegador** (`read-excel-file/universal` y un parser CSV propio, ambos cargados solo con `import()` dinámico); el servidor recibe JSON con nombres de cuenta/categoría y montos ya normalizados (≤ 1.000 filas, < 900 KB) y **re-valida todo** con las mismas funciones puras (`src/lib/import.ts`). El schema zod es `strictObject`: ids enviados por el cliente hacen fallar el parseo. Los nombres se resuelven solo contra las cuentas/categorías del usuario.
+- **Inserción atómica**: una sola sentencia SQL (`src/server/imports.ts`, `importSql`) con el lote como `jsonb`. Las CTE `legs`/`new_cat_input` alimentan a `guard`, que exige que todas las cuentas y categorías referenciadas sean del usuario, activas, de la moneda/tipo esperado (`FOR SHARE`); `imp` (fila de `imports`) solo inserta si el guard pasa y las categorías nuevas y los movimientos (ambas patas de cada transferencia, con el mismo `import_id`) cuelgan de `imp`. Si el guard falla no se escribe nada; cualquier error de constraint aborta toda la sentencia. Mismo motivo que las transferencias para no usar `db.batch`.
+- **Duplicados**: clave fecha + cuenta (en transferencias, la de origen) + tipo + monto (en transferencias, el enviado) + nota (`null` ≡ `""`). Una consulta (`jsonb_to_recordset` + `EXISTS`, filtrada por `user_id`) contra la DB y comparación en memoria dentro del archivo (la primera aparición no es duplicada). Con "Omitir posibles duplicados" se excluyen; el servidor los recalcula al confirmar.
+- **Categorías**: coincidencia por `(tipo, lower(nombre))`; una archivada o de otro tipo es siempre error; "Crear categorías faltantes" crea las que no existen (color `slate`, icono `tag`).
+- **Deshacer**: `DELETE FROM imports WHERE id AND user_id`; la cascada de `transactions.import_id` borra los movimientos (las patas de una transferencia no se referencian entre sí, pero ambas llevan el `import_id`). Las categorías creadas se mantienen.
 
 ## Presupuestos
 
