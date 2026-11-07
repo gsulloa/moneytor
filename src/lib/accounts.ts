@@ -1,0 +1,44 @@
+// Constantes y tipos de cuentas seguros para el cliente (sin imports de db ni server).
+import type { CurrencyCode } from "./money";
+
+export const ACCOUNT_TYPES = ["bank", "credit_card", "cash", "wallet", "other"] as const;
+export type AccountTypeValue = (typeof ACCOUNT_TYPES)[number];
+export const ACCOUNT_TYPE_LABELS: Record<AccountTypeValue, string> = {
+  bank: "Banco",
+  credit_card: "Tarjeta de crédito",
+  cash: "Efectivo",
+  wallet: "Billetera",
+  other: "Otra",
+};
+export const ACCOUNT_NAME_MAX = 60;
+
+export type AccountListItem = {
+  id: string;
+  name: string;
+  type: AccountTypeValue;
+  currency: CurrencyCode;
+  initialBalanceMinor: number;
+  balanceMinor: number;
+  archived: boolean;
+  hasTransactions: boolean;
+};
+
+export type AccountInput = {
+  name: string;
+  type: AccountTypeValue;
+  currency: CurrencyCode;
+  initialBalanceMinor: number;
+};
+
+export type AccountFormField = "name" | "type" | "currency" | "initialBalance";
+export type AccountFormState =
+  | { status: "idle" }
+  | { status: "success"; message: string }
+  | {
+      status: "error";
+      message: string;
+      fieldErrors?: Partial<Record<AccountFormField, string>>;
+      values?: { name: string; type: string; currency: string; initialBalance: string };
+    };
+export type AccountActionResult = { ok: true; message: string } | { ok: false; message: string };
+export const initialAccountFormState: AccountFormState = { status: "idle" };
