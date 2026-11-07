@@ -94,6 +94,7 @@ export function listTransactionsQuery(
       amountMinor: transactions.amountMinor,
       occurredAt: transactions.occurredAt,
       note: transactions.note,
+      source: transactions.source,
       accountId: accounts.id,
       accountName: accounts.name,
       accountCurrency: accounts.currency,
@@ -141,6 +142,7 @@ function toTransactionListItem(r: TransactionRow): TransactionListItem {
     amountMinor: r.amountMinor,
     occurredAt: r.occurredAt,
     note: r.note,
+    source: r.source,
     account: {
       id: r.accountId,
       name: r.accountName,

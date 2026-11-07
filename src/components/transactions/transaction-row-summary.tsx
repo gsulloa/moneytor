@@ -2,6 +2,7 @@ import { ArrowLeftRight } from "lucide-react";
 import { CategoryIcon } from "@/components/categories/category-icon";
 import { Badge } from "@/components/ui/badge";
 import { formatMoney } from "@/lib/money";
+import { sourceLabel } from "@/lib/transaction-source";
 import {
   formatTransactionDate,
   transferLegs,
@@ -33,6 +34,7 @@ export function amountDisplay(t: TransactionListItem): { text: string; className
 
 export function TransactionRowSummary({ transaction: t }: { transaction: TransactionListItem }) {
   const amount = amountDisplay(t);
+  const origin = sourceLabel(t.source);
   const isTransfer = t.type === "transfer";
   const legs = transferLegs(t);
   const accountLabel = isTransfer
@@ -56,6 +58,7 @@ export function TransactionRowSummary({ transaction: t }: { transaction: Transac
         <p className="flex items-center gap-2 truncate font-medium">
           {t.category ? t.category.name : "Transferencia"}
           {t.category?.archived ? <Badge variant="outline">Archivada</Badge> : null}
+          {origin ? <Badge variant="secondary">{origin}</Badge> : null}
         </p>
         <p className="truncate text-xs text-muted-foreground">
           {formatTransactionDate(t.occurredAt)} · {accountLabel}

@@ -12,6 +12,7 @@ function item(over: Partial<TransactionListItem>): TransactionListItem {
     amountMinor: 10000,
     occurredAt: "2026-01-01",
     note: null,
+    source: null,
     account: A,
     category: null,
     transferGroupId: "g1",
