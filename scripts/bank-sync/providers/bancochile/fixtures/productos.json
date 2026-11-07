@@ -1,0 +1,78 @@
+{
+  "rut": "12345678-5",
+  "nombre": "MARIA JOSE PEREZ SOTO",
+  "productos": [
+    {
+      "id": "1-1A1B11C",
+      "numero": "12345671",
+      "mascara": "****5671",
+      "codigo": "CTD",
+      "codigoMoneda": "CLP",
+      "label": "Cuenta Corriente",
+      "tipo": "cuenta",
+      "claseCuenta": "CCNMN1",
+      "estado": "ACTIVO",
+      "tipoCliente": "Titular"
+    },
+    {
+      "id": "1-1A1B11C",
+      "numero": "12345671",
+      "mascara": "****5671",
+      "codigo": "CTD",
+      "codigoMoneda": "CLP",
+      "label": "Cuenta Corriente",
+      "tipo": "cuentaCorrienteMonedaLocal",
+      "claseCuenta": "CCNMN1",
+      "estado": "ACTIVO",
+      "tipoCliente": "Titular"
+    },
+    {
+      "id": "4-4LCDXX-4",
+      "numero": "12345672",
+      "mascara": "****5672",
+      "codigo": "LCD",
+      "codigoMoneda": "CLP",
+      "label": "Línea de Crédito",
+      "tipo": "linea",
+      "claseCuenta": null,
+      "estado": "ACTIVO",
+      "tipoCliente": "Titular"
+    },
+    {
+      "id": "2-2QSVV-2",
+      "numero": "11111111",
+      "mascara": "****1111",
+      "codigo": "TNM",
+      "codigoMoneda": "CLP",
+      "label": "Titular Visa Infinite   ****1111 - PEREZ SOTO MARIA JOSE",
+      "tipo": "tarjeta",
+      "claseCuenta": null,
+      "estado": "ACTIVO",
+      "tipoCliente": "Titular"
+    },
+    {
+      "id": "3-3QSVV-3",
+      "numero": "22222222",
+      "mascara": "****2222",
+      "codigo": "TNM",
+      "codigoMoneda": "CLP",
+      "label": "Titular Visa Platinum   ****2222 - PEREZ SOTO MARIA JOSE",
+      "tipo": "tarjeta",
+      "claseCuenta": null,
+      "estado": "ACTIVO",
+      "tipoCliente": "Titular"
+    },
+    {
+      "id": "5-5SEGXX-5",
+      "numero": "33333333",
+      "mascara": "****3333",
+      "codigo": "SCS",
+      "codigoMoneda": "CLP",
+      "label": "Seguro SCS",
+      "tipo": "seguro",
+      "claseCuenta": null,
+      "estado": "ACTIVO",
+      "tipoCliente": "Titular"
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "nombre": "MARIA JOSE",
+  "apellidoPaterno": "PEREZ",
+  "apellidoMaterno": "SOTO",
+  "rutApoderado": "12345678-5",
+  "email": "maria.perez@example.com",
+  "nombreCompleto": "MARIA JOSE PEREZ SOTO",
+  "sucursal": "OFICINA EJEMPLO"
+}

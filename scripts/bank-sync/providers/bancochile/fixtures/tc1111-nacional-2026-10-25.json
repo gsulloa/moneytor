@@ -1,0 +1,120 @@
+{
+  "existeEstadoCuenta": true,
+  "resumen": {
+    "montoFacturado": 0,
+    "pagarHastaFecha": "10/11/2026"
+  },
+  "seccionOperaciones": {
+    "fechaDesde": "26/09/2026",
+    "fechaHasta": "25/10/2026",
+    "transaccionesTarjetas": [
+      {
+        "numReferencia": "1111 00000001",
+        "fechaTransaccion": 1791212400000,
+        "fechaTransaccionString": "05/10/2026",
+        "montoTransaccion": 200000,
+        "descripcion": "PAGO PESOS TEF",
+        "cuotas": "00/00",
+        "nombreTitular": "PEREZ SOTO MARIA JOSE",
+        "totales": false,
+        "grupo": "pagos",
+        "idMovimiento": "c3ludGhldGljLW5vbmNlLW0xLXh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eA==",
+        "idComprobante": "c3ludGhldGljLW5vbmNlLWMxLXh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eA=="
+      },
+      {
+        "numReferencia": "1111 00000002",
+        "fechaTransaccion": 1791644400000,
+        "fechaTransaccionString": "10/10/2026",
+        "montoTransaccion": 45000,
+        "descripcion": "SUPERMERCADO JUMBO",
+        "cuotas": "01/01",
+        "nombreTitular": "PEREZ SOTO MARIA JOSE",
+        "totales": false,
+        "grupo": "avancesCompras",
+        "idMovimiento": "c3ludGhldGljLW5vbmNlLW0yLXh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eA==",
+        "idComprobante": "c3ludGhldGljLW5vbmNlLWMyLXh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eA=="
+      },
+      {
+        "numReferencia": "1111 00000003",
+        "fechaTransaccion": 1791817200000,
+        "fechaTransaccionString": "12/10/2026",
+        "montoTransaccion": 50000,
+        "descripcion": "COMPRA ANTERIOR TIENDA",
+        "cuotas": "03/06",
+        "nombreTitular": "PEREZ SOTO MARIA JOSE",
+        "totales": false,
+        "grupo": "cuotas",
+        "idMovimiento": "c3ludGhldGljLW5vbmNlLW0zLXh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eA==",
+        "idComprobante": "c3ludGhldGljLW5vbmNlLWMzLXh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eA=="
+      },
+      {
+        "numReferencia": "1111 00000004",
+        "fechaTransaccion": 1790607600000,
+        "fechaTransaccionString": "28/09/2026",
+        "montoTransaccion": 8000,
+        "descripcion": "PELUQUERIA",
+        "cuotas": "01/01",
+        "nombreTitular": "PEREZ SOTO MARIA JOSE",
+        "totales": false,
+        "grupo": "avancesCompras",
+        "idMovimiento": "c3ludGhldGljLW5vbmNlLW00LXh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eA==",
+        "idComprobante": "c3ludGhldGljLW5vbmNlLWM0LXh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eA=="
+      },
+      {
+        "numReferencia": "1111 00000005",
+        "fechaTransaccion": null,
+        "fechaTransaccionString": null,
+        "montoTransaccion": 200000,
+        "descripcion": "",
+        "cuotas": "00/00",
+        "nombreTitular": "PEREZ SOTO MARIA JOSE",
+        "totales": true,
+        "grupo": "pagos",
+        "tituloTotales": "Total Pagos",
+        "idMovimiento": "c3ludGhldGljLW5vbmNlLW01LXh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eA==",
+        "idComprobante": "c3ludGhldGljLW5vbmNlLWM1LXh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eA=="
+      }
+    ]
+  },
+  "seccionCargosImpuestosAbonos": {
+    "fechaDesde": "26/09/2026",
+    "fechaHasta": "25/10/2026",
+    "transaccionesTarjetas": [
+      {
+        "numReferencia": "1111 00000006",
+        "fechaTransaccion": 1792940400000,
+        "fechaTransaccionString": "25/10/2026",
+        "montoTransaccion": 1200,
+        "descripcion": "IMPUESTO DECRETO LEY 3475",
+        "cuotas": "00/00",
+        "nombreTitular": "PEREZ SOTO MARIA JOSE",
+        "totales": false,
+        "grupo": "generico",
+        "idMovimiento": "c3ludGhldGljLW5vbmNlLW02LXh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eA==",
+        "idComprobante": "c3ludGhldGljLW5vbmNlLWM2LXh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eA=="
+      },
+      {
+        "numReferencia": "1111 00000007",
+        "fechaTransaccion": 1792508400000,
+        "fechaTransaccionString": "20/10/2026",
+        "montoTransaccion": 3000,
+        "descripcion": "ABONO POR AJUSTE",
+        "cuotas": "00/00",
+        "nombreTitular": "PEREZ SOTO MARIA JOSE",
+        "totales": false,
+        "grupo": "generico",
+        "idMovimiento": "c3ludGhldGljLW5vbmNlLW03LXh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eA==",
+        "idComprobante": "c3ludGhldGljLW5vbmNlLWM3LXh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eA=="
+      }
+    ]
+  },
+  "seccionComprasEnCuotas": {
+    "fechaDesde": null,
+    "fechaHasta": null,
+    "transaccionesTarjetas": []
+  },
+  "seccionProductosServiciosVoluntarios": {
+    "mensajeSinTransacciones": "SIN MOVIMIENTOS",
+    "transaccionesTarjetas": null
+  }
+}
