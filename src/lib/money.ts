@@ -173,6 +173,14 @@ export function formatMoney(minor: number | bigint, currency: string): string {
   return `${plainFormatter(exp).format(value)} ${currency}`;
 }
 
+/** "+$1.800" si > 0, "−$500" (U+2212) si < 0, "$0" si 0. Acepta number o bigint. */
+export function formatSignedMoney(minor: number | bigint, currency: string): string {
+  const big = toBigInt(minor);
+  if (big === BigInt(0)) return formatMoney(big, currency);
+  if (big > BigInt(0)) return `+${formatMoney(big, currency)}`;
+  return `−${formatMoney(-big, currency)}`;
+}
+
 /**
  * Valor para precargar un input editable: sin miles, coma decimal. 123456 USD → "1234,56"; -5 CLP → "-5".
  * Acepta cualquier código (ver displayExponent).
