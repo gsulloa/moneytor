@@ -95,6 +95,7 @@ export async function runSync(
   const log = createLogger(redactor, { debug: env.BANK_SYNC_DEBUG === "1" });
   const { common } = opts;
   const { range } = common;
+  redactor.allow(common.email); // es el email del propio usuario: se muestra tal cual
   const out = (text: string) => {
     if (text) writeOut(redactor, text);
   };

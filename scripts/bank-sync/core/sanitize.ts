@@ -131,6 +131,8 @@ export function sanitizeJson(
 export type Redactor = {
   addSecret(...values: string[]): void; // ignora valores con < 4 caracteres
   addPii(...values: string[]): void; // ignora < 4 caracteres; registra también la variante solo dígitos/k
+  /** Valores propios del usuario (p. ej. su --email) que NO se deben enmascarar en text(). */
+  allow(...values: string[]): void;
   text(s: string): string;
   json(v: unknown): unknown;
 };
@@ -138,8 +140,12 @@ export type Redactor = {
 export function createRedactor(): Redactor {
   const secrets = new Set<string>();
   const pii = new Set<string>();
+  const allowed = new Set<string>();
   const registered = (): RegisteredValues => ({ secrets: [...secrets], pii: [...pii] });
   return {
+    allow(...values) {
+      for (const v of values) if (typeof v === "string" && v.length >= 4) allowed.add(v);
+    },
     addSecret(...values) {
       for (const v of values) if (typeof v === "string" && v.length >= 4) secrets.add(v);
     },
@@ -151,7 +157,15 @@ export function createRedactor(): Redactor {
         if (digitCount(compact) >= 7 && compact !== v) pii.add(compact);
       }
     },
-    text: (s) => sanitizeText(s, registered()),
+    text(s) {
+      // Los valores permitidos se dejan intactos; el resto del texto se sanea.
+      const list = [...allowed].filter((v) => !secrets.has(v));
+      if (list.length === 0) return sanitizeText(s, registered());
+      const parts = s.split(new RegExp(`(${list.map(escapeRegExp).join("|")})`, "g"));
+      return parts
+        .map((part, i) => (i % 2 === 1 ? part : sanitizeText(part, registered())))
+        .join("");
+    },
     json: (v) => sanitizeJson(v, registered()),
   };
 }

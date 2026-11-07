@@ -32,6 +32,15 @@ test("valores registrados: secreto → ***, PII → enmascarada", () => {
   assert.equal(r.text("abc"), "abc");
 });
 
+test("allow deja pasar valores propios del usuario pero enmascara otros emails", () => {
+  const r = createRedactor();
+  r.allow("gabriel@example.com");
+  assert.equal(
+    r.text("usuario gabriel@example.com y otro@banco.cl"),
+    "usuario gabriel@example.com y [email]",
+  );
+});
+
 test("sanitizeJson redacta claves sensibles y convierte bigint", () => {
   const out = sanitizeJson({
     password: "x",

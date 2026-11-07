@@ -52,6 +52,7 @@ async function main(argv: string[], redactor: ReturnType<typeof createRedactor>)
   }
   if (!provider) return 1; // inalcanzable: "run" siempre trae proveedor
 
+  redactor.allow(parsed.common.email);
   const common = {
     ...parsed.common,
     capture: parsed.common.capture ? resolveCaptureDir(parsed.common.capture, cwd) : null,
