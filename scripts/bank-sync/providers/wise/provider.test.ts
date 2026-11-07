@@ -165,6 +165,7 @@ test("flujo completo con SCA y planificación", async () => {
     create: 7,
     link: 0,
     transfer: 2,
+    convert: 0,
     skipExisting: 0,
     skipPending: 0,
     skipInstallment: 0,
