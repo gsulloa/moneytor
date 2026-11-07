@@ -7,7 +7,7 @@ Aplicación web personal para controlar gastos: ingresos, gastos, varias cuentas
 - Next.js 16 (App Router, `src/`, Turbopack), React 19, TypeScript, Node 24
 - Tailwind CSS 4 y shadcn/ui
 - Neon Postgres + Drizzle ORM (driver HTTP) y zod
-- Neon Auth (Google), se agrega en una unidad posterior
+- Neon Auth (Google) con `@neon/auth`
 - Deploy en Vercel Hobby
 
 Más detalle, límites de la capa gratuita y modelo de datos en [`docs/architecture.md`](docs/architecture.md).
@@ -21,7 +21,7 @@ cp .env.example .env.local   # o bien: vercel env pull .env.local
 pnpm dev                     # http://localhost:3000
 ```
 
-Con el proyecto enlazado a Vercel, `vercel env pull .env.local` trae `DATABASE_URL` y `DATABASE_URL_UNPOOLED`. Sin base de datos la landing igual funciona y `pnpm build` pasa.
+Con el proyecto enlazado a Vercel, `vercel env pull .env.local` trae `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `NEON_AUTH_BASE_URL` y `NEON_AUTH_COOKIE_SECRET` (este último también se genera con `openssl rand -base64 32`). Sin esas variables `pnpm build` pasa, pero las rutas protegidas responden error hasta configurarlas.
 
 ## Scripts
 

@@ -67,6 +67,10 @@ planner devuelve `BLOCKED — QUESTIONS:`. Con `VERDICT: WORKS` la PR pasa a rea
 - Componentes de **shadcn/ui** en `src/components/ui`; no reinventar los base.
 - **Acceso a datos** solo en `src/server/*`; la UI y las actions no importan `db`
   directamente.
+- **Sesión y datos por usuario dentro de `<Suspense>`** (`cacheComponents` activo): nunca
+  leer `requireUser()` en el nivel superior de un layout ni fuera de `<Suspense>`. Sin
+  `export const dynamic`/`revalidate`/`runtime`.
+- **Nunca `"use cache"`** en funciones que lean la sesión o devuelvan datos de usuario.
 - Tests unitarios opcionales: solo para lógica pura de dinero o periodos.
 
 ## Seguridad
