@@ -1,5 +1,6 @@
 import "server-only";
 import { cache } from "react";
+import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import { getAuth } from "./neon-auth";
 
@@ -13,6 +14,8 @@ export type CurrentUser = {
 
 // Una sola lectura de sesión por request (React cache = memo por request, no cross-user).
 const readCurrentUser = cache(async (): Promise<CurrentUser | null> => {
+  // Marca el render como dinámico (request time) antes de tocar env/sesión.
+  await connection();
   const { data, error } = await getAuth().getSession();
   if (error && error.status !== 401) {
     throw new Error("No se pudo verificar tu sesión. Intenta de nuevo en unos segundos.");
