@@ -1,4 +1,7 @@
+import { FileUp } from "lucide-react";
+import Link from "next/link";
 import { Suspense } from "react";
+import { buttonVariants } from "@/components/ui/button";
 import { TransactionsSection } from "@/components/transactions/transactions-section";
 import { TransactionsSkeleton } from "@/components/transactions/transactions-skeleton";
 
@@ -7,9 +10,17 @@ export const metadata = { title: "Movimientos" };
 export default function MovimientosPage({ searchParams }: PageProps<"/movimientos">) {
   return (
     <div className="flex flex-col gap-4">
-      <div>
-        <h1 className="text-2xl font-semibold">Movimientos</h1>
-        <p className="text-sm text-muted-foreground">Registra tus ingresos, gastos y transferencias.</p>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h1 className="text-2xl font-semibold">Movimientos</h1>
+          <p className="text-sm text-muted-foreground">Registra tus ingresos, gastos y transferencias.</p>
+        </div>
+        <Link
+          href="/movimientos/importar"
+          className={buttonVariants({ variant: "outline", size: "sm" })}
+        >
+          <FileUp aria-hidden="true" /> Importar
+        </Link>
       </div>
       <Suspense fallback={<TransactionsSkeleton />}>
         <TransactionsSection searchParams={searchParams} />

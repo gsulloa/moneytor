@@ -12,7 +12,7 @@ export const ENTRY_TYPE_LABELS: Record<EntryType, string> = {
   income: "Ingreso",
 };
 export const TRANSACTIONS_PAGE_SIZE = 50;
-export const TRANSACTION_NOTE_MAX = 200;
+export const TRANSACTION_NOTE_MAX = 500;
 
 export type AccountOption = {
   id: string;
