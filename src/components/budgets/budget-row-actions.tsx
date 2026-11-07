@@ -44,13 +44,11 @@ export function BudgetRowActions({ budget }: { budget: BudgetListItem }) {
         }
       />
       <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-        <AlertDialogTrigger render={
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-label={`Eliminar presupuesto de ${subject}`}
-            />
-          }>
+        <AlertDialogTrigger
+          render={
+            <Button variant="ghost" size="sm" aria-label={`Eliminar presupuesto de ${subject}`} />
+          }
+        >
           <Trash2 aria-hidden="true" /> Eliminar
         </AlertDialogTrigger>
         <AlertDialogContent>
