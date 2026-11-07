@@ -11,7 +11,6 @@ import {
   type CurrencySummary,
   type PeriodSummaryRow,
 } from "../lib/dashboard";
-import { isCurrencyCode } from "../lib/money";
 import { periodFor, type PeriodRange } from "../lib/periods";
 import type { TransactionListItem } from "../lib/transactions";
 import { listAccountsWithBalance } from "./accounts";
@@ -71,9 +70,8 @@ export async function getPeriodSummary(
   const rows = await periodSummaryQuery(userId, range);
   const valid: PeriodSummaryRow[] = [];
   for (const r of rows) {
-    if (!isCurrencyCode(r.currency)) continue; // formatMoney lanzaría
     if (r.type !== "income" && r.type !== "expense") continue; // defensivo; el WHERE ya filtra
-    valid.push({ ...r, currency: r.currency, type: r.type });
+    valid.push({ ...r, type: r.type });
   }
   return buildPeriodSummary(valid);
 }
@@ -102,7 +100,7 @@ export async function getDashboardData(
   return {
     range,
     hasAnyAccount: accountRows.length > 0,
-    balances: groupBalancesByCurrency(accountRows.filter((a) => isCurrencyCode(a.currency))),
+    balances: groupBalancesByCurrency(accountRows),
     summary,
     budgets,
     recent,

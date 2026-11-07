@@ -17,7 +17,7 @@ export const TRANSACTION_NOTE_MAX = 200;
 export type AccountOption = {
   id: string;
   name: string;
-  currency: CurrencyCode;
+  currency: string;
   archived: boolean;
 };
 export type CategoryOption = {
@@ -31,7 +31,7 @@ export type CategoryOption = {
 export type TransferCounterpart = {
   accountId: string;
   accountName: string;
-  currency: CurrencyCode;
+  currency: string;
   archived: boolean;
   amountMinor: number;
 };
@@ -41,7 +41,7 @@ export type TransactionListItem = {
   amountMinor: number;
   occurredAt: string; // "YYYY-MM-DD"
   note: string | null;
-  account: { id: string; name: string; currency: CurrencyCode; archived: boolean };
+  account: { id: string; name: string; currency: string; archived: boolean };
   category: {
     id: string;
     name: string;
@@ -58,7 +58,7 @@ export type TransactionListItem = {
 export type TransferLeg = {
   accountId: string;
   accountName: string;
-  currency: CurrencyCode;
+  currency: string;
   archived: boolean;
   amountMinor: number;
 };

@@ -22,7 +22,7 @@ export type BudgetListItem = {
   categoryArchived: boolean;
   period: BudgetPeriodValue;
   amountMinor: number;
-  currency: CurrencyCode;
+  currency: string;
   startsOn: string; // "YYYY-MM-DD"
   periodStart: string; // periodo mostrado, inclusivo
   periodEnd: string;
