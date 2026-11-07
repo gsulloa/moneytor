@@ -16,12 +16,14 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import type { BudgetListItem } from "@/lib/budgets";
+import { BUDGET_PERIOD_LABELS, type BudgetListItem } from "@/lib/budgets";
 import { BudgetFormDialog } from "./budget-form-dialog";
 
 export function BudgetRowActions({ budget }: { budget: BudgetListItem }) {
   const [pending, startTransition] = useTransition();
   const [deleteOpen, setDeleteOpen] = useState(false);
+
+  const subject = `${budget.categoryName} (${BUDGET_PERIOD_LABELS[budget.period]}, ${budget.currency})`;
 
   function remove() {
     startTransition(async () => {
@@ -36,13 +38,19 @@ export function BudgetRowActions({ budget }: { budget: BudgetListItem }) {
       <BudgetFormDialog
         budget={budget}
         trigger={
-          <Button variant="ghost" size="sm">
+          <Button variant="ghost" size="sm" aria-label={`Editar presupuesto de ${subject}`}>
             <Pencil aria-hidden="true" /> Editar
           </Button>
         }
       />
       <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-        <AlertDialogTrigger render={<Button variant="ghost" size="sm" />}>
+        <AlertDialogTrigger render={
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label={`Eliminar presupuesto de ${subject}`}
+            />
+          }>
           <Trash2 aria-hidden="true" /> Eliminar
         </AlertDialogTrigger>
         <AlertDialogContent>

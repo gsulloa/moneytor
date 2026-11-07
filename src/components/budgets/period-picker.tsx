@@ -5,18 +5,24 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
 export function PeriodPicker({
+  action,
+  label,
+  inputId,
   referenceDate,
   isToday,
 }: {
+  action: "/presupuestos" | "/dashboard";
+  label: string;
+  inputId: string;
   referenceDate: string;
   isToday: boolean;
 }) {
   return (
-    <Form action="/presupuestos" className="flex items-end gap-2">
+    <Form action={action} className="flex items-end gap-2">
       <div className="flex flex-col gap-1.5">
-        <Label htmlFor="budget-fecha">Ver periodo de la fecha</Label>
+        <Label htmlFor={inputId}>{label}</Label>
         <Input
-          id="budget-fecha"
+          id={inputId}
           type="date"
           name="fecha"
           defaultValue={referenceDate}
@@ -28,7 +34,7 @@ export function PeriodPicker({
         Ver
       </Button>
       {!isToday ? (
-        <Link href="/presupuestos" className={buttonVariants({ variant: "ghost" })}>
+        <Link href={action} className={buttonVariants({ variant: "ghost" })}>
           Volver a hoy
         </Link>
       ) : null}
