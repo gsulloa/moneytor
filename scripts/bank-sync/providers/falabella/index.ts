@@ -1,0 +1,198 @@
+// Proveedor Banco Falabella (cuenta corriente/vista y CMR, CLP) vía Playwright leyendo el DOM.
+import { todayInTimeZone } from "../../../../src/lib/periods.ts";
+import { BankSyncError } from "../../core/errors.ts";
+import type {
+  BankProvider,
+  Credentials,
+  DateRange,
+  ExternalAccount,
+  ExternalMovement,
+  ProviderContext,
+} from "../../core/provider.ts";
+import {
+  classifyCmrTables,
+  dedupeMovements,
+  filterRange,
+  holderNamesFromGlosas,
+  normalizeCcRows,
+  normalizeCmrRows,
+  normalizeRut,
+  parseProductLinks,
+  pickBillingDates,
+  pickCcPeriods,
+} from "./parse.ts";
+import type { CcRowRaw, CmrRow, CmrTableRaw, ProductLink } from "./parse.ts";
+import { FALABELLA } from "./selectors.ts";
+import { createPlaywrightSite } from "./site.ts";
+import type { FalabellaSite } from "./site.ts";
+
+export type FalabellaProviderDeps = {
+  site?: (ctx: ProviderContext) => FalabellaSite;
+  now?: () => Date;
+};
+
+export function createFalabellaProvider(deps: FalabellaProviderDeps = {}): BankProvider {
+  let site: FalabellaSite | null = null;
+  let loginAttempted = false;
+  let products = new Map<string, ProductLink>();
+  let cmrRefs: string[] = [];
+  const now = deps.now ?? (() => new Date());
+  const todayCl = () => todayInTimeZone("America/Santiago", now());
+
+  function ready(): FalabellaSite {
+    if (!site) throw new BankSyncError("provider", "El proveedor falabella no inició sesión.");
+    return site;
+  }
+
+  return {
+    id: "falabella",
+    label: "Banco Falabella",
+    usesBrowser: true,
+    params: [
+      {
+        name: "rut",
+        flag: "--rut",
+        env: "FALABELLA_RUT",
+        secret: false,
+        required: true,
+        prompt: "RUT de Banco Falabella",
+        description: "RUT del titular (con o sin puntos y guion)",
+      },
+      {
+        name: "password",
+        flag: "--password",
+        env: "FALABELLA_PASSWORD",
+        secret: true,
+        required: true,
+        prompt: "Clave internet de Banco Falabella",
+        description: "Clave internet de Banco Falabella",
+      },
+    ],
+
+    async login(ctx: ProviderContext, creds: Credentials): Promise<void> {
+      if (loginAttempted) {
+        throw new BankSyncError(
+          "provider",
+          "Ya se intentó entrar a Banco Falabella en esta corrida (máximo 1 intento).",
+        );
+      }
+      loginAttempted = true;
+      const rut = normalizeRut(creds.rut ?? "");
+      ctx.redact(creds.rut ?? "", rut.formatted, rut.compact);
+      const s = (deps.site ?? createPlaywrightSite)(ctx);
+      await s.login({
+        rut: FALABELLA.rutTypingFormat === "dash" ? rut.formatted : rut.compact,
+        password: creds.password ?? "",
+      });
+      site = s;
+      ctx.log.info("Banco Falabella: sesión iniciada.");
+    },
+
+    async listAccounts(ctx: ProviderContext): Promise<ExternalAccount[]> {
+      const s = ready();
+      const texts = await s.productLinkTexts();
+      const links = parseProductLinks(texts);
+      // Primero se registra la PII (número de cuenta) y recién después se captura.
+      ctx.redact(...links.flatMap((l) => l.sensitive));
+      await ctx.capture.save("productos", texts);
+      if (links.length === 0) {
+        throw new BankSyncError(
+          "provider",
+          "No se encontraron cuentas ni tarjetas en el home de Banco Falabella. Corre con --headful --capture .bank-sync/captures.",
+        );
+      }
+      products = new Map(links.map((l) => [l.account.ref, l]));
+      cmrRefs = links.filter((l) => l.account.kind === "credit_card").map((l) => l.account.ref);
+      ctx.log.info(
+        `Banco Falabella: ${links.length} producto(s): ${links.map((l) => l.account.name).join(", ")}`,
+      );
+      return links.map((l) => l.account);
+    },
+
+    async fetchMovements(
+      ctx: ProviderContext,
+      account: ExternalAccount,
+      range: DateRange,
+    ): Promise<ExternalMovement[]> {
+      const s = ready();
+      if (!products.has(account.ref)) {
+        throw new BankSyncError("provider", `Banco Falabella no listó la cuenta ${account.ref}.`);
+      }
+      const last4 = account.ref.split(":").pop() ?? "";
+
+      if (account.kind === "checking") {
+        const options = await s.openCc(account.ref);
+        const { selections, missing } = pickCcPeriods(range, todayCl(), options);
+        for (const m of missing) {
+          ctx.log.warn(`Banco Falabella solo muestra 12 meses: se omite ${m}.`);
+        }
+        const periods: { label: string; rows: CcRowRaw[] }[] = [];
+        for (const sel of selections) {
+          periods.push({ label: sel.label, rows: await s.ccRows(sel.option) });
+        }
+        ctx.redact(
+          ...holderNamesFromGlosas(periods.flatMap((p) => p.rows.map((r) => r[1]?.text ?? ""))),
+        );
+        if (ctx.capture.enabled) {
+          for (const p of periods) {
+            await ctx.capture.save(`cc-${last4}-${p.label.replace(/[/\s]+/g, "-")}`, p.rows);
+          }
+          await ctx.capture.save(`cc-${last4}-tabla`, await s.htmlSnapshot("cc"), "html");
+        }
+        const all: ExternalMovement[] = [];
+        for (const p of periods) {
+          const n = normalizeCcRows(p.rows, { cmrRefs });
+          for (const w of n.warnings) ctx.log.warn(w);
+          all.push(...n.movements);
+        }
+        const result = filterRange(dedupeMovements(all), range);
+        ctx.log.info(
+          `${account.name}: ${result.length} movimiento(s) en ${selections.length} periodo(s).`,
+        );
+        return result;
+      }
+
+      if (account.kind === "credit_card") {
+        const ultimos = classifyCmrTables(await s.openCmr(account.ref));
+        const billings = pickBillingDates(await s.cmrBillingOptions(), range);
+        const facturados: { billing: string; tables: CmrTableRaw[]; rows: CmrRow[] }[] = [];
+        for (const b of billings) {
+          const tables = await s.cmrBillingTables(b);
+          facturados.push({ billing: b, tables, rows: classifyCmrTables(tables).posted });
+        }
+        const allRows = [
+          ...ultimos.pending,
+          ...ultimos.posted,
+          ...facturados.flatMap((f) => f.rows),
+        ];
+        ctx.redact(...holderNamesFromGlosas(allRows.map((r) => r.description)));
+        if (ctx.capture.enabled) {
+          await ctx.capture.save(`cmr-${last4}-ultimos`, ultimos);
+          for (const f of facturados) {
+            await ctx.capture.save(`cmr-${last4}-facturado-${f.billing.replace(/\//g, "-")}`, f.tables);
+          }
+          await ctx.capture.save(`cmr-${last4}-html`, await s.htmlSnapshot("cmr"), "html");
+        }
+        const all: ExternalMovement[] = [];
+        const collect = (rows: CmrRow[], status: "posted" | "pending") => {
+          const n = normalizeCmrRows(rows, { status, todayCl: todayCl() });
+          for (const w of n.warnings) ctx.log.warn(w);
+          all.push(...n.movements);
+        };
+        collect(ultimos.posted, "posted");
+        for (const f of facturados) collect(f.rows, "posted");
+        if (ctx.includePending) collect(ultimos.pending, "pending");
+        else if (ultimos.pending.length > 0) {
+          ctx.log.info(
+            `${account.name}: ${ultimos.pending.length} pendiente(s) omitido(s) (usa --include-pending).`,
+          );
+        }
+        const result = filterRange(dedupeMovements(all), range);
+        ctx.log.info(`${account.name}: ${result.length} movimiento(s).`);
+        return result;
+      }
+
+      throw new BankSyncError("provider", `Tipo de cuenta no soportado: ${account.kind}.`);
+    },
+  };
+}
