@@ -1,0 +1,74 @@
+// Contexto que el core entrega a los proveedores (helpers de navegador, pausas, 2FA, capturas).
+import { join } from "node:path";
+import { launchBrowser } from "./browser.ts";
+import type { BrowserHandle } from "./browser.ts";
+import { BankSyncError } from "./errors.ts";
+import type { Capture, DateRange, Logger, ProviderContext, ProviderId } from "./provider.ts";
+import type { Redactor } from "./sanitize.ts";
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export function createProviderContext(opts: {
+  providerId: ProviderId;
+  range: DateRange;
+  headful: boolean;
+  includePending: boolean;
+  saveSession: boolean;
+  repoRoot: string;
+  log: Logger;
+  capture: Capture;
+  redactor: Redactor;
+}): { ctx: ProviderContext; dispose(opts: { success: boolean }): Promise<void> } {
+  let handle: Promise<BrowserHandle> | null = null;
+  let disposed = false;
+
+  const ctx: ProviderContext = {
+    providerId: opts.providerId,
+    range: opts.range,
+    headful: opts.headful,
+    includePending: opts.includePending,
+    log: opts.log,
+    capture: opts.capture,
+    redact: (...values) => opts.redactor.addPii(...values),
+    async browser() {
+      if (!handle) {
+        const sessionFile = opts.saveSession
+          ? join(opts.repoRoot, ".bank-sync/sessions", `${opts.providerId}.json`)
+          : null;
+        handle = launchBrowser({ headful: opts.headful, sessionFile, log: opts.log });
+      }
+      return (await handle).session;
+    },
+    async humanPause(minMs = 800, maxMs = 2000) {
+      await sleep(minMs + Math.random() * Math.max(0, maxMs - minMs));
+    },
+    async waitForHuman({ message, done, timeoutMs = 120_000, pollMs = 2_000 }) {
+      const seconds = Math.round(timeoutMs / 1000);
+      opts.log.info(`${message} (esperando hasta ${seconds} s)`);
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (await done()) return;
+        await sleep(pollMs);
+      }
+      if (await done()) return;
+      throw new BankSyncError(
+        "second_factor",
+        `Se agotó la espera (${seconds} s) del paso manual. Vuelve a intentar con --headful y complétalo en el navegador.`,
+      );
+    },
+  };
+
+  return {
+    ctx,
+    async dispose({ success }) {
+      if (disposed) return;
+      disposed = true;
+      if (handle) {
+        const h = await handle.catch(() => null);
+        if (h) await h.close({ saveSession: opts.saveSession && success });
+      }
+    },
+  };
+}
