@@ -1,0 +1,78 @@
+// Todo lo que depende del DOM de Banco Falabella vive aquí; si el sitio cambia, se ajusta este
+// archivo (y `dom-scripts.ts`). Los textos de `cc.currentMonthLabel` y `cmr.*` se comparan
+// siempre contra `normalizeDescription(texto)`.
+export const FALABELLA = {
+  urls: {
+    home: "https://www.bancofalabella.cl/",
+    loggedInPath: "/web-clientes/techbank-client",
+  },
+  // Solo para ESPERAR a que lleguen las peticiones; el cuerpo viene cifrado y nunca se lee.
+  responses: {
+    login: /bff\.bancofalabella\.cl\/login\/v2\/authentication-web/,
+    ccPeriod: /\/viewIntegration\/getViewContent\/index/,
+    cmrMovements: /\/movement-cc\/v2\.0\/credit-card\/movements/,
+    cmrAny: /\/movement-cc\//,
+  },
+  login: {
+    cookiesButton: { role: "button", name: "Entendido" },
+    openDrawerButton: { role: "button", name: "Mi Cuenta" },
+    rutTextbox: { role: "textbox", name: "RUT" },
+    rutCss: 'input[placeholder="Ingresa tu RUT"]',
+    passwordLabel: "Clave internet",
+    submitButton: { role: "button", name: "Ingresar" },
+    captchaFrameCss: 'iframe[src*="recaptcha"], iframe[src*="hcaptcha"]',
+  },
+  home: {
+    inicioCss: "a#Inicio",
+    moreProductsName: /Mostrar otros productos/i,
+  },
+  cc: {
+    periodSelectCss: "select#selectField_movimientos",
+    tableCss: "table#ctbListMovbfch",
+    currentMonthLabel: "MES EN CURSO",
+  },
+  cmr: {
+    hostTag: "credit-card-movements",
+    lastMovementsLabelCss: 'credit-card-movements label[for="last-movements"]',
+    invoicedLabelCss: 'credit-card-movements label[for="invoicedMovements"]',
+    selectCss: "select.select-movements",
+    pendingHeaderPrefix: "PENDIENTES",
+    postedHeaderPrefix: "FECHA DE COMPRA",
+    columns: {
+      description: "DESCRIPCION",
+      person: "PERSONA",
+      total: "MONTO TOTAL",
+      installments: "CUOTAS",
+    },
+  },
+  products: {
+    cc: /^Cuenta\s*(Corriente|Vista)\s*([\d ]+)$/i,
+    cmr: /^CMR\s*(.*?)\s*(\d{4})$/i,
+  },
+  forbiddenClick: [
+    /cerrar\s+sesi[oó]n/i,
+    /^transferir$/i,
+    /^pagar$/i,
+    /pagar\s+o\s+recargar/i,
+    /avances\s+y\s+cr[eé]ditos/i,
+  ],
+  loginErrors: {
+    blocked: /bloquead/i,
+    auth: /(rut|clave|datos)[^.]{0,40}(incorrect|inv[aá]lid|err[oó]ne)/i,
+    captcha: /(captcha|no soy un robot)/i,
+    secondFactor:
+      /(segundo factor|c[oó]digo de (verificaci[oó]n|seguridad)|clave din[aá]mica|mi\s?pass|te enviamos un c[oó]digo)/i,
+    maintenance: /(mantenci[oó]n|fuera de servicio|no disponible temporalmente)/i,
+  },
+  // D-F3: "12345678-9" (dash) vs "123456789" (compact). Ajustar aquí si el input exige otro formato.
+  rutTypingFormat: "dash" as "dash" | "compact",
+  timeouts: {
+    navigation: 30_000,
+    element: 20_000,
+    loginOutcome: 30_000,
+    secondFactor: 180_000,
+    manualFallback: 120_000,
+    cmrTables: 30_000,
+    afterResponse: 1_500,
+  },
+} as const;
