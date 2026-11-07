@@ -4,22 +4,10 @@ import { and, asc, eq, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { budgets, categories, transactions, type Category } from "@/db/schema";
 import { DEFAULT_CATEGORIES, type CategoryInput } from "@/lib/categories";
+import { FOREIGN_KEY_VIOLATION, UNIQUE_VIOLATION, pgErrorCode } from "./pg-errors";
 
 // Uso de la categoría (correlacionado con la fila de `categories` de la sentencia externa).
 const categoryInUse = sql`(exists (select 1 from ${transactions} where ${transactions.categoryId} = ${categories.id}) or exists (select 1 from ${budgets} where ${budgets.categoryId} = ${categories.id}))`;
-
-// Drizzle envuelve los errores del driver en DrizzleQueryError (el código pg queda en `cause`).
-function pgErrorCode(error: unknown): string | undefined {
-  let current: unknown = error;
-  for (let depth = 0; depth < 4 && current && typeof current === "object"; depth++) {
-    const code = (current as { code?: unknown }).code;
-    if (typeof code === "string") return code;
-    current = (current as { cause?: unknown }).cause;
-  }
-  return undefined;
-}
-const UNIQUE_VIOLATION = "23505";
-const FOREIGN_KEY_VIOLATION = "23503";
 
 export type CategoryRow = Pick<
   Category,
