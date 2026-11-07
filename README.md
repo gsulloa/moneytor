@@ -23,6 +23,8 @@ pnpm dev                     # http://localhost:3000
 
 Con el proyecto enlazado a Vercel, `vercel env pull .env.local` trae `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `NEON_AUTH_BASE_URL` y `NEON_AUTH_COOKIE_SECRET` (este último también se genera con `openssl rand -base64 32`). Sin esas variables `pnpm build` pasa, pero las rutas protegidas responden error hasta configurarlas.
 
+Deploy y configuración de producción (OAuth de Google, migraciones, smoke test): [`docs/deploy.md`](docs/deploy.md).
+
 ## Scripts
 
 | Script | Descripción |
@@ -31,7 +33,8 @@ Con el proyecto enlazado a Vercel, `vercel env pull .env.local` trae `DATABASE_U
 | `pnpm build` / `pnpm start` | Build y servidor de producción |
 | `pnpm lint` | ESLint |
 | `pnpm typecheck` | `tsc --noEmit` |
-| `pnpm check` | lint + typecheck + build |
+| `pnpm test` | Tests unitarios (`node --test`) |
+| `pnpm check` | lint + typecheck + test + build |
 | `pnpm db:generate` | Genera migraciones SQL con drizzle-kit |
 | `pnpm db:migrate` | Aplica las migraciones (usa `DATABASE_URL_UNPOOLED`) |
 | `pnpm db:studio` | Drizzle Studio |
