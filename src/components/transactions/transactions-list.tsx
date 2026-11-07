@@ -10,6 +10,7 @@ import {
   buildMovimientosHref,
   formatTransactionDate,
   hasActiveFilters,
+  transferLegs,
   type TransactionCursor,
   type TransactionFilters,
   type TransactionListItem,
@@ -25,6 +26,15 @@ function amountDisplay(t: TransactionListItem): { text: string; className: strin
   }
   if (t.type === "expense") {
     return { text: formatMoney(-t.amountMinor, currency), className: "" };
+  }
+  const legs = transferLegs(t);
+  if (legs) {
+    const out = formatMoney(legs.from.amountMinor, legs.from.currency);
+    const text =
+      legs.from.currency !== legs.to.currency
+        ? `${out} → ${formatMoney(legs.to.amountMinor, legs.to.currency)}`
+        : out;
+    return { text, className: "text-muted-foreground" };
   }
   return { text: formatMoney(t.amountMinor, currency), className: "text-muted-foreground" };
 }
@@ -68,8 +78,11 @@ export function TransactionsList({
             {items.map((t) => {
               const amount = amountDisplay(t);
               const isTransfer = t.type === "transfer";
+              const legs = transferLegs(t);
               const accountLabel = isTransfer
-                ? `${t.account.name} ↔ ${t.counterpartAccountName ?? "otra cuenta"}`
+                ? legs
+                  ? `${legs.from.accountName} → ${legs.to.accountName}`
+                  : `${t.account.name} ↔ otra cuenta`
                 : t.account.name;
               return (
                 <li key={t.id} className="flex items-center gap-3 py-2">
@@ -96,7 +109,7 @@ export function TransactionsList({
                   <span className={`font-semibold whitespace-nowrap tabular-nums ${amount.className}`}>
                     {amount.text}
                   </span>
-                  {!isTransfer ? <TransactionRowActions transaction={t} /> : null}
+                  <TransactionRowActions transaction={t} />
                 </li>
               );
             })}

@@ -9,7 +9,7 @@ export default function MovimientosPage({ searchParams }: PageProps<"/movimiento
     <div className="flex flex-col gap-4">
       <div>
         <h1 className="text-2xl font-semibold">Movimientos</h1>
-        <p className="text-sm text-muted-foreground">Registra tus ingresos y gastos.</p>
+        <p className="text-sm text-muted-foreground">Registra tus ingresos, gastos y transferencias.</p>
       </div>
       <Suspense fallback={<TransactionsSkeleton />}>
         <TransactionsSection searchParams={searchParams} />
