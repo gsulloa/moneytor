@@ -1,0 +1,285 @@
+import "server-only";
+import { and, desc, eq, gte, inArray, lte, sql, type SQL } from "drizzle-orm";
+import { getDb } from "../db";
+import {
+  accounts,
+  categories,
+  transactions,
+  type CategoryKind,
+  type TransactionType,
+} from "../db/schema";
+import type { CategoryKindValue } from "../lib/categories";
+import { isCurrencyCode, type CurrencyCode } from "../lib/money";
+import {
+  TRANSACTIONS_PAGE_SIZE,
+  type EntryType,
+  type TransactionCursor,
+  type TransactionFilters,
+  type TransactionInput,
+  type TransactionListItem,
+  type TransactionTypeValue,
+} from "../lib/transactions";
+import { getAccountQuery } from "./accounts";
+
+// tsc falla si los enums de la DB y las constantes del cliente divergen.
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+const entryTypesInSync: Same<Exclude<TransactionType, "transfer">, EntryType> = true;
+const kindsInSync: Same<CategoryKind, EntryType> = true;
+const txTypesInSync: Same<TransactionType, TransactionTypeValue> = true;
+void entryTypesInSync;
+void kindsInSync;
+void txTypesInSync;
+
+/*
+ * Escrituras atómicas en UNA sentencia (el driver neon-http no tiene transacciones
+ * interactivas): `INSERT ... SELECT ... FOR SHARE OF accounts, categories` y
+ * `WITH refs AS (... FOR SHARE) UPDATE ... FROM refs`, con todas las validaciones
+ * (ownership, moneda, kind, archivadas) en el WHERE.
+ *
+ * Carreras con MT-4/MT-5 (READ COMMITTED):
+ * - Borrar categoría/cuenta en paralelo: seguro (FOR SHARE choca con el DELETE).
+ * - Cambio de kind/archivado/moneda que llega primero: seguro; el FOR SHARE espera el
+ *   lock y re-evalúa el WHERE sobre la fila nueva => 0 filas.
+ * - Ventana residual aceptada: si el INSERT toma el lock primero y el UPDATE de
+ *   categories/accounts de MT-4/MT-5 arranca durante la sentencia, su NOT EXISTS no ve
+ *   el movimiento sin commit y puede cambiar kind/moneda igual. Cerrarla requiere
+ *   SERIALIZABLE o transacción interactiva. Ver docs/architecture.md#movimientos.
+ */
+
+export type TransactionFailureReason =
+  | "not_found"
+  | "account_invalid"
+  | "account_archived"
+  | "currency_changed"
+  | "category_invalid"
+  | "category_archived"
+  | "category_kind_mismatch"
+  | "conflict";
+export type TransactionMutationResult =
+  | { ok: true }
+  | { ok: false; reason: TransactionFailureReason };
+
+export function listTransactionsQuery(
+  userId: string,
+  filters: TransactionFilters,
+  cursor: TransactionCursor | null,
+  limit = TRANSACTIONS_PAGE_SIZE + 1,
+) {
+  const conds: SQL[] = [eq(transactions.userId, userId)];
+  if (filters.accountId) conds.push(eq(transactions.accountId, filters.accountId));
+  if (filters.categoryId) conds.push(eq(transactions.categoryId, filters.categoryId));
+  if (filters.from) conds.push(gte(transactions.occurredAt, filters.from));
+  if (filters.to) conds.push(lte(transactions.occurredAt, filters.to));
+  if (cursor) {
+    conds.push(
+      sql`(${transactions.occurredAt}, ${transactions.id}) < (${cursor.occurredAt}::date, ${cursor.id}::uuid)`,
+    );
+  }
+  return getDb()
+    .select({
+      id: transactions.id,
+      type: transactions.type,
+      amountMinor: transactions.amountMinor,
+      occurredAt: transactions.occurredAt,
+      note: transactions.note,
+      accountId: accounts.id,
+      accountName: accounts.name,
+      accountCurrency: accounts.currency,
+      accountArchivedAt: accounts.archivedAt,
+      categoryId: categories.id,
+      categoryName: categories.name,
+      categoryKind: categories.kind,
+      categoryColor: categories.color,
+      categoryIcon: categories.icon,
+      categoryArchivedAt: categories.archivedAt,
+      counterpartAccountName: sql<string | null>`(select a2.name from transactions t2 join accounts a2 on a2.id = t2.account_id where t2.transfer_group_id = ${transactions.transferGroupId} and t2.id <> ${transactions.id} and t2.user_id = ${userId} limit 1)`,
+    })
+    .from(transactions)
+    .innerJoin(accounts, and(eq(accounts.id, transactions.accountId), eq(accounts.userId, userId)))
+    .leftJoin(
+      categories,
+      and(eq(categories.id, transactions.categoryId), eq(categories.userId, userId)),
+    )
+    .where(and(...conds))
+    .orderBy(desc(transactions.occurredAt), desc(transactions.id))
+    .limit(limit);
+}
+
+export async function listTransactions(
+  userId: string,
+  filters: TransactionFilters,
+  cursor: TransactionCursor | null,
+): Promise<{ items: TransactionListItem[]; nextCursor: TransactionCursor | null }> {
+  const rows = await listTransactionsQuery(userId, filters, cursor);
+  const hasMore = rows.length > TRANSACTIONS_PAGE_SIZE;
+  const page = rows.slice(0, TRANSACTIONS_PAGE_SIZE);
+  const items: TransactionListItem[] = page.map((r) => ({
+    id: r.id,
+    type: r.type as TransactionTypeValue,
+    amountMinor: r.amountMinor,
+    occurredAt: r.occurredAt,
+    note: r.note,
+    account: {
+      id: r.accountId,
+      name: r.accountName,
+      currency: r.accountCurrency as CurrencyCode,
+      archived: r.accountArchivedAt !== null,
+    },
+    category: r.categoryId
+      ? {
+          id: r.categoryId,
+          name: r.categoryName ?? "",
+          kind: r.categoryKind as CategoryKindValue,
+          color: r.categoryColor,
+          icon: r.categoryIcon,
+          archived: r.categoryArchivedAt !== null,
+        }
+      : null,
+    counterpartAccountName: r.counterpartAccountName,
+  }));
+  const last = page[page.length - 1];
+  const nextCursor = hasMore && last ? { occurredAt: last.occurredAt, id: last.id } : null;
+  return { items, nextCursor };
+}
+
+export function insertTransactionSql(userId: string, input: TransactionInput): SQL {
+  return sql`
+    insert into transactions (user_id, account_id, category_id, type, amount_minor, occurred_at, note)
+    select ${userId}::uuid, accounts.id, categories.id, ${input.type}::transaction_type,
+           ${input.amountMinor}::bigint, ${input.occurredAt}::date, ${input.note}
+    from accounts, categories
+    where accounts.id = ${input.accountId}::uuid
+      and accounts.user_id = ${userId}::uuid
+      and accounts.archived_at is null
+      and accounts.currency = ${input.currency}
+      and categories.id = ${input.categoryId}::uuid
+      and categories.user_id = ${userId}::uuid
+      and categories.archived_at is null
+      and categories.kind = ${input.type}::category_kind
+    for share of accounts, categories
+    returning transactions.id`;
+}
+
+export function updateTransactionSql(userId: string, id: string, input: TransactionInput): SQL {
+  return sql`
+    with refs as (
+      select cur.id as tx_id
+      from transactions cur, accounts, categories
+      where cur.id = ${id}::uuid
+        and cur.user_id = ${userId}::uuid
+        and cur.type in ('income', 'expense')
+        and accounts.id = ${input.accountId}::uuid
+        and accounts.user_id = ${userId}::uuid
+        and accounts.currency = ${input.currency}
+        and (accounts.archived_at is null or accounts.id = cur.account_id)
+        and categories.id = ${input.categoryId}::uuid
+        and categories.user_id = ${userId}::uuid
+        and categories.kind = ${input.type}::category_kind
+        and (categories.archived_at is null or categories.id = cur.category_id)
+      for share of accounts, categories
+    )
+    update transactions
+    set account_id = ${input.accountId}::uuid, category_id = ${input.categoryId}::uuid,
+        type = ${input.type}::transaction_type, amount_minor = ${input.amountMinor}::bigint,
+        occurred_at = ${input.occurredAt}::date, note = ${input.note}, updated_at = now()
+    from refs
+    where transactions.id = refs.tx_id and transactions.user_id = ${userId}::uuid
+    returning transactions.id`;
+}
+
+export function deleteTransactionQuery(userId: string, id: string) {
+  return getDb()
+    .delete(transactions)
+    .where(
+      and(
+        eq(transactions.id, id),
+        eq(transactions.userId, userId),
+        inArray(transactions.type, ["income", "expense"]),
+      ),
+    )
+    .returning({ id: transactions.id });
+}
+
+// Solo se llama cuando la escritura devolvió 0 filas, para dar un mensaje específico.
+async function diagnose(
+  userId: string,
+  input: TransactionInput,
+  txId?: string,
+): Promise<TransactionFailureReason> {
+  const db = getDb();
+  const [cur, accRows, catRows] = await Promise.all([
+    txId
+      ? db
+          .select({ accountId: transactions.accountId, categoryId: transactions.categoryId })
+          .from(transactions)
+          .where(
+            and(
+              eq(transactions.id, txId),
+              eq(transactions.userId, userId),
+              inArray(transactions.type, ["income", "expense"]),
+            ),
+          )
+          .limit(1)
+      : Promise.resolve([]),
+    db
+      .select({ id: accounts.id, archivedAt: accounts.archivedAt, currency: accounts.currency })
+      .from(accounts)
+      .where(and(eq(accounts.id, input.accountId), eq(accounts.userId, userId)))
+      .limit(1),
+    db
+      .select({ id: categories.id, kind: categories.kind, archivedAt: categories.archivedAt })
+      .from(categories)
+      .where(and(eq(categories.id, input.categoryId), eq(categories.userId, userId)))
+      .limit(1),
+  ]);
+  const current = cur[0];
+  const acc = accRows[0];
+  const cat = catRows[0];
+  if (txId && !current) return "not_found";
+  if (!acc) return "account_invalid";
+  if (acc.archivedAt !== null && (!current || current.accountId !== input.accountId)) {
+    return "account_archived";
+  }
+  if (acc.currency !== input.currency) return "currency_changed";
+  if (!cat) return "category_invalid";
+  if (cat.kind !== input.type) return "category_kind_mismatch";
+  if (cat.archivedAt !== null && (!current || current.categoryId !== input.categoryId)) {
+    return "category_archived";
+  }
+  return "conflict";
+}
+
+export async function getAccountCurrency(
+  userId: string,
+  accountId: string,
+): Promise<CurrencyCode | null> {
+  const [acc] = await getAccountQuery(userId, accountId);
+  return acc && isCurrencyCode(acc.currency) ? acc.currency : null;
+}
+
+export async function createTransaction(
+  userId: string,
+  input: TransactionInput,
+): Promise<TransactionMutationResult> {
+  const res = await getDb().execute(insertTransactionSql(userId, input));
+  if ((res.rows as { id: string }[]).length === 1) return { ok: true };
+  return { ok: false, reason: await diagnose(userId, input) };
+}
+
+export async function updateTransaction(
+  userId: string,
+  id: string,
+  input: TransactionInput,
+): Promise<TransactionMutationResult> {
+  const res = await getDb().execute(updateTransactionSql(userId, id, input));
+  if ((res.rows as { id: string }[]).length === 1) return { ok: true };
+  return { ok: false, reason: await diagnose(userId, input, id) };
+}
+
+export async function deleteTransaction(
+  userId: string,
+  id: string,
+): Promise<TransactionMutationResult> {
+  const rows = await deleteTransactionQuery(userId, id);
+  return rows.length === 1 ? { ok: true } : { ok: false, reason: "not_found" };
+}
