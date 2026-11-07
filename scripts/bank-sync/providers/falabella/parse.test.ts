@@ -1,0 +1,336 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { BankSyncError } from "../../core/errors.ts";
+import {
+  assertSafeToClick,
+  classifyCmrTables,
+  classifyLoginText,
+  dedupeMovements,
+  filterRange,
+  holderNamesFromGlosas,
+  isMaintenanceText,
+  normalizeCcRows,
+  normalizeCmrRows,
+  normalizeRut,
+  parseClpAmount,
+  parseDmy,
+  parseInstallments,
+  parseProductLinks,
+  parseSortvalueDate,
+  pickBillingDates,
+  pickCcPeriods,
+  productFromText,
+} from "./parse.ts";
+import type { CcRowRaw, SelectOption } from "./parse.ts";
+import { extractCcRows, extractCmrTables, extractLinkTexts, readFixture } from "./html-fixture.ts";
+
+const RANGE = { from: "2026-10-01", to: "2026-11-07" };
+const TODAY = "2026-11-07";
+const OPTIONS: SelectOption[] = [
+  { value: "id-ult", text: "Últimos movimientos" },
+  { value: "id-mes", text: "Mes en curso" },
+  { value: "10/2026", text: "10/2026" },
+  { value: "09/2026", text: "09/2026" },
+];
+
+function throwsCode(fn: () => unknown, code: string): BankSyncError {
+  try {
+    fn();
+  } catch (e) {
+    assert.ok(e instanceof BankSyncError, "se esperaba BankSyncError");
+    assert.equal(e.code, code);
+    return e;
+  }
+  assert.fail("se esperaba que lanzara");
+}
+
+test("normalizeRut valida el dígito verificador", () => {
+  assert.deepEqual(normalizeRut("12.345.678-5"), {
+    body: "12345678",
+    dv: "5",
+    formatted: "12345678-5",
+    compact: "123456785",
+  });
+  assert.equal(normalizeRut("7.654.321-6").formatted, "7654321-6");
+  assert.equal(normalizeRut("10.000.013-k").dv, "K");
+  const e = throwsCode(() => normalizeRut("12.345.678-0"), "config");
+  assert.ok(!e.message.includes("12345678"));
+  throwsCode(() => normalizeRut("12345678k"), "config");
+  throwsCode(() => normalizeRut("abc"), "config");
+});
+
+test("parseClpAmount", () => {
+  assert.deepEqual(parseClpAmount("$ 9.999.999"), { minor: BigInt(9999999), negative: false });
+  assert.deepEqual(parseClpAmount("$9.999"), { minor: BigInt(9999), negative: false });
+  assert.deepEqual(parseClpAmount("-$250.000"), { minor: BigInt(250000), negative: true });
+  assert.deepEqual(parseClpAmount("$-1.000"), { minor: BigInt(1000), negative: true });
+  assert.deepEqual(parseClpAmount("$ 12"), { minor: BigInt(12), negative: false });
+  assert.equal(parseClpAmount(" "), null);
+  assert.equal(parseClpAmount(""), null);
+  throwsCode(() => parseClpAmount("$ 1,5"), "provider");
+  throwsCode(() => parseClpAmount("abc"), "provider");
+});
+
+test("parseSortvalueDate y parseDmy", () => {
+  assert.deepEqual(parseSortvalueDate("20261031093000"), {
+    date: "2026-10-31",
+    stamp: "20261031093000",
+  });
+  assert.equal(parseSortvalueDate("2026103109300"), null);
+  assert.equal(parseSortvalueDate("20261331000000"), null);
+  assert.equal(parseSortvalueDate(null), null);
+  assert.equal(parseDmy("02/11/2026"), "2026-11-02");
+  assert.equal(parseDmy("31-10-2026"), "2026-10-31");
+  assert.equal(parseDmy("31/02/2026"), null);
+  assert.equal(parseDmy(""), null);
+  assert.equal(parseDmy(" "), null);
+});
+
+test("parseInstallments", () => {
+  assert.deepEqual(parseInstallments("02/06"), { current: 2, total: 6 });
+  assert.deepEqual(parseInstallments("01/03"), { current: 1, total: 3 });
+  assert.equal(parseInstallments("01/01"), undefined);
+  assert.equal(parseInstallments("07/06"), undefined);
+  assert.equal(parseInstallments("00/03"), undefined);
+  assert.equal(parseInstallments(""), undefined);
+});
+
+test("assertSafeToClick bloquea acciones peligrosas", () => {
+  for (const t of ["Cerrar sesión", "Transferir", "Pagar", "Pagar o recargar", "Avances y Créditos"]) {
+    throwsCode(() => assertSafeToClick(t), "provider");
+  }
+  assertSafeToClick("Cuenta Corriente 0 000 123456 7");
+  assertSafeToClick("CMR Mastercard Elite • • • • 4321");
+});
+
+test("parseProductLinks sobre el home sintético", () => {
+  const links = parseProductLinks(extractLinkTexts(readFixture("home.html")));
+  assert.equal(links.length, 2);
+  const [cc, cmr] = links;
+  assert.deepEqual(cc.account, {
+    ref: "falabella:cc:4567",
+    name: "Cuenta Corriente Falabella 4567",
+    kind: "checking",
+    currency: "CLP",
+  });
+  assert.ok(cc.sensitive.includes("0 000 123456 7"));
+  assert.ok(cc.sensitive.includes("00001234567"));
+  assert.deepEqual(cmr.account, {
+    ref: "falabella:cmr:4321",
+    name: "CMR Mastercard Elite 4321",
+    kind: "credit_card",
+    currency: "CLP",
+  });
+  for (const l of links) {
+    assert.ok(!/\d{9}/.test(l.account.ref + l.account.name));
+    assert.ok(!l.account.name.includes("123456"));
+  }
+  assert.equal(productFromText("CMR • • • • 9999")?.account.name, "CMR 9999");
+  const vista = productFromText("Cuenta Vista 1 234 5678");
+  assert.equal(vista?.account.name, "Cuenta Vista Falabella 5678");
+  assert.equal(vista?.account.kind, "checking");
+  assert.equal(productFromText("Transferir"), null);
+});
+
+test("pickCcPeriods", () => {
+  const a = pickCcPeriods(RANGE, TODAY, OPTIONS);
+  assert.deepEqual(
+    a.selections.map((s) => [s.label, s.option.value]),
+    [
+      ["10/2026", "10/2026"],
+      ["Mes en curso", "id-mes"],
+    ],
+  );
+  assert.deepEqual(a.missing, []);
+  const b = pickCcPeriods({ from: "2025-10-15", to: "2025-11-30" }, TODAY, OPTIONS);
+  assert.deepEqual(b.selections, []);
+  assert.deepEqual(b.missing, ["10/2025", "11/2025"]);
+});
+
+const CMR_REFS = ["falabella:cmr:4321"];
+
+test("normalizeCcRows sobre la fixture de octubre", () => {
+  const rows = extractCcRows(readFixture("cc-2026-10.html"));
+  const r = normalizeCcRows(rows, { cmrRefs: CMR_REFS });
+  assert.deepEqual(r.warnings, []);
+  assert.equal(r.movements.length, 4);
+  const [c1, c2, c3, c4] = r.movements;
+  assert.equal(c1.date, "2026-10-31");
+  assert.equal(c1.direction, "out");
+  assert.equal(c1.amountMinor, BigInt(250000));
+  assert.equal(c1.description, "TRANSF PARA PAGO TARJETA CMR");
+  assert.deepEqual(c1.counterparty, { accountRef: "falabella:cmr:4321" });
+  assert.equal(c1.status, "posted");
+  assert.equal(c2.direction, "in");
+  assert.equal(c2.amountMinor, BigInt(500000));
+  assert.equal(c2.description, "TRANSF. DE ANA ROJAS VIDAL");
+  assert.equal(c2.counterparty, undefined);
+  assert.equal(c3.description, "COMPRA LIDER NUNOA");
+  assert.equal(c3.amountMinor, c4.amountMinor);
+  assert.equal(c3.date, c4.date);
+  assert.notEqual(c3.externalId, c4.externalId);
+  for (const m of r.movements) {
+    assert.ok(m.externalId.startsWith("cc:"));
+    assert.equal(m.externalId.length, 43);
+  }
+  const again = normalizeCcRows(rows, { cmrRefs: CMR_REFS });
+  assert.deepEqual(
+    again.movements.map((m) => m.externalId),
+    r.movements.map((m) => m.externalId),
+  );
+  for (const refs of [[], ["a:1", "a:2"]]) {
+    assert.equal(normalizeCcRows(rows, { cmrRefs: refs }).movements[0].counterparty, undefined);
+  }
+});
+
+const cell = (text: string, sortvalue: string | null = null) => ({ text, sortvalue });
+
+test("normalizeCcRows tolera filas raras y falla si todo es inválido", () => {
+  const empty: CcRowRaw = [
+    cell("12-10-2026", "20261012100000"),
+    cell("Sin monto"),
+    cell(" ", "0"),
+    cell(" ", "0"),
+    cell("$ 5"),
+  ];
+  const good: CcRowRaw = [
+    cell("10-10-2026"),
+    cell("Compra X"),
+    cell("$ 1.000"),
+    cell(" ", "0"),
+    cell("$ 9"),
+  ];
+  const r = normalizeCcRows([empty, good], { cmrRefs: [] });
+  assert.equal(r.movements.length, 1);
+  assert.equal(r.warnings.length, 1);
+  assert.equal(r.movements[0].date, "2026-10-10");
+  throwsCode(() => normalizeCcRows([empty], { cmrRefs: [] }), "provider");
+
+  const curso = normalizeCcRows(extractCcRows(readFixture("cc-mes-en-curso.html")), {
+    cmrRefs: CMR_REFS,
+  }).movements;
+  assert.equal(curso[0].description, "PAGO SERVICIO AGUA & LUZ");
+  assert.equal(curso[0].direction, "out");
+  assert.equal(curso[0].amountMinor, BigInt(23450));
+  assert.equal(curso[1].direction, "in");
+  assert.equal(curso[1].amountMinor, BigInt(12));
+});
+
+function cmrFixtures() {
+  const ultimos = classifyCmrTables(extractCmrTables(readFixture("cmr-ultimos.html")));
+  const facturados = classifyCmrTables(
+    extractCmrTables(readFixture("cmr-facturados-25-10-2026.html")),
+  );
+  return { ultimos, facturados };
+}
+
+test("classifyCmrTables separa pendientes y descarta tablas ocultas", () => {
+  const { ultimos } = cmrFixtures();
+  assert.equal(ultimos.pending.length, 1);
+  assert.equal(ultimos.posted.length, 6);
+  assert.ok(!ultimos.posted.some((r) => r.description.includes("NO DEBE APARECER")));
+  throwsCode(
+    () =>
+      classifyCmrTables([
+        { headers: ["Fecha de compras", "Descripción", "Persona", "Cuotas"], rows: [["01/10/2026"]] },
+      ]),
+    "provider",
+  );
+});
+
+test("normalizeCmrRows: pagos, repetidos, adicional y cuotas", () => {
+  const { ultimos } = cmrFixtures();
+  const r = normalizeCmrRows(ultimos.posted, { status: "posted", todayCl: TODAY });
+  assert.deepEqual(r.warnings, []);
+  const [u1, u2, u3, u4, u5] = r.movements;
+  assert.equal(u1.direction, "in");
+  assert.equal(u1.amountMinor, BigInt(250000));
+  assert.equal(u1.description, "PAGO TARJETA CMR");
+  assert.equal(u1.date, "2026-11-02");
+  assert.equal(u2.direction, "out");
+  assert.equal(u2.amountMinor, BigInt(4500));
+  assert.notEqual(u2.externalId, u3.externalId);
+  assert.equal(u4.description, "COMPRA FALABELLA.COM (ADICIONAL)");
+  assert.equal(u4.amountMinor, BigInt(59990));
+  assert.deepEqual(u4.installments, { current: 1, total: 3 });
+  assert.deepEqual(u5.installments, { current: 2, total: 6 });
+  assert.equal(u5.amountMinor, BigInt(600000));
+  for (const m of r.movements) assert.ok(m.externalId.startsWith("cmr:"));
+});
+
+test("el id es estable entre 'Últimos' y 'Facturados'", () => {
+  const { ultimos, facturados } = cmrFixtures();
+  const u = normalizeCmrRows(ultimos.posted, { status: "posted", todayCl: TODAY }).movements;
+  const f = normalizeCmrRows(facturados.posted, { status: "posted", todayCl: TODAY }).movements;
+  const byDesc = (list: typeof u, d: string) => list.find((m) => m.description.includes(d));
+  assert.equal(byDesc(u, "JUMBO")?.externalId, byDesc(f, "JUMBO")?.externalId);
+  assert.equal(byDesc(u, "ZM")?.externalId, byDesc(f, "ZM")?.externalId);
+});
+
+test("dedupeMovements conserva la cuota 1 con el monto total", () => {
+  const { ultimos, facturados } = cmrFixtures();
+  const u = normalizeCmrRows(ultimos.posted, { status: "posted", todayCl: TODAY }).movements;
+  const f = normalizeCmrRows(facturados.posted, { status: "posted", todayCl: TODAY }).movements;
+  for (const all of [[...u, ...f], [...f, ...u]]) {
+    const d = dedupeMovements(all);
+    assert.equal(d.length, all.length - 2);
+    const zm = d.filter((m) => m.description.includes("ZM"));
+    assert.equal(zm.length, 1);
+    assert.equal(zm[0].installments?.current, 1);
+    assert.equal(zm[0].amountMinor, BigInt(600000));
+    assert.equal(d.filter((m) => m.description.includes("JUMBO")).length, 1);
+  }
+});
+
+test("pendientes: fecha de hoy y prefijo cmrp", () => {
+  const { ultimos } = cmrFixtures();
+  const p = normalizeCmrRows(ultimos.pending, { status: "pending", todayCl: TODAY }).movements;
+  assert.equal(p.length, 1);
+  assert.equal(p[0].date, "2026-11-07");
+  assert.equal(p[0].status, "pending");
+  assert.ok(p[0].externalId.startsWith("cmrp:"));
+});
+
+test("filterRange descarta lo anterior al rango", () => {
+  const { facturados } = cmrFixtures();
+  const f = normalizeCmrRows(facturados.posted, { status: "posted", todayCl: TODAY }).movements;
+  assert.equal(f.length, 3);
+  const inRange = filterRange(f, RANGE);
+  assert.equal(inRange.length, 2);
+  assert.ok(!inRange.some((m) => m.date === "2026-09-28"));
+});
+
+test("pickBillingDates", () => {
+  assert.deepEqual(pickBillingDates(["25/10/2026", "25/09/2026"], RANGE), ["25/10/2026"]);
+  assert.deepEqual(
+    pickBillingDates(["25/10/2026", "25/09/2026"], { from: "2026-09-01", to: "2026-11-07" }),
+    ["25/09/2026", "25/10/2026"],
+  );
+  assert.deepEqual(
+    pickBillingDates(["25/10/2026", "25/09/2026"], { from: "2026-10-26", to: "2026-11-07" }),
+    [],
+  );
+  assert.deepEqual(pickBillingDates(["xx", "25/10/2026", "31/02/2026"], RANGE), ["25/10/2026"]);
+});
+
+test("holderNamesFromGlosas", () => {
+  assert.deepEqual(
+    holderNamesFromGlosas([
+      "TRANSF. DE ANA ROJAS VIDAL",
+      "Transf para Pago Tarjeta CMR",
+      "TRANSFERENCIA A JUAN PEREZ",
+      "TRANSF. DE CUENTA CORRIENTE",
+      "TRANSF. DE MERCADOPAGO",
+    ]),
+    ["ANA ROJAS VIDAL", "JUAN PEREZ"],
+  );
+});
+
+test("classifyLoginText e isMaintenanceText", () => {
+  assert.equal(classifyLoginText("RUT o clave incorrecta"), "auth");
+  assert.equal(classifyLoginText("Tu clave está bloqueada"), "blocked");
+  assert.equal(classifyLoginText("Ingresa el código de verificación"), "second_factor");
+  assert.equal(classifyLoginText("Confirma que no soy un robot"), "captcha");
+  assert.equal(classifyLoginText("¿Olvidaste tu clave?"), null);
+  assert.equal(isMaintenanceText("Sitio en mantención"), true);
+});
