@@ -11,12 +11,12 @@ export const PROVIDERS: Record<ProviderId, ProviderLoader | null> = {
   // BS-3 (#31): reemplazar null por el loader de ../providers/bancochile/index.ts
   bancochile: null,
   // BS-4 (#32): reemplazar null por el loader de ../providers/wise/index.ts
-  wise: null,
+  wise: async () => (await import("../providers/wise/index.ts")).createWiseProvider,
 };
 
 export const PENDING_UNIT: Record<ProviderId, string | null> = {
   fake: null,
   falabella: "BS-2 (#30)",
   bancochile: "BS-3 (#31)",
-  wise: "BS-4 (#32)",
+  wise: null,
 };

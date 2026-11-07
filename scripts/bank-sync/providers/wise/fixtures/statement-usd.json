@@ -1,0 +1,112 @@
+{
+  "accountHolder": {
+    "type": "PERSONAL",
+    "firstName": "Oliver",
+    "lastName": "Wilson",
+    "address": {
+      "id": 36086782,
+      "addressFirstLine": "24 Willow Creek Lane",
+      "city": "Bristol",
+      "countryIso2Code": "GB",
+      "countryIso3Code": "gbr",
+      "postCode": "BS1 6AE",
+      "stateCode": null
+    }
+  },
+  "issuer": {
+    "name": "Wise Payments Limited",
+    "firstLine": "56 Shoreditch High Street",
+    "city": "London",
+    "postCode": "E1 6JJ",
+    "stateCode": "",
+    "country": "United Kingdom"
+  },
+  "bankDetails": null,
+  "transactions": [
+    {
+      "type": "DEBIT",
+      "date": "2026-10-22T12:00:00.000Z",
+      "amount": {
+        "value": -10.5,
+        "currency": "USD"
+      },
+      "totalFees": {
+        "value": 0,
+        "currency": "USD"
+      },
+      "details": {
+        "type": "CARD",
+        "description": "Card transaction issued by AMAZON.COM",
+        "merchant": {
+          "name": "AMAZON.COM",
+          "firstLine": null,
+          "postCode": "SW1H 0TL",
+          "city": "TFL TRAVEL CH",
+          "state": "",
+          "country": "GB",
+          "category": "Transportation Suburban and Loca"
+        },
+        "category": "Transportation Suburban and Loca"
+      },
+      "exchangeDetails": null,
+      "runningBalance": {
+        "value": 100,
+        "currency": "USD"
+      },
+      "referenceNumber": "CARD-249310"
+    },
+    {
+      "type": "CREDIT",
+      "date": "2026-10-31T10:00:00.000Z",
+      "amount": {
+        "value": 0.01,
+        "currency": "USD"
+      },
+      "totalFees": {
+        "value": 0,
+        "currency": "USD"
+      },
+      "details": {
+        "type": "BALANCE_INTEREST",
+        "description": "Interest earned"
+      },
+      "exchangeDetails": null,
+      "runningBalance": {
+        "value": 100,
+        "currency": "USD"
+      },
+      "referenceNumber": "INTEREST-1001"
+    },
+    {
+      "type": "CREDIT",
+      "date": "2026-10-15T10:00:00.000Z",
+      "amount": {
+        "value": 0,
+        "currency": "USD"
+      },
+      "totalFees": {
+        "value": 0,
+        "currency": "USD"
+      },
+      "details": {
+        "type": "BALANCE_ADJUSTMENT"
+      },
+      "exchangeDetails": null,
+      "runningBalance": {
+        "value": 100,
+        "currency": "USD"
+      },
+      "referenceNumber": "ADJ-1"
+    }
+  ],
+  "endOfStatementBalance": {
+    "value": 10.01,
+    "currency": "USD"
+  },
+  "query": {
+    "intervalStart": "2026-09-30T00:00:00.000Z",
+    "intervalEnd": "2026-11-01T23:59:59.999Z",
+    "currency": "USD",
+    "accountId": 200003
+  }
+}

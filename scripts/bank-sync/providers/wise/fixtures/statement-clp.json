@@ -1,0 +1,129 @@
+{
+  "accountHolder": {
+    "type": "PERSONAL",
+    "firstName": "Oliver",
+    "lastName": "Wilson",
+    "address": {
+      "id": 36086782,
+      "addressFirstLine": "24 Willow Creek Lane",
+      "city": "Bristol",
+      "countryIso2Code": "GB",
+      "countryIso3Code": "gbr",
+      "postCode": "BS1 6AE",
+      "stateCode": null
+    }
+  },
+  "issuer": {
+    "name": "Wise Payments Limited",
+    "firstLine": "56 Shoreditch High Street",
+    "city": "London",
+    "postCode": "E1 6JJ",
+    "stateCode": "",
+    "country": "United Kingdom"
+  },
+  "bankDetails": null,
+  "transactions": [
+    {
+      "type": "CREDIT",
+      "date": "2026-10-12T14:00:00.000Z",
+      "amount": {
+        "value": 104000,
+        "currency": "CLP"
+      },
+      "totalFees": {
+        "value": 0,
+        "currency": "CLP"
+      },
+      "details": {
+        "type": "CONVERSION",
+        "description": "Converted 100.52 EUR to 104,000 CLP",
+        "sourceAmount": {
+          "value": 100.52,
+          "currency": "EUR"
+        },
+        "targetAmount": {
+          "value": 104000,
+          "currency": "CLP"
+        },
+        "fee": {
+          "value": 0.52,
+          "currency": "EUR"
+        },
+        "rate": 1040
+      },
+      "exchangeDetails": null,
+      "runningBalance": {
+        "value": 100,
+        "currency": "CLP"
+      },
+      "referenceNumber": "BALANCE-1234567"
+    },
+    {
+      "type": "CREDIT",
+      "date": "2026-10-05T15:00:00.000Z",
+      "amount": {
+        "value": 100000,
+        "currency": "CLP"
+      },
+      "totalFees": {
+        "value": 0,
+        "currency": "CLP"
+      },
+      "details": {
+        "type": "DEPOSIT",
+        "description": "Received money from OLIVER WILSON with reference carga",
+        "senderName": "OLIVER WILSON",
+        "senderAccount": "CL 0012 3456 7890 1234",
+        "paymentReference": "carga"
+      },
+      "exchangeDetails": null,
+      "runningBalance": {
+        "value": 100,
+        "currency": "CLP"
+      },
+      "referenceNumber": "DEPOSIT-777001"
+    },
+    {
+      "type": "DEBIT",
+      "date": "2026-10-18T19:00:00.000Z",
+      "amount": {
+        "value": -15990,
+        "currency": "CLP"
+      },
+      "totalFees": {
+        "value": 0,
+        "currency": "CLP"
+      },
+      "details": {
+        "type": "CARD",
+        "description": "Card transaction issued by UNIMARC",
+        "merchant": {
+          "name": "UNIMARC",
+          "firstLine": null,
+          "postCode": "SW1H 0TL",
+          "city": "TFL TRAVEL CH",
+          "state": "",
+          "country": "GB",
+          "category": "Transportation Suburban and Loca"
+        },
+        "category": "Transportation Suburban and Loca"
+      },
+      "exchangeDetails": null,
+      "runningBalance": {
+        "value": 100,
+        "currency": "CLP"
+      },
+      "referenceNumber": "CARD-249300"
+    }
+  ],
+  "endOfStatementBalance": {
+    "value": 250000,
+    "currency": "CLP"
+  },
+  "query": {
+    "intervalStart": "2026-09-30T00:00:00.000Z",
+    "intervalEnd": "2026-11-01T23:59:59.999Z",
+    "currency": "CLP",
+    "accountId": 200002
+  }
+}

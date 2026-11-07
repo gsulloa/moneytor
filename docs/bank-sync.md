@@ -163,4 +163,83 @@ _Pendiente: BS-3 (#31)._
 ## Wise
 
 <!-- sección de BS-4 -->
-_Pendiente: BS-4 (#32)._
+Usa la **API oficial de Wise** con un token personal, sin navegador ni scraping. Baja los
+balances multimoneda y sus extractos.
+
+```bash
+pnpm bank-sync wise --email tu@email.com [--private-key ~/.wise/private.pem] [--profile personal|business]
+```
+
+| Parámetro | Variable | Descripción |
+|---|---|---|
+| `--token` | `WISE_API_TOKEN` | Token de API (secreto; se pide oculto si falta). |
+| `--private-key` | `WISE_PRIVATE_KEY_PATH` | Clave privada RSA (PEM) para firmar la SCA. |
+| `--profile` | `WISE_PROFILE` | `personal` (por defecto) o `business`. |
+
+### Crear el token
+
+En Wise: "Tu cuenta → Conectar y administrar apps → Tokens de API" (ruta de la documentación
+actual para cuentas business; en cuentas personales puede variar), con permiso de **solo lectura**
+si Wise lo ofrece. Se muestra una sola vez. No lo pases como argumento: usa
+`export WISE_API_TOKEN=…` o deja que el script lo pida.
+
+**Advertencia:** la documentación actual de Wise dice que los tokens personales no pueden leer
+extractos salvo en cuentas de EE. UU., Canadá, Australia, Nueva Zelanda, Singapur y Malasia. Si te
+pasa (HTTP 403 sin SCA), el script lo explica y **no escribe nada**; la alternativa es exportar el
+extracto desde Wise e importarlo en `/movimientos/importar`.
+
+### SCA (perfiles UE/UK y otros fuera de esa lista)
+
+Para leer el extracto, Wise pide autenticación reforzada. Genera un par de claves **fuera del repo**
+(el repo ignora `*.pem`):
+
+```bash
+mkdir -p ~/.wise && openssl genrsa -out ~/.wise/private.pem 2048 && chmod 600 ~/.wise/private.pem
+openssl rsa -pubout -in ~/.wise/private.pem -out ~/.wise/public.pem
+```
+
+Sube `~/.wise/public.pem` en Wise ("Manage public keys", según la documentación antigua de Wise;
+puede variar) y pasa `--private-key ~/.wise/private.pem`. Flujo: Wise responde 403 con un token de
+un solo uso, el script lo firma (RSA PKCS#1 v1.5 + SHA-256, base64) y reintenta la misma petición.
+Wise lo exige como máximo cada 90 días, así que a veces no aparece.
+
+### Qué se importa
+
+- Un `ExternalAccount` por balance `STANDARD`: `wise:<perfil>:<moneda>`, tipo billetera. Los jars
+  (`SAVINGS`) quedan fuera. Los ids de perfil con 9 o más dígitos los rechazaría el core.
+- Movimientos registrados del extracto `COMPACT`, con la fecha local según `APP_TIME_ZONE` y montos
+  exactos según los decimales de cada moneda. Los movimientos de monto 0 se omiten.
+
+### Decisiones
+
+- **Comisiones** incluidas en el monto (lo que salió del balance) y detalladas en la glosa.
+- **Conversiones** entre balances propios: una sola transferencia entre monedas (las dos patas
+  comparten referencia; enlaza ambos balances con `--link`).
+- **Cargas desde un banco**: ingreso con "CARGA DE SALDO DESDE …", que empareja con el cargo del
+  banco si ambos se sincronizan en la misma corrida o lote (misma moneda y monto, ±3 días). Si el
+  banco ya está cargado suelto, aplica la regla general ("Transferencias entre proveedores").
+- **Tarjeta con conversión automática**: un solo gasto en el balance debitado, con el monto original
+  y el tipo de cambio en la glosa.
+- **Reembolsos** con id propio (`<ref>:REFUND:<fecha>`).
+
+### Primera corrida real
+
+```bash
+export WISE_API_TOKEN=…   # o deja que el script lo pida
+pnpm bank-sync wise --email tu@email.com --link
+pnpm bank-sync wise --email tu@email.com --private-key ~/.wise/private.pem --capture .bank-sync/captures
+```
+
+Revisa la tabla (dry-run). Si algo se ve mal, comparte las capturas sanitizadas para ajustar el
+parser. Recién después usa `--commit`.
+
+### Errores frecuentes
+
+- **401**: token vencido o copiado incompleto.
+- **403 con SCA y sin clave**: el script imprime los comandos `openssl` y no escribe nada.
+- **Firma rechazada**: la clave pública subida en Wise no corresponde a `--private-key`.
+- **403 sin SCA**: limitación de Wise para tokens personales (ver advertencia).
+- **429**: Wise limita las consultas; el script reintenta 3 veces con espera y luego se detiene.
+
+Para pruebas locales existe `WISE_API_BASE_URL` (solo `http://127.0.0.1` o `http://localhost`) junto
+con `providers/wise/mock-server.ts`; ver `providers/wise/fixtures/SOURCE.md`.

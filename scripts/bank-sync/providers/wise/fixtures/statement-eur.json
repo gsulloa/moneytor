@@ -1,0 +1,232 @@
+{
+  "accountHolder": {
+    "type": "PERSONAL",
+    "firstName": "Oliver",
+    "lastName": "Wilson",
+    "address": {
+      "id": 36086782,
+      "addressFirstLine": "24 Willow Creek Lane",
+      "city": "Bristol",
+      "countryIso2Code": "GB",
+      "countryIso3Code": "gbr",
+      "postCode": "BS1 6AE",
+      "stateCode": null
+    }
+  },
+  "issuer": {
+    "name": "Wise Payments Limited",
+    "firstLine": "56 Shoreditch High Street",
+    "city": "London",
+    "postCode": "E1 6JJ",
+    "stateCode": "",
+    "country": "United Kingdom"
+  },
+  "bankDetails": null,
+  "transactions": [
+    {
+      "type": "DEBIT",
+      "date": "2026-10-10T08:47:05.832Z",
+      "amount": {
+        "value": -7.76,
+        "currency": "EUR"
+      },
+      "totalFees": {
+        "value": 0.04,
+        "currency": "EUR"
+      },
+      "details": {
+        "type": "CARD",
+        "description": "Card transaction of 6.80 GBP issued by Tfl.gov.uk/cp TFL TRAVEL CH",
+        "amount": {
+          "value": 6.8,
+          "currency": "GBP"
+        },
+        "merchant": {
+          "name": "Tfl.gov.uk/cp",
+          "firstLine": null,
+          "postCode": "SW1H 0TL",
+          "city": "TFL TRAVEL CH",
+          "state": "",
+          "country": "GB",
+          "category": "Transportation Suburban and Loca"
+        },
+        "category": "Transportation Suburban and Loca"
+      },
+      "exchangeDetails": {
+        "forAmount": {
+          "value": 6.8,
+          "currency": "GBP"
+        },
+        "rate": 1.14
+      },
+      "runningBalance": {
+        "value": 100,
+        "currency": "EUR"
+      },
+      "referenceNumber": "CARD-249281"
+    },
+    {
+      "type": "DEBIT",
+      "date": "2026-10-12T14:00:00.000Z",
+      "amount": {
+        "value": -100.52,
+        "currency": "EUR"
+      },
+      "totalFees": {
+        "value": 0.52,
+        "currency": "EUR"
+      },
+      "details": {
+        "type": "CONVERSION",
+        "description": "Converted 100.52 EUR to 104,000 CLP",
+        "sourceAmount": {
+          "value": 100.52,
+          "currency": "EUR"
+        },
+        "targetAmount": {
+          "value": 104000,
+          "currency": "CLP"
+        },
+        "fee": {
+          "value": 0.52,
+          "currency": "EUR"
+        },
+        "rate": 1040
+      },
+      "exchangeDetails": null,
+      "runningBalance": {
+        "value": 100,
+        "currency": "EUR"
+      },
+      "referenceNumber": "BALANCE-1234567"
+    },
+    {
+      "type": "CREDIT",
+      "date": "2026-10-14T09:00:00.000Z",
+      "amount": {
+        "value": 7.76,
+        "currency": "EUR"
+      },
+      "totalFees": {
+        "value": 0,
+        "currency": "EUR"
+      },
+      "details": {
+        "type": "CARD",
+        "description": "Card transaction issued by Tfl.gov.uk/cp",
+        "merchant": {
+          "name": "Tfl.gov.uk/cp",
+          "firstLine": null,
+          "postCode": "SW1H 0TL",
+          "city": "TFL TRAVEL CH",
+          "state": "",
+          "country": "GB",
+          "category": "Transportation Suburban and Loca"
+        },
+        "category": "Transportation Suburban and Loca"
+      },
+      "exchangeDetails": null,
+      "runningBalance": {
+        "value": 100,
+        "currency": "EUR"
+      },
+      "referenceNumber": "CARD-249281"
+    },
+    {
+      "type": "DEBIT",
+      "date": "2026-10-20T10:00:00.000Z",
+      "amount": {
+        "value": -50.45,
+        "currency": "EUR"
+      },
+      "totalFees": {
+        "value": 0.45,
+        "currency": "EUR"
+      },
+      "details": {
+        "type": "TRANSFER",
+        "description": "Sent money to John Smith"
+      },
+      "exchangeDetails": null,
+      "runningBalance": {
+        "value": 100,
+        "currency": "EUR"
+      },
+      "referenceNumber": "TRANSFER-555001"
+    },
+    {
+      "type": "DEBIT",
+      "date": "2026-10-31T23:30:00.000Z",
+      "amount": {
+        "value": -3,
+        "currency": "EUR"
+      },
+      "totalFees": {
+        "value": 0,
+        "currency": "EUR"
+      },
+      "details": {
+        "type": "CARD",
+        "description": "Card transaction issued by Late Shop",
+        "merchant": {
+          "name": "Late Shop",
+          "firstLine": null,
+          "postCode": "SW1H 0TL",
+          "city": "TFL TRAVEL CH",
+          "state": "",
+          "country": "GB",
+          "category": "Transportation Suburban and Loca"
+        },
+        "category": "Transportation Suburban and Loca"
+      },
+      "exchangeDetails": null,
+      "runningBalance": {
+        "value": 100,
+        "currency": "EUR"
+      },
+      "referenceNumber": "CARD-249399"
+    },
+    {
+      "type": "DEBIT",
+      "date": "2026-09-30T22:30:00.000Z",
+      "amount": {
+        "value": -2.5,
+        "currency": "EUR"
+      },
+      "totalFees": {
+        "value": 0,
+        "currency": "EUR"
+      },
+      "details": {
+        "type": "CARD",
+        "description": "Card transaction issued by Cafe Central",
+        "merchant": {
+          "name": "Cafe Central",
+          "firstLine": null,
+          "postCode": "SW1H 0TL",
+          "city": "TFL TRAVEL CH",
+          "state": "",
+          "country": "GB",
+          "category": "Transportation Suburban and Loca"
+        },
+        "category": "Transportation Suburban and Loca"
+      },
+      "exchangeDetails": null,
+      "runningBalance": {
+        "value": 100,
+        "currency": "EUR"
+      },
+      "referenceNumber": "CARD-249100"
+    }
+  ],
+  "endOfStatementBalance": {
+    "value": 1234.56,
+    "currency": "EUR"
+  },
+  "query": {
+    "intervalStart": "2026-09-30T00:00:00.000Z",
+    "intervalEnd": "2026-11-01T23:59:59.999Z",
+    "currency": "EUR",
+    "accountId": 200001
+  }
+}
