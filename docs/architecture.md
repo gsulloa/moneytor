@@ -14,9 +14,12 @@ El cliente Drizzle (`src/db/index.ts`) es perezoso: `getDb()` falla con un mensa
 
 `vercel.json` fija `regions` para las funciones. **Debe coincidir con la región de Neon**:
 
+El usuario usa la app desde Europa: el proyecto de Neon debe crearse en `aws-eu-central-1` (Frankfurt) y las funciones de Vercel corren en `fra1`.
+
 | Neon | Vercel (`regions`) |
 |---|---|
-| `aws-sa-east-1` | `gru1` (valor actual) |
+| `aws-eu-central-1` (Frankfurt) | `fra1` (valor actual) |
+| `aws-sa-east-1` | `gru1` |
 | `aws-us-east-1` | `iad1` |
 
 Neon Auth solo funciona en regiones AWS y con front y back en el mismo dominio (sin dominios cruzados).
