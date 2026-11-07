@@ -1,6 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { budgetStartsOn, periodFor, todayInTimeZone } from "./periods.ts";
+import {
+  addDays,
+  budgetStartsOn,
+  customRange,
+  dayRange,
+  periodFor,
+  rangeDays,
+  rangeFor,
+  shiftPeriod,
+  todayInTimeZone,
+  yearRange,
+} from "./periods.ts";
 
 test("periodFor weekly: semana lunes a domingo", () => {
   const w = { start: "2026-11-02", end: "2026-11-08" };
@@ -34,4 +45,63 @@ test("budgetStartsOn: hoy salvo que se mire un periodo pasado", () => {
   assert.equal(budgetStartsOn(today, "2026-09-20", "weekly"), "2026-09-14"); // lunes
   assert.equal(budgetStartsOn(today, "2026-11-03", "monthly"), "2026-11-01"); // mismo mes, antes de hoy
   assert.equal(budgetStartsOn(today, "2026-11-03", "weekly"), "2026-11-02");
+});
+
+test("dayRange y yearRange", () => {
+  assert.deepEqual(dayRange("2026-11-07"), { start: "2026-11-07", end: "2026-11-07" });
+  assert.deepEqual(yearRange("2026-11-07"), { start: "2026-01-01", end: "2026-12-31" });
+  assert.equal(yearRange("2028-02-29").end, "2028-12-31");
+});
+
+test("rangeFor por tipo", () => {
+  assert.deepEqual(rangeFor("week", "2027-01-01"), { start: "2026-12-28", end: "2027-01-03" });
+  assert.deepEqual(rangeFor("week", "2026-11-08"), { start: "2026-11-02", end: "2026-11-08" });
+  assert.deepEqual(rangeFor("month", "2028-02-10"), { start: "2028-02-01", end: "2028-02-29" });
+  assert.deepEqual(rangeFor("day", "2026-11-07"), { start: "2026-11-07", end: "2026-11-07" });
+  assert.deepEqual(rangeFor("year", "2026-11-07"), { start: "2026-01-01", end: "2026-12-31" });
+});
+
+test("addDays cruza mes, año y bisiestos", () => {
+  assert.equal(addDays("2026-12-31", 1), "2027-01-01");
+  assert.equal(addDays("2028-03-01", -1), "2028-02-29");
+  assert.equal(addDays("2026-03-01", -1), "2026-02-28");
+});
+
+test("rangeDays incluye ambos extremos", () => {
+  assert.equal(rangeDays({ start: "2026-11-01", end: "2026-11-01" }), 1);
+  assert.equal(rangeDays({ start: "2028-01-01", end: "2028-12-31" }), 366);
+});
+
+test("customRange valida orden y máximo de días", () => {
+  assert.equal(customRange("2026-11-10", "2026-11-01"), null);
+  assert.deepEqual(customRange("2026-11-01", "2026-11-01"), { start: "2026-11-01", end: "2026-11-01" });
+  assert.deepEqual(customRange("2026-01-01", "2027-01-01"), { start: "2026-01-01", end: "2027-01-01" });
+  assert.equal(customRange("2026-01-01", "2027-01-02"), null);
+});
+
+test("shiftPeriod por tipo", () => {
+  assert.deepEqual(shiftPeriod(dayRange("2026-12-31"), "day", 1), dayRange("2027-01-01"));
+  assert.deepEqual(shiftPeriod(dayRange("2026-03-01"), "day", -1), dayRange("2026-02-28"));
+  const w = { start: "2026-12-28", end: "2027-01-03" };
+  assert.deepEqual(shiftPeriod(w, "week", 1), { start: "2027-01-04", end: "2027-01-10" });
+  assert.deepEqual(shiftPeriod(w, "week", -1), { start: "2026-12-21", end: "2026-12-27" });
+  assert.deepEqual(shiftPeriod({ start: "2026-01-01", end: "2026-01-31" }, "month", -1), {
+    start: "2025-12-01",
+    end: "2025-12-31",
+  });
+  assert.deepEqual(shiftPeriod({ start: "2026-12-01", end: "2026-12-31" }, "month", 1), {
+    start: "2027-01-01",
+    end: "2027-01-31",
+  });
+  assert.deepEqual(shiftPeriod({ start: "2028-01-01", end: "2028-01-31" }, "month", 1), {
+    start: "2028-02-01",
+    end: "2028-02-29",
+  });
+  assert.deepEqual(shiftPeriod({ start: "2026-01-01", end: "2026-12-31" }, "year", -1), {
+    start: "2025-01-01",
+    end: "2025-12-31",
+  });
+  const r = { start: "2026-11-01", end: "2026-11-10" };
+  assert.deepEqual(shiftPeriod(r, "range", 1), { start: "2026-11-11", end: "2026-11-20" });
+  assert.deepEqual(shiftPeriod(r, "range", -1), { start: "2026-10-22", end: "2026-10-31" });
 });

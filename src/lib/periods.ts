@@ -54,3 +54,76 @@ export function budgetStartsOn(today: string, referenceDate: string | null, peri
   const start = periodFor(referenceDate, period).start;
   return start < today ? start : today;
 }
+
+// --- MT-12: dashboard con día, semana, mes, año y rango ---
+
+export type PeriodKind = "day" | "week" | "month" | "year" | "range";
+export const PERIOD_KINDS: readonly PeriodKind[] = ["day", "week", "month", "year", "range"];
+export const MAX_RANGE_DAYS = 366;
+
+const MS_PER_DAY = 86400000;
+
+function utcMs(dateIso: string): number {
+  const [y, m, d] = dateIso.split("-").map(Number);
+  return Date.UTC(y, m - 1, d);
+}
+
+/** `dateIso` + `days` (puede ser negativo). Se asume fecha válida. */
+export function addDays(dateIso: string, days: number): string {
+  const [y, m, d] = dateIso.split("-").map(Number);
+  return toIso(new Date(Date.UTC(y, m - 1, d + days)));
+}
+
+/** Días del rango con ambos extremos incluidos (start == end → 1). */
+export function rangeDays(range: PeriodRange): number {
+  return Math.round((utcMs(range.end) - utcMs(range.start)) / MS_PER_DAY) + 1;
+}
+
+export function dayRange(dateIso: string): PeriodRange {
+  return { start: dateIso, end: dateIso };
+}
+
+export function yearRange(dateIso: string): PeriodRange {
+  const y = dateIso.slice(0, 4);
+  return { start: `${y}-01-01`, end: `${y}-12-31` };
+}
+
+export function rangeFor(kind: Exclude<PeriodKind, "range">, dateIso: string): PeriodRange {
+  switch (kind) {
+    case "day":
+      return dayRange(dateIso);
+    case "week":
+      return periodFor(dateIso, "weekly");
+    case "month":
+      return periodFor(dateIso, "monthly");
+    case "year":
+      return yearRange(dateIso);
+  }
+}
+
+/** Rango personalizado validado (se asumen fechas ISO válidas). null si start > end o supera MAX_RANGE_DAYS. */
+export function customRange(start: string, end: string): PeriodRange | null {
+  if (start > end) return null;
+  const range = { start, end };
+  if (rangeDays(range) > MAX_RANGE_DAYS) return null;
+  return range;
+}
+
+/** Periodo anterior (-1) o siguiente (+1) del mismo tipo. */
+export function shiftPeriod(range: PeriodRange, kind: PeriodKind, step: 1 | -1): PeriodRange {
+  const [y, m] = range.start.split("-").map(Number);
+  switch (kind) {
+    case "day":
+      return dayRange(addDays(range.start, step));
+    case "week":
+      return { start: addDays(range.start, 7 * step), end: addDays(range.end, 7 * step) };
+    case "month":
+      return periodFor(toIso(new Date(Date.UTC(y, m - 1 + step, 1))), "monthly");
+    case "year":
+      return yearRange(toIso(new Date(Date.UTC(y + step, 0, 1))));
+    case "range": {
+      const n = rangeDays(range);
+      return { start: addDays(range.start, n * step), end: addDays(range.end, n * step) };
+    }
+  }
+}
