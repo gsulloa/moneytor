@@ -29,7 +29,6 @@ import {
   CURRENCY_CODES,
   DEFAULT_CURRENCY,
   formatMinorForInput,
-  type CurrencyCode,
 } from "@/lib/money";
 
 type FieldErrors = Partial<Record<BudgetFormField, string>>;
@@ -38,11 +37,13 @@ export function BudgetFormDialog({
   budget,
   categories,
   defaultCurrency,
+  referenceDate,
   trigger,
 }: {
   budget?: BudgetListItem;
   categories?: BudgetCategoryOption[];
-  defaultCurrency?: CurrencyCode;
+  defaultCurrency?: string;
+  referenceDate?: string;
   trigger: React.ReactElement;
 }) {
   const uid = useId();
@@ -88,6 +89,9 @@ export function BudgetFormDialog({
         </DialogHeader>
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">
           {budget ? <input type="hidden" name="id" value={budget.id} /> : null}
+          {!budget && referenceDate ? (
+            <input type="hidden" name="referenceDate" value={referenceDate} />
+          ) : null}
 
           <div className="flex flex-col gap-1.5">
             {budget ? (

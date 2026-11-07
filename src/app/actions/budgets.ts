@@ -11,6 +11,7 @@ import {
   type BudgetFormField,
   type SaveBudgetResult,
 } from "@/lib/budgets";
+import { isoDateSchema } from "@/lib/transactions";
 import { parseMoneyInput } from "@/lib/money";
 import { requireUser } from "@/server/auth";
 import {
@@ -81,7 +82,10 @@ export async function saveBudgetAction(formData: FormData): Promise<SaveBudgetRe
     if (id) {
       res = await updateBudget(userId, id, { period, amountMinor, currency });
     } else {
-      res = await createBudget(userId, { categoryId, period, amountMinor, currency });
+      const rawRef = str("referenceDate");
+      const referenceDate =
+        rawRef !== "" && isoDateSchema.safeParse(rawRef).success ? rawRef : null;
+      res = await createBudget(userId, { categoryId, period, amountMinor, currency }, referenceDate);
     }
   } catch (err) {
     console.error(err);

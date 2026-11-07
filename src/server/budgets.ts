@@ -9,8 +9,7 @@ import {
   type BudgetPeriodValue,
   type BudgetUpdateInput,
 } from "../lib/budgets";
-import { isCurrencyCode } from "../lib/money";
-import { periodFor, todayInTimeZone, type PeriodRange } from "../lib/periods";
+import { budgetStartsOn, periodFor, todayInTimeZone, type PeriodRange } from "../lib/periods";
 import { UNIQUE_VIOLATION, pgErrorCode } from "./pg-errors";
 
 // tsc falla si el enum de la DB y la constante del cliente divergen.
@@ -98,7 +97,6 @@ export async function listBudgetsWithProgress(
   const rows = await listBudgetsQuery(userId, ranges);
   const items: BudgetListItem[] = [];
   for (const r of rows) {
-    if (!isCurrencyCode(r.currency)) continue; // moneda desconocida: formatMoney lanzaría
     const period = r.period as BudgetPeriodValue;
     items.push({
       id: r.id,
@@ -136,8 +134,9 @@ export function insertBudgetSql(userId: string, input: BudgetInput, startsOn: st
 export async function createBudget(
   userId: string,
   input: BudgetInput,
+  referenceDate: string | null = null,
 ): Promise<BudgetMutationResult> {
-  const startsOn = todayInTimeZone();
+  const startsOn = budgetStartsOn(todayInTimeZone(), referenceDate, input.period);
   let res;
   try {
     res = await getDb().execute(insertBudgetSql(userId, input, startsOn));

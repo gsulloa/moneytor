@@ -7,7 +7,7 @@ import {
   parseBudgetSearchParams,
   type BudgetCategoryOption,
 } from "@/lib/budgets";
-import { DEFAULT_CURRENCY } from "@/lib/money";
+import { DEFAULT_CURRENCY, isCurrencyCode } from "@/lib/money";
 import { APP_TIME_ZONE, todayInTimeZone } from "@/lib/periods";
 import { requireUser } from "@/server/auth";
 import { listBudgetsWithProgress } from "@/server/budgets";
@@ -32,7 +32,7 @@ export async function BudgetsSection({
   const categoryOptions: BudgetCategoryOption[] = categoryRows
     .filter((c) => c.kind === "expense" && c.archivedAt === null)
     .map(({ id, name, color, icon }) => ({ id, name, color, icon }));
-  const defaultCurrency = budgets[0]?.currency ?? DEFAULT_CURRENCY;
+  const defaultCurrency = budgets.map((b) => b.currency).find(isCurrencyCode) ?? DEFAULT_CURRENCY;
 
   return (
     <div className="flex flex-col gap-4">
@@ -48,6 +48,7 @@ export async function BudgetsSection({
           <BudgetFormDialog
             categories={categoryOptions}
             defaultCurrency={defaultCurrency}
+            referenceDate={referenceDate}
             trigger={
               <Button>
                 <Plus aria-hidden="true" /> Nuevo presupuesto
@@ -73,7 +74,8 @@ export async function BudgetsSection({
 
       {!isToday ? (
         <p className="text-sm text-muted-foreground">
-          Mostrando los periodos que incluyen el {formatShortDate(referenceDate)}.
+          Mostrando los periodos que incluyen el {formatShortDate(referenceDate)}. Los
+          presupuestos que crees aquí cuentan desde este periodo.
         </p>
       ) : null}
 
