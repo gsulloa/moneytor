@@ -45,6 +45,7 @@ export const transactionType = pgEnum("transaction_type", [
   "expense",
   "transfer",
 ]);
+export const transferDirection = pgEnum("transfer_direction", ["out", "in"]);
 export const budgetPeriod = pgEnum("budget_period", ["weekly", "monthly"]);
 
 export const accounts = pgTable(
@@ -99,17 +100,22 @@ export const transactions = pgTable(
     occurredAt: date("occurred_at", { mode: "string" }).notNull(),
     note: text("note"),
     transferGroupId: uuid("transfer_group_id"),
+    transferDirection: transferDirection("transfer_direction"),
     ...timestamps,
   },
   (t) => [
     check("transactions_amount_minor_positive", sql`${t.amountMinor} > 0`),
     check(
       "transactions_transfer_consistency",
-      sql`(${t.type} = 'transfer' and ${t.transferGroupId} is not null and ${t.categoryId} is null) or (${t.type} <> 'transfer' and ${t.transferGroupId} is null)`,
+      sql`(${t.type} = 'transfer' and ${t.transferGroupId} is not null and ${t.categoryId} is null and ${t.transferDirection} is not null) or (${t.type} <> 'transfer' and ${t.transferGroupId} is null and ${t.transferDirection} is null)`,
     ),
     index("transactions_user_occurred_at_idx").on(t.userId, t.occurredAt),
     index("transactions_user_account_idx").on(t.userId, t.accountId),
-    index("transactions_transfer_group_idx").on(t.transferGroupId),
+    // Máx. una salida y una entrada por grupo; la columna líder sirve para buscar el par.
+    uniqueIndex("transactions_transfer_group_direction_uq").on(
+      t.transferGroupId,
+      t.transferDirection,
+    ),
   ],
 );
 
@@ -152,3 +158,4 @@ export type AccountType = (typeof accountType.enumValues)[number];
 export type CategoryKind = (typeof categoryKind.enumValues)[number];
 export type TransactionType = (typeof transactionType.enumValues)[number];
 export type BudgetPeriod = (typeof budgetPeriod.enumValues)[number];
+export type TransferDirection = (typeof transferDirection.enumValues)[number];
