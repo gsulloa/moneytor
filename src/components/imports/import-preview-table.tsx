@@ -62,13 +62,14 @@ export function ImportPreviewTable({
               <TableHead>Cuenta(s)</TableHead>
               <TableHead>Categoría</TableHead>
               <TableHead className="text-right">Monto</TableHead>
-              <TableHead>Detalle</TableHead>
+              <TableHead>Nota</TableHead>
+              <TableHead>Validación</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {rows.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={8} className="text-center text-muted-foreground">
+                <TableCell colSpan={9} className="text-center text-muted-foreground">
                   No hay filas con error.
                 </TableCell>
               </TableRow>
@@ -88,6 +89,9 @@ export function ImportPreviewTable({
                     <TableCell>{d.toAccount ? `${d.account} → ${d.toAccount}` : d.account}</TableCell>
                     <TableCell>{d.category}</TableCell>
                     <TableCell className="text-right whitespace-nowrap tabular-nums">{d.amount}</TableCell>
+                    <TableCell className="max-w-48 truncate" title={d.note || undefined}>
+                      {d.note || <span className="text-muted-foreground">—</span>}
+                    </TableCell>
                     <TableCell className="min-w-56 whitespace-normal">
                       {r.messages.length > 0 ? (
                         <ul className="list-disc pl-4 text-xs">

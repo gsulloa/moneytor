@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   DEFAULT_IMPORT_OPTIONS,
+  NOTE_HEADER_ALIASES,
   buildImportLegs,
   buildImportPreview,
   cellToMinor,
@@ -28,7 +29,7 @@ import {
   type NormalizedRow,
   type RawImportRow,
 } from "./import.ts";
-import { buildTemplateCsv } from "./import-template.ts";
+import { IMPORT_COLUMN_DOCS, buildTemplateCsv } from "./import-template.ts";
 
 const accounts: ImportAccountRef[] = [
   { id: "a1", name: "Banco", currency: "CLP", archived: false },
@@ -315,6 +316,8 @@ test("fixtures", () => {
   assert.equal(norm.length, 3);
   for (const r of norm) assert.deepEqual(r.errors, []);
   assert.equal(norm[0].payload?.note, "Super; mercado");
+  assert.equal(norm[0].display.note, "Super; mercado");
+  assert.equal(norm[1].display.note, "");
 
   const errs = parseImportMatrix(parseCsv(fixture("import-errors.csv")));
   const out = errs.rows.map((r) => normalizeRawRow(r, accounts));
@@ -332,4 +335,81 @@ test("fixtures", () => {
   assert.equal(preview.counts.error, 5);
   assert.ok(preview.rows[4].messages[0].includes("es de ingreso, no de gasto"));
   assert.equal(preview.counts.toImport, 0);
+});
+
+test("encabezados: alias de nota", () => {
+  for (const alias of NOTE_HEADER_ALIASES) {
+    const variants = [
+      alias,
+      alias.toUpperCase(),
+      alias.normalize("NFD").replace(/\p{Diacritic}/gu, ""),
+    ];
+    for (const variant of variants) {
+      const p = parseImportMatrix([
+        ["Fecha", "Tipo", "Cuenta", "Monto", variant],
+        ["05-11-2026", "Gasto", "Banco", "1000", "Hola"],
+      ]);
+      assert.deepEqual(p.fileErrors, [], variant);
+      assert.deepEqual(p.ignoredColumns, [], variant);
+      assert.equal(p.rows[0].cells.note, "Hola", variant);
+    }
+  }
+  const p = parseImportMatrix([
+    ["Fecha", "Tipo", "Cuenta", "Cuenta destino", "Categoría", "Monto", "Monto destino", "Moneda", "Glosa"],
+    ["05-11-2026", "Gasto", "Banco", "Euros", "Comida", "1000", "2", "CLP", "Nota X"],
+  ]);
+  assert.deepEqual(p.fileErrors, []);
+  assert.deepEqual(p.ignoredColumns, []);
+  assert.equal(p.rows[0].cells.category, "Comida");
+  assert.equal(p.rows[0].cells.note, "Nota X");
+});
+
+test("encabezados: varias columnas de nota", () => {
+  const head = ["Fecha", "Tipo", "Cuenta", "Monto"];
+  const a = parseImportMatrix([
+    [...head, "Descripción", "Detalle"],
+    ["05-11-2026", "Gasto", "Banco", "1000", "Desc", "Det"],
+  ]);
+  assert.deepEqual(a.fileErrors, []);
+  assert.deepEqual(a.ignoredColumns, ["Detalle"]);
+  assert.equal(a.rows[0].cells.note, "Desc");
+
+  const b = parseImportMatrix([
+    [...head, "Glosa", "Nota"],
+    ["05-11-2026", "Gasto", "Banco", "1000", "G", "N"],
+  ]);
+  assert.deepEqual(b.fileErrors, []);
+  assert.deepEqual(b.ignoredColumns, ["Glosa"]);
+  assert.equal(b.rows[0].cells.note, "N");
+
+  const c = parseImportMatrix([
+    [...head, "Glosa", "GLOSA"],
+    ["05-11-2026", "Gasto", "Banco", "1000", "G", "H"],
+  ]);
+  assert.ok(c.fileErrors.includes("La columna «GLOSA» está repetida."));
+});
+
+test("display incluye la nota", () => {
+  const n = (cells: Record<string, CellValue>) => normalizeRawRow(raw(2, { ...base, ...cells }), accounts);
+  const ok = n({ note: "  Super  " });
+  assert.equal(ok.display.note, "Super");
+  assert.equal(ok.payload?.note, "Super");
+  assert.equal(n({}).display.note, "");
+  const bad = n({ account: "Nada", note: "Algo" });
+  assert.equal(bad.payload, null);
+  assert.equal(bad.display.note, "Algo");
+  const preview = buildImportPreview(
+    [ok],
+    { accounts, categories, today: TODAY },
+    DEFAULT_IMPORT_OPTIONS,
+    new Set(),
+    new Map(),
+  );
+  assert.equal(preview.rows[0].display.note, "Super");
+});
+
+test("plantilla documenta los alias de nota", () => {
+  const doc = IMPORT_COLUMN_DOCS.find((d) => d.column === "Nota");
+  assert.ok(doc);
+  for (const alias of NOTE_HEADER_ALIASES) assert.ok(doc.rules.includes(alias), alias);
 });
