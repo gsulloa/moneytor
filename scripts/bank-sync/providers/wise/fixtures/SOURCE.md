@@ -9,3 +9,11 @@
 - Para la corrida manual contra un servidor local de fixtures:
   `WISE_MOCK_SCA=1 WISE_MOCK_PUBLIC_KEY=/ruta/public.pem pnpm exec tsx scripts/bank-sync/providers/wise/mock-server.ts`
   y luego `WISE_API_BASE_URL=http://127.0.0.1:4010 WISE_API_TOKEN=test-token-123456 pnpm bank-sync wise ...`.
+
+## Modo navegador (`fixtures/web/`)
+
+- `activities-2026-10.json` y `balances.json` se armaron a mano con la forma observada en la
+  inspección real de wise.com del 2026-11-07 (`POST /gateway/v1/profiles/{id}/activities/list/` y
+  `GET /gateway/v4/profiles/{id}/balances`). Todos los valores, ids y nombres son ficticios.
+- Para regenerarlos con datos reales: `pnpm bank-sync wise --email … --headful --capture .bank-sync/captures`,
+  revisa y anonimiza los archivos de `.bank-sync/captures/` antes de copiarlos aquí.
