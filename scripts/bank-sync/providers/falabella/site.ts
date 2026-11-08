@@ -25,6 +25,7 @@ import {
   productFromText,
 } from "./parse.ts";
 import type { CcRowRaw, CmrTableRaw, SelectOption } from "./parse.ts";
+import { createOverlayPage, dismissOverlaysWith } from "./overlay.ts";
 import { FALABELLA } from "./selectors.ts";
 
 export interface FalabellaSite {
@@ -112,6 +113,10 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
 
   const getPage = async (): Promise<Page> => (await ctx.browser()).page;
 
+  async function dismissOverlays(): Promise<void> {
+    await dismissOverlaysWith(createOverlayPage(await getPage()), { log: ctx.log });
+  }
+
   async function isLoggedIn(): Promise<boolean> {
     try {
       const page = await getPage();
@@ -152,6 +157,7 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
         "El home de Banco Falabella no mostró los productos. Corre con --headful --capture.",
       );
     }
+    await dismissOverlays();
   }
 
   async function clickProduct(ref: string): Promise<void> {
@@ -165,7 +171,14 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
       if (productFromText(text)?.account.ref === ref) {
         assertSafeToClick(text);
         await ctx.humanPause();
-        await link.click();
+        await dismissOverlays();
+        try {
+          await link.click({ timeout: T.element });
+        } catch {
+          // Un popup pudo aparecer entre medio: se cierra y se reintenta una sola vez.
+          await dismissOverlays();
+          await link.click({ timeout: T.element });
+        }
         return;
       }
     }
@@ -175,7 +188,7 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
     );
   }
 
-  async function login(input: { rut: string; password: string }): Promise<void> {
+  async function loginInner(input: { rut: string; password: string }): Promise<void> {
     const page = await getPage();
     const resp = await page.goto(FALABELLA.urls.home, {
       waitUntil: "domcontentloaded",
@@ -295,12 +308,18 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
     );
   }
 
+  async function login(input: { rut: string; password: string }): Promise<void> {
+    await loginInner(input);
+    await dismissOverlays();
+  }
+
   return {
     login,
 
     async productLinkTexts() {
       const page = await getPage();
       if (!(await isLoggedIn())) await goHome();
+      await dismissOverlays();
       const more = page
         .getByRole("button", { name: FALABELLA.home.moreProductsName })
         .or(page.getByRole("link", { name: FALABELLA.home.moreProductsName }))
@@ -308,8 +327,14 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
       if (await more.isVisible({ timeout: 2_000 }).catch(() => false)) {
         const text = (await more.textContent()) ?? "Mostrar otros productos";
         assertSafeToClick(text);
-        await more.click();
-        await ctx.humanPause();
+        try {
+          await more.click({ timeout: T.optionalClick });
+          await ctx.humanPause();
+        } catch {
+          ctx.log.warn(
+            "Banco Falabella: no se pudo abrir «Mostrar otros productos»; se sigue con los productos visibles. Si falta una cuenta o tarjeta, corre con --headful.",
+          );
+        }
       }
       return evalJson(page, PRODUCT_LINK_TEXTS, stringsSchema, "links de producto");
     },
@@ -333,6 +358,7 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
       const page = await getPage();
       if (!ccFrame) throw new BankSyncError("provider", "La cuenta corriente no está abierta.");
       await ctx.humanPause();
+      await dismissOverlays();
       await Promise.all([
         page
           .waitForResponse((r) => FALABELLA.responses.ccPeriod.test(r.url()), {
@@ -370,6 +396,7 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
         );
       }
       await ctx.humanPause(300, 900);
+      await dismissOverlays();
       await page.locator(FALABELLA.cmr.lastMovementsLabelCss).click({ timeout: T.element });
       await page.waitForTimeout(T.afterResponse);
       return (await evalJson(page, CMR_TABLES, cmrTablesSchema, "tablas de la CMR")) ?? [];
@@ -378,6 +405,7 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
     async cmrBillingOptions() {
       const page = await getPage();
       await ctx.humanPause();
+      await dismissOverlays();
       await page.locator(FALABELLA.cmr.invoicedLabelCss).click({ timeout: T.element });
       const found = await poll(
         page,
@@ -406,6 +434,7 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
       const current = selects?.find((x) => x.index === billingSelectIndex)?.selected;
       if (current !== billing) {
         await ctx.humanPause();
+        await dismissOverlays();
         await Promise.all([
           page
             .waitForResponse((r) => FALABELLA.responses.cmrMovements.test(r.url()), {
