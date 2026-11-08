@@ -113,6 +113,15 @@ test("si clickCloseButton lanza se trata como no encontrado", async () => {
   assert.deepEqual(r.steps, ["backdrop"]);
 });
 
+test("cierra con el botón sin tocar backdrop ni Escape (contenedor sin caja propia)", async () => {
+  // El adaptador ya no exige visibilidad del contenedor; la decisión depende solo del botón.
+  const { page, state } = makeFake({ hasClose: true, hidesOn: "close" });
+  const { log } = makeLog();
+  const r = await dismissOverlaysWith(page, { log, ...OPTS });
+  assert.deepEqual(r, { status: "dismissed", steps: ["close"] });
+  assert.deepEqual(state.calls, ["close"]);
+});
+
 test("si se va solo durante la espera queda dismissed", async () => {
   const { page } = makeFake({ hasClose: true, hidesOn: "self" });
   const { log } = makeLog();

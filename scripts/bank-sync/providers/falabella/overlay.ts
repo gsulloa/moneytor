@@ -100,7 +100,8 @@ export function createOverlayPage(page: Page): OverlayPage {
     async clickCloseButton() {
       for (const css of O.hostCss) {
         const container = page.locator(css).first();
-        if (!(await visibleOf(container))) continue;
+        // No exigir visibilidad del contenedor: puede ser inline sin caja propia (hijos
+        // `position:fixed`). Se exige solo al botón de cierre.
         const candidates = [
           container.getByRole("button", { name: O.closeName }),
           ...O.closeCss.map((c) => container.locator(c)),
