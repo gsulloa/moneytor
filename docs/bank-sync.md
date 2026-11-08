@@ -331,20 +331,93 @@ de usar `--commit`.
 ## Wise
 
 <!-- sección de BS-4 -->
-Usa la **API oficial de Wise** con un token personal, sin navegador ni scraping. Baja los
-balances multimoneda y sus extractos.
+Tiene dos modos. El **modo navegador** (`--mode browser`, por defecto) lee los movimientos desde
+wise.com con una sesión que inicias tú. El **modo API** (`--mode api`) usa la API oficial con un
+token personal.
+
+El navegador es el modo por defecto porque la documentación de Wise indica que un token personal
+no puede leer extractos en perfiles de la UE o el Reino Unido. El modo API queda para perfiles de
+EE. UU., Canadá, Australia, Nueva Zelanda, Singapur y Malasia.
+
+### Modo navegador (por defecto)
+
+No hay credenciales por parámetro: el login es la sesión del navegador. Wise inicia sesión con
+Google, passkey o contraseña más OTP, y el script no automatiza nada de eso: tú inicias sesión a
+mano en la ventana de Chromium.
+
+**Primera corrida:**
 
 ```bash
-pnpm bank-sync wise --email tu@email.com [--private-key ~/.wise/private.pem] [--profile personal|business]
+pnpm exec playwright install chromium   # una sola vez
+pnpm bank-sync wise --email tu@email.com --headful --save-session --link --capture .bank-sync/captures
+```
+
+Se abre Chromium; inicias sesión en Wise y el script sigue solo al llegar a tu inicio (espera hasta
+5 minutos). Con `--link` enlazas `Wise EUR`, `Wise CLP`, etc. a tus cuentas. Es un ensayo (dry-run):
+revisa la tabla y las capturas.
+
+**Siguientes corridas:**
+
+```bash
+pnpm bank-sync wise --email tu@email.com
+```
+
+Corre headless y reutiliza `.bank-sync/sessions/wise.json`. Si la sesión expiró, el script pide
+repetir con `--headful --save-session`. Después de revisar la tabla, agrega `--commit`.
+
+**Cómo se leen los datos:** el script hace `page.goto` a
+`wise.com/all-transactions?from=…&to=…` por ventana mensual (si una ventana llega a 50 actividades
+se parte en semanas y luego en días) y captura la respuesta que la propia página recibe de
+`activities/list`, sin leer ni guardar tokens. Las cuentas salen de los balances `STANDARD` de
+`v4/balances`; si esa respuesta no llega, se usan las monedas de los movimientos y aparece un aviso.
+
+**Qué se importa y decisiones:**
+
+- Una cuenta por balance `STANDARD` con la misma referencia que el modo API (`wise:<perfil>:<moneda>`).
+  Los jars (`SAVINGS`) quedan fuera: sus movimientos aparecen en el balance de la misma moneda.
+- La fecha se toma de `finishedOn` (o `visibleOn`) según `APP_TIME_ZONE`. Se pide un día de margen a
+  cada lado y lo que cae fuera del rango se descarta.
+- Estados: los cancelados no se importan; los pendientes solo con `--include-pending`.
+- **Conversiones** entre balances propios: una transferencia entre monedas, con el mismo id en las
+  dos patas.
+- **Transferencias EUR a Chile**: un solo egreso en EUR con la glosa
+  `TRANSFERENCIA WISE A <NOMBRE> - <monto CLP> CLP`. Empareja con el abono de Banco de Chile creado por
+  bank-sync (el monto a comparar del lado chileno es el que va en la glosa); si ese abono fue manual o
+  vino de Excel, queda en `review`.
+- Cambiar de modo después de haber importado con el otro puede **duplicar** movimientos, porque los
+  ids externos son distintos.
+
+**Privacidad:** no se leen tokens ni headers. Las capturas reemplazan el nombre de la contraparte
+(`title`) y quitan `note` y adjuntos. La sesión queda en un archivo con permisos 0600 dentro de
+`.bank-sync/`.
+
+**Errores frecuentes:**
+
+- **"Wise necesita que inicies sesión a mano"**: falta `--headful`.
+- **Espera agotada** al iniciar sesión: vuelve a correr y completa el login antes de 5 minutos.
+- **Sesión expirada (401)**: repite con `--headful --save-session`.
+- **"no devolvió movimientos"**: puede haber cambiado la página; corre con `--headful --capture` y
+  comparte la captura sanitizada.
+- **Aviso de tope de 50**: la ventana se parte sola; si un día solo ya llega a 50, pueden faltar
+  movimientos de ese día.
+
+### Modo API (`--mode api`)
+
+Usa la **API oficial de Wise** con un token personal, sin navegador ni scraping. Baja los
+balances multimoneda y sus extractos. El token se pide oculto solo en este modo.
+
+```bash
+pnpm bank-sync wise --mode api --email tu@email.com [--private-key ~/.wise/private.pem] [--profile personal|business]
 ```
 
 | Parámetro | Variable | Descripción |
 |---|---|---|
-| `--token` | `WISE_API_TOKEN` | Token de API (secreto; se pide oculto si falta). |
-| `--private-key` | `WISE_PRIVATE_KEY_PATH` | Clave privada RSA (PEM) para firmar la SCA. |
-| `--profile` | `WISE_PROFILE` | `personal` (por defecto) o `business`. |
+| `--mode` | `WISE_MODE` | `browser` (por defecto) o `api`. |
+| `--token` | `WISE_API_TOKEN` | Solo `--mode api`. Token de API (secreto; se pide oculto si falta). |
+| `--private-key` | `WISE_PRIVATE_KEY_PATH` | Solo `--mode api`. Clave privada RSA (PEM) para firmar la SCA. |
+| `--profile` | `WISE_PROFILE` | Solo `--mode api`. `personal` (por defecto) o `business`. |
 
-### Crear el token
+#### Crear el token
 
 En Wise: "Tu cuenta → Conectar y administrar apps → Tokens de API" (ruta de la documentación
 actual para cuentas business; en cuentas personales puede variar), con permiso de **solo lectura**
@@ -356,7 +429,7 @@ extractos salvo en cuentas de EE. UU., Canadá, Australia, Nueva Zelanda, Singap
 pasa (HTTP 403 sin SCA), el script lo explica y **no escribe nada**; la alternativa es exportar el
 extracto desde Wise e importarlo en `/movimientos/importar`.
 
-### SCA (perfiles UE/UK y otros fuera de esa lista)
+#### SCA (perfiles UE/UK y otros fuera de esa lista)
 
 Para leer el extracto, Wise pide autenticación reforzada. Genera un par de claves **fuera del repo**
 (el repo ignora `*.pem`):
@@ -371,14 +444,14 @@ puede variar) y pasa `--private-key ~/.wise/private.pem`. Flujo: Wise responde 4
 un solo uso, el script lo firma (RSA PKCS#1 v1.5 + SHA-256, base64) y reintenta la misma petición.
 Wise lo exige como máximo cada 90 días, así que a veces no aparece.
 
-### Qué se importa
+#### Qué se importa
 
 - Un `ExternalAccount` por balance `STANDARD`: `wise:<perfil>:<moneda>`, tipo billetera. Los jars
   (`SAVINGS`) quedan fuera. Los ids de perfil con 9 o más dígitos los rechazaría el core.
 - Movimientos registrados del extracto `COMPACT`, con la fecha local según `APP_TIME_ZONE` y montos
   exactos según los decimales de cada moneda. Los movimientos de monto 0 se omiten.
 
-### Decisiones
+#### Decisiones
 
 - **Comisiones** incluidas en el monto (lo que salió del balance) y detalladas en la glosa.
 - **Conversiones** entre balances propios: una sola transferencia entre monedas (las dos patas
@@ -390,18 +463,18 @@ Wise lo exige como máximo cada 90 días, así que a veces no aparece.
   y el tipo de cambio en la glosa.
 - **Reembolsos** con id propio (`<ref>:REFUND:<fecha>`).
 
-### Primera corrida real
+#### Primera corrida real
 
 ```bash
 export WISE_API_TOKEN=…   # o deja que el script lo pida
-pnpm bank-sync wise --email tu@email.com --link
-pnpm bank-sync wise --email tu@email.com --private-key ~/.wise/private.pem --capture .bank-sync/captures
+pnpm bank-sync wise --mode api --email tu@email.com --link
+pnpm bank-sync wise --mode api --email tu@email.com --private-key ~/.wise/private.pem --capture .bank-sync/captures
 ```
 
 Revisa la tabla (dry-run). Si algo se ve mal, comparte las capturas sanitizadas para ajustar el
 parser. Recién después usa `--commit`.
 
-### Errores frecuentes
+#### Errores frecuentes
 
 - **401**: token vencido o copiado incompleto.
 - **403 con SCA y sin clave**: el script imprime los comandos `openssl` y no escribe nada.
