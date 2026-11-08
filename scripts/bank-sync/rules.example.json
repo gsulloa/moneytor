@@ -1,9 +1,9 @@
 {
   "rules": [
-    { "pattern": "UBER|CABIFY|DIDI|RED MOVILIDAD", "category": "Transporte" },
-    { "pattern": "JUMBO|LIDER|UNIMARC|SANTA ISABEL|TOTTUS", "category": "Comida" },
-    { "pattern": "FARMACIA|CRUZ VERDE|SALCOBRAND|AHUMADA", "category": "Salud" },
-    { "pattern": "NETFLIX|SPOTIFY|CINE|HOYTS", "category": "Ocio" },
+    { "pattern": "UBER EATS|RAPPI|PEDIDOSYA|SUSHI|JUMBO|LIDER|UNIMARC|TOTTUS|SANTA ISABEL", "category": "Comida" },
+    { "pattern": "UBER TRIP|CABIFY|\\bDIDI\\b|COSTANERA|AUTOPISTA|\\bTAG\\b|COPEC|SHELL|PETROBRAS|RED MOVILIDAD", "category": "Transporte" },
+    { "pattern": "NETFLIX|SPOTIFY|YOUTUBE|GOOGLE PLAY|APPLE\\.COM|ITUNES|CINE|HOYTS", "category": "Ocio" },
+    { "pattern": "FARMACIA|CRUZ VERDE|SALCOBRAND|AHUMADA|CLINICA", "category": "Salud" },
     { "pattern": "REMUNERACION|SUELDO", "category": "Sueldo", "kind": "income" }
   ]
 }
