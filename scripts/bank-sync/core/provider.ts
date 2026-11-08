@@ -38,6 +38,8 @@ export type ExternalMovement = {
    * Evidencia fuerte para emparejar transferencias. Nunca se persiste.
    */
   counterAmount?: { amountMinor: bigint; currency: string };
+  /** Si viene, el motor manda el movimiento a `review` con este motivo (tras validar y descartar existentes). Nunca se persiste. */
+  reviewReason?: string;
   raw?: unknown; // solo para --capture; nunca se persiste
 };
 export type Credentials = Readonly<Record<string, string | undefined>>;
@@ -85,6 +87,11 @@ export type ProviderContext = {
     pollMs?: number;
   }): Promise<void>;
 };
+export type ProviderNote = {
+  date: string | null; // YYYY-MM-DD o null
+  summary: string; // montos y tipo, sin nombres. P. ej. "1.800,00 EUR (2.160.000 CLP) · TRANSFER"
+  reason: string; // motivo en español
+};
 export interface BankProvider {
   readonly id: ProviderId;
   readonly label: string; // "Banco Falabella"
@@ -97,5 +104,7 @@ export interface BankProvider {
     account: ExternalAccount,
     range: DateRange,
   ): Promise<ExternalMovement[]>;
+  /** Actividades que el proveedor no importó o mandó a revisión, para listarlas en el resumen */
+  notes?(): readonly ProviderNote[];
 }
 export type ProviderFactory = () => BankProvider;

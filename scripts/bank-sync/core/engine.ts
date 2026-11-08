@@ -1,7 +1,7 @@
 // Motor de decisión de bank-sync. Puro y determinista: no toca la base ni el banco.
 // Precedencia por movimiento (la primera regla que aplica decide):
 //   0 validación → review · 1 pendiente → skip:pending · 2 cuota > 1 → skip:installment ·
-//   3 ya existe → skip:existing · 4 calza con uno sin enlazar → link:existing ·
+//   3 ya existe → skip:existing · 3b marcado por el proveedor (reviewReason) → review · 4 calza con uno sin enlazar → link:existing ·
 //   5 transferencia dentro del lote (explícita → monto exacto o monto exacto entre monedas informado
 //     (counterAmount) → entre monedas con tasa en banda; 1 a 1) → transfer ·
 //   6 contraparte suelta en la base (monto exacto o counterAmount exacto, luego entre monedas con tasa en banda)
@@ -264,6 +264,10 @@ export function planSync(input: PlanInput): SyncPlan {
       continue;
     }
     seen.add(key);
+    if (typeof m.reviewReason === "string" && m.reviewReason.trim() !== "") {
+      review(m.reviewReason.trim());
+      continue;
+    }
     pending.push(entry);
   }
 

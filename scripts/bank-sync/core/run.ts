@@ -29,6 +29,7 @@ import type {
 } from "./provider.ts";
 import {
   renderPlanTable,
+  renderProviderNotes,
   renderReviews,
   renderSummary,
   renderUncategorizedHint,
@@ -317,6 +318,7 @@ export async function runSync(
     const mask = (s: string) => redactor.text(s);
     out(renderPlanTable(plan, mask));
     out(renderReviews(plan, mask));
+    out(renderProviderNotes(provider.label, provider.notes?.() ?? [], mask));
     out(renderSummary(plan.counts, false));
     const uncategorized = plan.creates.filter((c) => c.category.via === "respaldo").length;
     out(renderUncategorizedHint(uncategorized, { hasRules, committed: false }));

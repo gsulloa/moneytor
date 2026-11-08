@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { planSync } from "./engine.ts";
 import type { LinkedAccount } from "./engine.ts";
-import { renderPlanTable, renderSummary, renderUncategorizedHint, renderUnlinked } from "./render.ts";
+import { renderPlanTable, renderProviderNotes, renderSummary, renderUncategorizedHint, renderUnlinked } from "./render.ts";
 import { createRedactor } from "./sanitize.ts";
 
 const A: LinkedAccount = {
@@ -82,4 +82,20 @@ test("renderUnlinked sin sugerida explica el criterio", () => {
     },
   ]);
   assert.match(out, /mismo tipo y moneda/);
+});
+
+test("renderProviderNotes lista fecha, resumen y motivo con el mask", () => {
+  const mask = (s: string) => s.replace("Santander", "[x]");
+  const out = renderProviderNotes(
+    "Wise",
+    [
+      { date: "2025-07-10", summary: "1.800,00 EUR (2.160.000 CLP) · TRANSFER", reason: "sin detalle de Wise" },
+      { date: null, summary: "algo Santander", reason: "monto cero" },
+    ],
+    mask,
+  );
+  assert.ok(out.startsWith("Wise: actividades que no se importaron automáticamente (no se escribió nada por ellas):"));
+  assert.ok(out.includes("10-07-2025"));
+  assert.ok(out.includes("sin fecha · algo [x]: monto cero"));
+  assert.equal(renderProviderNotes("Wise", []), "");
 });

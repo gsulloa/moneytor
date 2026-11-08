@@ -4,7 +4,7 @@ import { formatIsoDmy } from "../../../src/lib/import.ts";
 import { formatMoney } from "../../../src/lib/money.ts";
 import { UNCATEGORIZED_CATEGORY_NAME } from "./categorize.ts";
 import type { SyncAction, SyncCounts, SyncPlan } from "./engine.ts";
-import type { ExternalAccount } from "./provider.ts";
+import type { ExternalAccount, ProviderNote } from "./provider.ts";
 
 const GLOSA_MAX = 38;
 
@@ -111,6 +111,21 @@ export function renderReviews(plan: SyncPlan, mask: Mask = identity): string {
     return `  - ${r.date} · ${r.account} · ${r.amount} · ${r.glosa}: ${r.detail}`;
   });
   return ["En revisión (no se escribió nada):", ...lines].join("\n");
+}
+
+export function renderProviderNotes(
+  label: string,
+  notes: readonly ProviderNote[],
+  mask: Mask = identity,
+): string {
+  if (notes.length === 0) return "";
+  const lines = notes.map(
+    (n) => `  - ${n.date ? formatIsoDmy(n.date) : "sin fecha"} · ${mask(n.summary)}: ${mask(n.reason)}`,
+  );
+  return [
+    `${label}: actividades que no se importaron automáticamente (no se escribió nada por ellas):`,
+    ...lines,
+  ].join("\n");
 }
 
 export function renderUnlinked(
