@@ -88,7 +88,7 @@ async function runFlow() {
   const { fetchImpl, stats } = makeFetch();
   const p = provider(fetchImpl);
   const c = makeCtx();
-  await p.login(c.ctx, { token: TOKEN, privateKey: keyPath, profile: undefined });
+  await p.login(c.ctx, { mode: "api", token: TOKEN, privateKey: keyPath, profile: undefined });
   const accounts = await p.listAccounts(c.ctx);
   const moves = new Map<string, ExternalMovement[]>();
   for (const a of accounts.filter((x) => ["EUR", "CLP", "USD"].includes(x.currency))) {
@@ -215,7 +215,7 @@ test("sin clave y con SCA falla con instrucciones", async () => {
   const { fetchImpl } = makeFetch();
   const p = provider(fetchImpl);
   const c = makeCtx();
-  await p.login(c.ctx, { token: TOKEN, privateKey: undefined, profile: undefined });
+  await p.login(c.ctx, { mode: "api", token: TOKEN, privateKey: undefined, profile: undefined });
   const eur = (await p.listAccounts(c.ctx)).find((a) => a.currency === "EUR") as ExternalAccount;
   await assert.rejects(
     () => p.fetchMovements(c.ctx, eur, RANGE),
@@ -240,7 +240,7 @@ test("WISE_API_BASE_URL remota se rechaza sin llamar a fetch", async () => {
   const { fetchImpl, stats } = makeFetch();
   const p = provider(fetchImpl, { WISE_API_BASE_URL: "https://evil.example.com" });
   await assert.rejects(
-    () => p.login(makeCtx().ctx, { token: TOKEN }),
+    () => p.login(makeCtx().ctx, { mode: "api", token: TOKEN }),
     (e) => e instanceof BankSyncError && e.code === "config",
   );
   assert.equal(stats.total, 0);
@@ -250,7 +250,52 @@ test("--private-key inexistente es config", async () => {
   const { fetchImpl } = makeFetch();
   const p = provider(fetchImpl);
   await assert.rejects(
-    () => p.login(makeCtx().ctx, { token: TOKEN, privateKey: join(dir, "no-existe.pem") }),
+    () => p.login(makeCtx().ctx, { mode: "api", token: TOKEN, privateKey: join(dir, "no-existe.pem") }),
     (e) => e instanceof BankSyncError && e.code === "config",
   );
+});
+
+test("expone --mode y el token ya no es obligatorio", () => {
+  const p = provider(makeFetch().fetchImpl);
+  assert.ok(p.params.some((x) => x.flag === "--mode"));
+  const token = p.params.find((x) => x.flag === "--token");
+  assert.ok(token);
+  assert.equal(token.required, false);
+  assert.equal(token.secret, true);
+  assert.equal(token.prompt, undefined);
+});
+
+test("--mode api sin token y sin TTY es config", async () => {
+  const p = createWiseProvider({ fetchImpl: makeFetch().fetchImpl, env: {}, isTty: false });
+  await assert.rejects(
+    () => p.login(makeCtx().ctx, { mode: "api" }),
+    (e) => e instanceof BankSyncError && e.code === "config" && e.message.includes("--mode api"),
+  );
+});
+
+test("--mode api sin token y con TTY lo pide oculto", async () => {
+  const p = createWiseProvider({
+    fetchImpl: makeFetch().fetchImpl,
+    env: {},
+    now: () => NOW,
+    sleep: async () => {},
+    isTty: true,
+    promptToken: async () => TOKEN,
+  });
+  const c = makeCtx();
+  await p.login(c.ctx, { mode: "api" });
+  assert.ok(c.redacted.includes(TOKEN));
+});
+
+test("--mode inválido es config", async () => {
+  const p = provider(makeFetch().fetchImpl);
+  await assert.rejects(
+    () => p.login(makeCtx().ctx, { mode: "nope" }),
+    (e) => e instanceof BankSyncError && e.code === "config",
+  );
+});
+
+test("el modo por defecto es navegador", async () => {
+  const p = provider(makeFetch().fetchImpl);
+  await assert.rejects(() => p.login(makeCtx().ctx, {}), /sin navegador/);
 });

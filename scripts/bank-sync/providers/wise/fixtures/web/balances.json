@@ -1,0 +1,26 @@
+[
+  {
+    "id": 1001,
+    "currency": "EUR",
+    "type": "STANDARD",
+    "name": null
+  },
+  {
+    "id": 1002,
+    "currency": "EUR",
+    "type": "SAVINGS",
+    "name": "Bote"
+  },
+  {
+    "id": 1003,
+    "currency": "CLP",
+    "type": "STANDARD",
+    "name": null
+  },
+  {
+    "id": 1004,
+    "currency": "JPY",
+    "type": "STANDARD",
+    "name": null
+  }
+]

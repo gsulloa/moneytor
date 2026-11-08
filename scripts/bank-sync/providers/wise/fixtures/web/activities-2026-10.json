@@ -1,0 +1,222 @@
+[
+  {
+    "id": "QUNUSVZJVFkx",
+    "type": "TRANSFER",
+    "resource": {
+      "type": "TRANSFER",
+      "id": 9000001
+    },
+    "thumbnail": "icon://out",
+    "title": "<strong>Titular Ficticio</strong>",
+    "description": "Enviado",
+    "primaryAmount": "<sensitive>1.234,56</sensitive> EUR",
+    "secondaryAmount": "<sensitive>1.300.000</sensitive> CLP",
+    "status": "COMPLETED",
+    "finishedOn": "2026-10-10T10:00:00.000Z",
+    "visibleOn": "2026-10-10T10:00:00.000Z",
+    "category": "GENERAL",
+    "isHidden": false,
+    "note": null,
+    "attachments": []
+  },
+  {
+    "id": "QUNUSVZJVFky",
+    "type": "TRANSFER",
+    "resource": {
+      "type": "TRANSFER",
+      "id": 9000002
+    },
+    "thumbnail": null,
+    "title": "<strong>Persona Ejemplo</strong>",
+    "description": "Recibido",
+    "primaryAmount": "+ <sensitive>50,00</sensitive> EUR",
+    "secondaryAmount": null,
+    "status": "COMPLETED",
+    "finishedOn": "2026-10-12T09:00:00.000Z",
+    "visibleOn": "2026-10-12T09:00:00.000Z",
+    "category": "GENERAL",
+    "isHidden": false,
+    "note": null,
+    "attachments": []
+  },
+  {
+    "id": "QUNUSVZJVFkz",
+    "type": "CARD_TRANSACTION",
+    "resource": {
+      "type": "CARD_TRANSACTION",
+      "id": 9000003
+    },
+    "thumbnail": "https://example.invalid/logo.png",
+    "title": "<strong>Comercio &amp; Cía</strong>",
+    "description": "Gastado",
+    "primaryAmount": "<sensitive>12,30</sensitive> EUR",
+    "secondaryAmount": null,
+    "status": "COMPLETED",
+    "finishedOn": "2026-10-14T18:00:00.000Z",
+    "visibleOn": "2026-10-14T18:00:00.000Z",
+    "category": "GENERAL",
+    "isHidden": false,
+    "note": null,
+    "attachments": []
+  },
+  {
+    "id": "QUNUSVZJVFk0",
+    "type": "BALANCE_DEPOSIT",
+    "resource": {
+      "type": "BALANCE_DEPOSIT",
+      "id": 9000004
+    },
+    "thumbnail": "icon://in",
+    "title": "<strong>Persona Ejemplo</strong>",
+    "description": "Añadido",
+    "primaryAmount": "<sensitive>500,00</sensitive> EUR",
+    "secondaryAmount": null,
+    "status": "COMPLETED",
+    "finishedOn": "2026-10-02T08:00:00.000Z",
+    "visibleOn": "2026-10-02T08:00:00.000Z",
+    "category": "GENERAL",
+    "isHidden": false,
+    "note": null,
+    "attachments": []
+  },
+  {
+    "id": "QUNUSVZJVFk1",
+    "type": "CONVERSION",
+    "resource": {
+      "type": "CONVERSION",
+      "id": 9000005
+    },
+    "thumbnail": null,
+    "title": "<strong>EUR a CLP</strong>",
+    "description": "Convertido",
+    "primaryAmount": "<sensitive>100,00</sensitive> EUR",
+    "secondaryAmount": "<sensitive>105.000</sensitive> CLP",
+    "status": "COMPLETED",
+    "finishedOn": "2026-10-20T12:00:00.000Z",
+    "visibleOn": "2026-10-20T12:00:00.000Z",
+    "category": "GENERAL",
+    "isHidden": false,
+    "note": null,
+    "attachments": []
+  },
+  {
+    "id": "QUNUSVZJVFk2",
+    "type": "TRANSFER",
+    "resource": {
+      "type": "TRANSFER",
+      "id": 9000006
+    },
+    "thumbnail": "icon://out",
+    "title": "<strong>Persona Ejemplo</strong>",
+    "description": "Enviado",
+    "primaryAmount": "<sensitive>9,99</sensitive> EUR",
+    "secondaryAmount": null,
+    "status": "CANCELLED",
+    "finishedOn": "2026-10-15T12:00:00.000Z",
+    "visibleOn": "2026-10-15T12:00:00.000Z",
+    "category": "GENERAL",
+    "isHidden": false,
+    "note": null,
+    "attachments": []
+  },
+  {
+    "id": "QUNUSVZJVFk3",
+    "type": "TRANSFER",
+    "resource": {
+      "type": "TRANSFER",
+      "id": 9000007
+    },
+    "thumbnail": "icon://out",
+    "title": "<strong>Persona Ejemplo</strong>",
+    "description": "Enviado",
+    "primaryAmount": "<sensitive>20,00</sensitive> EUR",
+    "secondaryAmount": null,
+    "status": "IN_PROGRESS",
+    "finishedOn": null,
+    "visibleOn": "2026-10-25T12:00:00.000Z",
+    "category": "GENERAL",
+    "isHidden": false,
+    "note": null,
+    "attachments": []
+  },
+  {
+    "id": "QUNUSVZJVFk4",
+    "type": "CARD_TRANSACTION",
+    "resource": {
+      "type": "CARD_TRANSACTION",
+      "id": 9000008
+    },
+    "thumbnail": null,
+    "title": "<strong>Comercio Ejemplo</strong>",
+    "description": "Gastado",
+    "primaryAmount": "<sensitive>1.500</sensitive> JPY",
+    "secondaryAmount": null,
+    "status": "COMPLETED",
+    "finishedOn": "2026-10-18T03:00:00.000Z",
+    "visibleOn": "2026-10-18T03:00:00.000Z",
+    "category": "GENERAL",
+    "isHidden": false,
+    "note": null,
+    "attachments": []
+  },
+  {
+    "id": "QUNUSVZJVFk5",
+    "type": "TRANSFER",
+    "resource": {
+      "type": "TRANSFER",
+      "id": 9000009
+    },
+    "thumbnail": "icon://out",
+    "title": "<strong>Persona Ejemplo</strong>",
+    "description": "Enviado",
+    "primaryAmount": "<sensitive>5,00</sensitive> EUR",
+    "secondaryAmount": null,
+    "status": "COMPLETED",
+    "finishedOn": "2026-10-31T23:30:00.000Z",
+    "visibleOn": "2026-10-31T23:30:00.000Z",
+    "category": "GENERAL",
+    "isHidden": false,
+    "note": null,
+    "attachments": []
+  },
+  {
+    "id": "QUNUSVZJVFkxMA==",
+    "type": "TRANSFER",
+    "resource": {
+      "type": "TRANSFER",
+      "id": 9000010
+    },
+    "thumbnail": "icon://in",
+    "title": "<strong>Persona Ejemplo</strong>",
+    "description": "Recibido",
+    "primaryAmount": "<sensitive>7,00</sensitive> EUR",
+    "secondaryAmount": null,
+    "status": "COMPLETED",
+    "finishedOn": "2026-09-30T22:30:00.000Z",
+    "visibleOn": "2026-09-30T22:30:00.000Z",
+    "category": "GENERAL",
+    "isHidden": false,
+    "note": null,
+    "attachments": []
+  },
+  {
+    "id": "QUNUSVZJVFkxMQ==",
+    "type": "MYSTERY",
+    "resource": {
+      "type": "MYSTERY",
+      "id": 9000011
+    },
+    "thumbnail": null,
+    "title": "<strong>Persona Ejemplo</strong>",
+    "description": "Otra cosa",
+    "primaryAmount": "<sensitive>3,00</sensitive> EUR",
+    "secondaryAmount": null,
+    "status": "COMPLETED",
+    "finishedOn": "2026-10-05T12:00:00.000Z",
+    "visibleOn": "2026-10-05T12:00:00.000Z",
+    "category": "GENERAL",
+    "isHidden": false,
+    "note": null,
+    "attachments": []
+  }
+]
