@@ -26,6 +26,18 @@ export const FALABELLA = {
     inicioCss: "a#Inicio",
     moreProductsName: /Mostrar otros productos/i,
   },
+  // Popups de marketing/encuestas que tapan los clics después del login (app-marketing).
+  overlay: {
+    backdropCss: "#background-shadow.backdrop.visible",
+    // Contenedores de popups conocidos: app-marketing (marketing), iteratehq (encuestas).
+    hostCss: ["app-marketing", '[id^="iterate"], [class*="iterate"]', '[role="dialog"]'],
+    closeName: /^(cerrar|close|×|x)$/i, // nombre accesible del botón de cierre
+    closeCss: ['[aria-label*="cerrar" i]', '[aria-label*="close" i]', '[class*="close"]'],
+    stepMs: 1_500, // espera tras cerrar con botón o backdrop
+    timeoutMs: 5_000, // espera máxima tras Escape
+    pollMs: 250,
+    clickTimeoutMs: 2_000,
+  },
   cc: {
     periodSelectCss: "select#selectField_movimientos",
     tableCss: "table#ctbListMovbfch",
@@ -74,5 +86,6 @@ export const FALABELLA = {
     manualFallback: 120_000,
     cmrTables: 30_000,
     afterResponse: 1_500,
+    optionalClick: 5_000,
   },
 } as const;

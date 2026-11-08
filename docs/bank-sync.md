@@ -26,7 +26,8 @@ pnpm bank-sync <proveedor> --help   # incluye los parámetros del proveedor
 | `--email <email>` | Obligatorio. Email de tu usuario de moneytor (debes haber entrado una vez a la app). |
 | `--from` / `--to` `<AAAA-MM-DD>` | Rango. Por defecto, los últimos 30 días (con hoy). Máximo 365 días, `--to` no puede ser futuro. |
 | `--commit` | Escribe en la base. Sin esto, solo muestra el plan. |
-| `--link` | Pregunta a qué cuenta de moneytor corresponde cada cuenta del banco sin enlace. Los enlaces se guardan **aunque no uses `--commit`**: es una configuración confirmada cuenta a cuenta, no una escritura de movimientos. |
+| `--link` | Pregunta a qué cuenta de moneytor corresponde cada cuenta del banco sin enlace. Solo **sugiere** cuentas del mismo tipo y moneda, **advierte** si eliges otro tipo o una cuenta ya enlazada, y ofrece **crear una cuenta nueva** (`c`). Los enlaces y las cuentas creadas se guardan **aunque no uses `--commit`** (es configuración, no movimientos), pero **solo tras confirmar con `s`** cuando hay advertencias o se crea una cuenta. |
+| `--relink` | Vuelve a preguntar por **todas** las cuentas del banco (enlazadas o no), mostrando el enlace actual. Enter o `0` mantiene el enlace; no se borran enlaces. Sirve para corregir enlaces equivocados. |
 | `--include-pending` | Incluye pendientes o no facturados. |
 | `--headful` | Navegador visible (segundo factor, captcha). |
 | `--save-session` | Guarda la sesión del navegador en `.bank-sync/sessions/<proveedor>.json` (permisos 0600). |
@@ -48,7 +49,26 @@ pnpm bank-sync fake --email tu@email.com --file fixtures/fake.json
 pnpm bank-sync fake --email tu@email.com --file fixtures/fake.json --commit
 ```
 
-Las cuentas del banco sin enlace **no se consultan**: se listan con una sugerencia y la instrucción de correr con `--link`. Un enlace a una cuenta archivada, de otra moneda o que no es tuya se trata como sin enlace.
+### Enlazar cuentas
+
+Con `--link` (o `--relink`), por cada cuenta del banco se muestra algo así:
+
+```text
+Cuenta del banco: «Banco de Chile Visa Infinite ****4749 (nacional)» (credit_card, CLP, ref tc:4749)
+  1) Visa (sugerida)
+  2) Banco Chile (otro tipo: Banco)
+  3) Efectivo (ya enlazada a bancochile cc:1234; otro tipo: Efectivo)
+  c) Crear cuenta nueva en moneytor («Banco de Chile Visa Infinite ****4749 (nacional)», Tarjeta de crédito, CLP)
+  0) Omitir
+¿A qué cuenta de moneytor corresponde? [número, c o 0]:
+```
+
+- **(sugerida):** cuenta activa de la misma moneda y del tipo que corresponde (cuenta corriente o de ahorro → Banco, tarjeta → Tarjeta de crédito, billetera → Billetera) que no esté ya enlazada a otra cuenta del banco. Si no hay ninguna, no hay sugerida.
+- **otro tipo / ya enlazada:** se listan igual, pero elegirlas pide confirmación explícita (`s`; cualquier otra respuesta, incluido Enter, es no). Si dos cuentas del banco comparten la misma cuenta de moneytor, **las transferencias entre ellas no se detectan** (por ejemplo, el pago de la tarjeta desde la cuenta corriente).
+- **`c` (crear cuenta nueva):** nombre y tipo vienen prellenados y son editables (Enter = mantener); la moneda es fija (la de la cuenta del banco); el saldo inicial parte en `0` y es editable. Se crea la cuenta y el enlace en una transacción, solo tras confirmar con `s`, y también en dry-run.
+- **`--relink`** corrige un enlace equivocado, por ejemplo: `pnpm bank-sync bancochile --email tu@email.com --headful --relink`.
+
+Las cuentas del banco sin enlace **no se consultan**: se listan con una sugerencia y la instrucción de correr con `--link`. Un enlace a una cuenta archivada, de otra moneda o que no es tuya se trata como sin enlace (`--relink` permite corregirlo).
 
 ## Qué decide el motor
 
@@ -72,6 +92,7 @@ Para cada movimiento decide la primera regla que aplica:
 - *Fuerte* (primera pasada): mismo `external_id`, o el `counterparty.accountRef` de uno es la cuenta del otro. Si la moneda es la misma, los montos deben ser iguales.
 - *Normal* (segunda pasada): misma moneda, mismo monto y glosa de transferencia en alguno; monedas distintas, glosa de transferencia en ambos.
 - Si hay varias contrapartes posibles, todos van a `review`.
+- Pares sintéticos de regresión, verificados por test (`engine.test.ts`): `CARGO POR PAGO TC` (cuenta corriente) con `PAGO PESOS TEF PAGO NORMAL` (tarjeta) y `PAGO TARJETA DE CREDITO` con `PAGO TARJETA CMR` se emparejan como `transfer` (mismo lote) o `convert:transfer` (corrida anterior), siempre que estén en cuentas de moneytor distintas.
 - Glosa de transferencia (`TRANSFER_HINT_RE` en `scripts/bank-sync/core/text.ts`): pago de tarjeta, pago recibido, traspaso, transferencia, TEF, Wise, carga de saldo, abono de pago.
 
 Una transferencia se escribe como las dos patas con la **fecha de la pata de salida**, la glosa de la salida como nota y el `external_id` de cada pata.
@@ -88,7 +109,9 @@ Una transferencia se escribe como las dos patas con la **fecha de la pata de sal
    ] }
    ```
 
-   `pattern` es una expresión regular sin distinguir mayúsculas, aplicada a la glosa normalizada (mayúsculas, sin tildes). La categoría debe existir y estar activa, si no se ignora con un aviso.
+   `pattern` es una expresión regular sin distinguir mayúsculas, aplicada a la glosa normalizada (mayúsculas, sin tildes). Usa `\\b` en palabras cortas (`\\bTAG\\b`, para que no calce con `INSTAGRAM`) y escapa el punto (`APPLE\\.COM`). La categoría debe existir y estar activa, si no se ignora con un aviso. `rules.example.json` trae un punto de partida (Comida, Transporte, Ocio, Salud, Sueldo) con las categorías por defecto de moneytor.
+
+   Al final de cada corrida se avisa cuántos movimientos quedan (o quedaron) en «Por categorizar» y cómo categorizarlos solos.
 3. **«Por categorizar»:** se crea (por tipo) dentro de la transacción si falta. Si existe archivada, la corrida falla antes de escribir: restáurala en `/categorias`.
 
 ## Cuotas
@@ -182,6 +205,15 @@ pnpm bank-sync falabella --email tu@email.com --headful --link --capture .bank-s
 La clave se pide oculta. `--link` guarda los enlaces de cuentas aunque no haya `--commit`. Revisa la
 tabla; si algo se ve mal, comparte las capturas sanitizadas de `.bank-sync/captures/falabella-<fecha>/`
 (revísalas antes). Recién después corre con `--commit`.
+
+### Popups después del login
+
+Banco Falabella muestra popups de marketing (`<app-marketing>` con `#background-shadow`) que tapan los clics.
+El proveedor los cierra solo antes de cada paso: botón de cerrar, clic afuera (en el fondo) y Escape, esperando hasta
+~5 s. Si el popup sigue ahí, avisa y continúa; si algo falla, corre con `--headful` y ciérralo a mano.
+«Mostrar otros productos» es opcional: si no se puede abrir, se avisa y se sigue con los productos visibles.
+Los selectores y tiempos están en `providers/falabella/selectors.ts` (`overlay`). Prueba opcional con navegador
+(no la corre `pnpm test`): `pnpm exec tsx scripts/bank-sync/providers/falabella/overlay.playwright.ts`.
 
 ### Segundo factor, captcha y errores de acceso
 

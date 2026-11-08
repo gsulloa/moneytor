@@ -19,6 +19,7 @@ export const COMMON_OPTIONS = {
   headful: { type: "boolean" },
   capture: { type: "string" },
   link: { type: "boolean" },
+  relink: { type: "boolean" },
   "include-pending": { type: "boolean" },
   "save-session": { type: "boolean" },
   help: { type: "boolean", short: "h" },
@@ -33,6 +34,7 @@ export type CommonArgs = {
   headful: boolean;
   capture: string | null;
   link: boolean;
+  relink: boolean;
   includePending: boolean;
   saveSession: boolean;
 };
@@ -165,6 +167,7 @@ export function parseCli(
       headful: values.headful === true,
       capture: typeof values.capture === "string" ? values.capture : null,
       link: values.link === true,
+      relink: values.relink === true,
       includePending: values["include-pending"] === true,
       saveSession: values["save-session"] === true,
     },
@@ -191,7 +194,9 @@ export function buildHelp(
     "  --to <AAAA-MM-DD>      Hasta. Por defecto, hoy.",
     "  --commit               Escribe en la base. Sin esto, solo muestra el plan.",
     "  --link                 Pregunta a qué cuenta de moneytor corresponde cada cuenta del banco sin enlace.",
-    "                         Los enlaces se guardan aunque no uses --commit.",
+    "                         Puedes elegir una cuenta o crear una nueva.",
+    "  --relink               Vuelve a preguntar por TODAS las cuentas del banco, mostrando el enlace actual (cambiar u omitir).",
+    "                         Los enlaces y las cuentas creadas al enlazar se guardan aunque no uses --commit (siempre con confirmación).",
     "  --include-pending      Incluye movimientos pendientes o no facturados (puede duplicar si el banco cambia el id al contabilizar).",
     "  --headful              Abre el navegador visible (para segundo factor o captcha).",
     "  --save-session         Guarda la sesión del navegador en .bank-sync/sessions/ (permisos 0600).",

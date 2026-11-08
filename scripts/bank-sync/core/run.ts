@@ -15,6 +15,7 @@ import { planSync } from "./engine.ts";
 import type { LinkedAccount } from "./engine.ts";
 import { BankSyncError } from "./errors.ts";
 import { promptAccountLinks } from "./link.ts";
+import type { CurrentLink } from "./link.ts";
 import { createLogger, writeOut } from "./logger.ts";
 import { resolveParams } from "./params.ts";
 import { createLineReader, promptHidden } from "./prompt.ts";
@@ -24,11 +25,19 @@ import type {
   ExternalMovement,
   ProviderId,
 } from "./provider.ts";
-import { renderPlanTable, renderReviews, renderSummary, renderUnlinked } from "./render.ts";
 import {
+  renderPlanTable,
+  renderReviews,
+  renderSummary,
+  renderUncategorizedHint,
+  renderUnlinked,
+} from "./render.ts";
+import {
+  createAccountWithLink,
   findExistingExternalKeys,
   findUserIdByEmail,
   listAccountLinks,
+  listAllUserAccountLinks,
   listCategoryHistory,
   listUserAccounts,
   listUserCategories,
@@ -151,33 +160,59 @@ export async function runSync(
     const externals = await provider.listAccounts(ctx);
     validateExternalAccounts(externals);
 
-    const accounts = await listUserAccounts(db, userId);
+    let accounts = await listUserAccounts(db, userId);
     let links = await listAccountLinks(db, userId, opts.providerId);
     let classified = classify(externals, links);
 
-    if (common.link && classified.some((c) => !c.link)) {
-      const choices = await promptAccountLinks({
-        unlinked: classified.filter((c) => !c.link).map((c) => c.external),
+    const askAll = common.relink;
+    const toAsk = askAll ? classified : common.link ? classified.filter((c) => !c.link) : [];
+    if (toAsk.length > 0) {
+      const allLinks = await listAllUserAccountLinks(db, userId);
+      const current = new Map<string, CurrentLink>();
+      for (const c of toAsk) {
+        const row = links.find((l) => l.externalRef === c.external.ref);
+        if (!row) continue;
+        current.set(c.external.ref, {
+          accountId: row.accountId,
+          accountName: row.accountName,
+          note: row.archived
+            ? "archivada"
+            : row.currency !== c.external.currency
+              ? "otra moneda"
+              : null,
+        });
+      }
+      const decisions = await promptAccountLinks({
+        providerId: opts.providerId,
+        externals: toAsk.map((c) => c.external),
+        current,
         accounts,
+        links: allLinks,
         ask: (q) => getReader().ask(q),
         log,
       });
-      for (const choice of choices) {
-        const ok = await upsertAccountLink(
-          db,
-          userId,
-          opts.providerId,
-          choice.externalRef,
-          choice.accountId,
-        );
-        if (!ok) {
-          log.warn(`No se pudo enlazar «${choice.externalRef}»: la cuenta ya no está disponible.`);
+      for (const d of decisions) {
+        if (d.kind === "link") {
+          const ok = await upsertAccountLink(db, userId, opts.providerId, d.externalRef, d.accountId);
+          if (!ok) {
+            log.warn(`No se pudo enlazar «${d.externalRef}»: la cuenta ya no está disponible.`);
+          }
+        } else {
+          await createAccountWithLink(db, userId, opts.providerId, d.externalRef, d.input);
+          log.info(`Cuenta «${d.input.name}» creada en moneytor y enlazada.`);
         }
       }
-      links = await listAccountLinks(db, userId, opts.providerId);
-      classified = classify(externals, links);
+      if (decisions.length > 0) {
+        accounts = await listUserAccounts(db, userId);
+        links = await listAccountLinks(db, userId, opts.providerId);
+        classified = classify(externals, links);
+      }
     }
 
+    // Cuentas de moneytor ya enlazadas a otra cuenta de ESTE proveedor: no se sugieren.
+    const takenAccountIds = new Set(
+      classified.flatMap((c) => (c.link ? [c.link.accountId] : [])),
+    );
     out(
       renderUnlinked(
         classified
@@ -185,7 +220,7 @@ export async function runSync(
           .map((c) => ({
             external: c.external,
             reason: c.reason ?? "sin enlace",
-            suggestion: suggestAccount(c.external, accounts)?.name ?? null,
+            suggestion: suggestAccount(c.external, accounts, { takenAccountIds })?.name ?? null,
           })),
       ),
     );
@@ -202,7 +237,7 @@ export async function runSync(
       });
     }
     if (linked.length === 0) {
-      log.info("No hay cuentas enlazadas: no hay nada que sincronizar. Usa --link.");
+      log.info("No hay cuentas enlazadas: no hay nada que sincronizar. Usa --link (o --relink).");
       await dispose({ success: true });
       success = true;
       return;
@@ -218,8 +253,9 @@ export async function runSync(
     await dispose({ success: true });
 
     const rulesPath = join(opts.repoRoot, "scripts/bank-sync/rules.json");
+    const hasRules = existsSync(rulesPath);
     let rules: SyncRule[] = [];
-    if (existsSync(rulesPath)) {
+    if (hasRules) {
       const parsed = parseRules(readFileSync(rulesPath, "utf8"));
       if (!parsed.ok) {
         throw new BankSyncError("config", `${parsed.error} en scripts/bank-sync/rules.json`);
@@ -273,6 +309,8 @@ export async function runSync(
     out(renderPlanTable(plan, mask));
     out(renderReviews(plan, mask));
     out(renderSummary(plan.counts, false));
+    const uncategorized = plan.creates.filter((c) => c.category.via === "respaldo").length;
+    out(renderUncategorizedHint(uncategorized, { hasRules, committed: false }));
 
     if (!common.commit) {
       out("Ensayo (dry-run): no se escribió nada. Agrega --commit para escribir.");
@@ -299,7 +337,10 @@ export async function runSync(
     } else {
       out("Movimientos enlazados (no se creó importación; no hay nada que deshacer).");
     }
-    if (result.importId !== null || result.linked > 0) out(renderSummary(plan.counts, true));
+    if (result.importId !== null || result.linked > 0) {
+      out(renderSummary(plan.counts, true));
+      out(renderUncategorizedHint(uncategorized, { hasRules, committed: true }));
+    }
     if (result.categoriesCreated > 0) out(`Se creó la categoría «${UNCATEGORIZED_CATEGORY_NAME}».`);
     success = true;
   } finally {

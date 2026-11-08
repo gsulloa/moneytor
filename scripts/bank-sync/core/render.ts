@@ -2,6 +2,7 @@
 // La salida pasa por el redactor antes de imprimirse (lo hace run.ts con writeOut).
 import { formatIsoDmy } from "../../../src/lib/import.ts";
 import { formatMoney } from "../../../src/lib/money.ts";
+import { UNCATEGORIZED_CATEGORY_NAME } from "./categorize.ts";
 import type { SyncAction, SyncCounts, SyncPlan } from "./engine.ts";
 import type { ExternalAccount } from "./provider.ts";
 
@@ -120,8 +121,28 @@ export function renderUnlinked(
     const base = `  - «${r.external.name}» (${r.external.kind}, ${r.external.currency}, ref ${r.external.ref}): ${r.reason}.`;
     const tail = r.suggestion
       ? ` Sugerida: «${r.suggestion}». Corre con --link para enlazarla.`
-      : " No tienes una cuenta activa de esa moneda: créala en /cuentas y corre con --link.";
+      : " No hay una cuenta compatible (mismo tipo y moneda): corre con --link para elegir una o crear una nueva.";
     return base + tail;
   });
   return ["Cuentas del banco sin enlace (no se sincronizaron):", ...lines].join("\n");
+}
+
+/** Aviso con el conteo de movimientos que quedan (o quedaron) en «Por categorizar». "" si es 0. */
+export function renderUncategorizedHint(
+  count: number,
+  opts: { hasRules: boolean; committed: boolean },
+): string {
+  if (count === 0) return "";
+  const subject = count === 1 ? "1 movimiento" : `${count} movimientos`;
+  const verb = opts.committed
+    ? count === 1
+      ? "quedó"
+      : "quedaron"
+    : count === 1
+      ? "quedaría"
+      : "quedarían";
+  const head = `${subject} ${verb} en «${UNCATEGORIZED_CATEGORY_NAME}».`;
+  return opts.hasRules
+    ? `${head} Agrega reglas en scripts/bank-sync/rules.json o categorízalos en /movimientos.`
+    : `${head} Para categorizarlos solos, copia scripts/bank-sync/rules.example.json a scripts/bank-sync/rules.json y ajústalo.`;
 }

@@ -344,3 +344,128 @@ test("D9: si el lote trae ambas patas gana transfer", () => {
   );
   assert.deepEqual(kinds(p), ["transfer"]);
 });
+
+// --- Pares sintéticos de regresión (#42) ---
+// El motor ya los empareja; estos tests fijan ese comportamiento. El bug real fue de enlace
+// (tarjeta y cuenta corriente en la misma cuenta de moneytor), no del motor.
+function accOfKind(id: string, kind: "checking" | "credit_card", name: string): LinkedAccount {
+  return {
+    externalRef: `ref-${id}`,
+    accountId: id,
+    accountName: name,
+    currency: "CLP",
+    external: { ref: `ref-${id}`, name, kind, currency: "CLP" },
+  };
+}
+
+test("real: CARGO POR PAGO TC (CC) y PAGO PESOS TEF PAGO NORMAL (TC) se emparejan como transferencia", () => {
+  const cc = accOfKind("CC", "checking", "Cuenta Corriente");
+  const tc = accOfKind("TC", "credit_card", "Visa");
+  const p = plan([
+    {
+      account: cc,
+      movement: mv({
+        description: "CARGO POR PAGO TC",
+        direction: "out",
+        amountMinor: BigInt(300000),
+        date: "2025-08-10",
+      }),
+    },
+    {
+      account: tc,
+      movement: mv({
+        description: "PAGO PESOS TEF PAGO NORMAL",
+        direction: "in",
+        amountMinor: BigInt(300000),
+        date: "2025-08-13",
+      }),
+    },
+  ]);
+  assert.deepEqual(kinds(p), ["transfer"]);
+  assert.equal(p.transfers[0].out.accountId, "CC");
+  assert.equal(p.transfers[0].in.accountId, "TC");
+  assert.equal(p.transfers[0].occurredAt, "2025-08-10");
+});
+
+test("real: los mismos movimientos en la misma cuenta de moneytor no se emparejan (bug de enlace)", () => {
+  const p = plan([
+    {
+      account: A,
+      movement: mv({
+        description: "CARGO POR PAGO TC",
+        direction: "out",
+        amountMinor: BigInt(300000),
+        date: "2025-08-10",
+      }),
+    },
+    {
+      account: A,
+      movement: mv({
+        description: "PAGO PESOS TEF PAGO NORMAL",
+        direction: "in",
+        amountMinor: BigInt(300000),
+        date: "2025-08-13",
+      }),
+    },
+  ]);
+  assert.deepEqual(kinds(p), ["create", "create"]);
+});
+
+test("real: PAGO TARJETA DE CREDITO (CC Banco de Chile) y PAGO TARJETA CMR en el mismo lote", () => {
+  const cc = accOfKind("CC", "checking", "Cuenta Corriente");
+  const cmr = accOfKind("CMR", "credit_card", "CMR");
+  const p = plan([
+    {
+      account: cc,
+      movement: mv({
+        description: "PAGO TARJETA DE CREDITO",
+        direction: "out",
+        amountMinor: BigInt(150000),
+        date: "2025-08-20",
+      }),
+    },
+    {
+      account: cmr,
+      movement: mv({
+        description: "PAGO TARJETA CMR",
+        direction: "in",
+        amountMinor: BigInt(150000),
+        date: "2025-08-17",
+      }),
+    },
+  ]);
+  assert.deepEqual(kinds(p), ["transfer"]);
+});
+
+test("real: solo la CMR en el lote y la CC ya creada por bank-sync → convert:transfer", () => {
+  const cmr = accOfKind("CMR", "credit_card", "CMR");
+  const p = plan(
+    [
+      {
+        account: cmr,
+        movement: mv({
+          description: "PAGO TARJETA CMR",
+          direction: "in",
+          amountMinor: BigInt(150000),
+          date: "2025-08-17",
+        }),
+      },
+    ],
+    {
+      windowTxs: [
+        tx({
+          id: "cc-exp",
+          accountId: "CC",
+          accountName: "Cuenta Corriente",
+          type: "expense",
+          amountMinor: 150000,
+          occurredAt: "2025-08-20",
+          externalId: "cc:x",
+          note: "PAGO TARJETA DE CREDITO",
+          createdByBankSync: true,
+        }),
+      ],
+    },
+  );
+  assert.deepEqual(kinds(p), ["convert:transfer"]);
+});

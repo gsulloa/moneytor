@@ -59,19 +59,31 @@ const COMPATIBLE_TYPE: Record<ExternalAccount["kind"], AccountForSuggestion["typ
   wallet: "wallet",
 };
 
+/** Tipo de cuenta de moneytor que corresponde a un tipo de cuenta del banco. */
+export function compatibleAccountType(
+  kind: ExternalAccount["kind"],
+): AccountForSuggestion["type"] {
+  return COMPATIBLE_TYPE[kind];
+}
+
 /**
- * Mejor cuenta activa de la misma moneda: puntaje = 2 si el tipo es compatible + nº de tokens
- * compartidos. Empate → nombre asc. null si no hay ninguna de esa moneda.
+ * Mejor cuenta activa de la MISMA moneda y del tipo compatible (nunca de otro tipo), que no esté
+ * en `takenAccountIds`. Puntaje = nº de tokens compartidos del nombre; empate → nombre asc.
+ * null si no hay ninguna candidata.
  */
 export function suggestAccount(
   external: ExternalAccount,
   accounts: AccountForSuggestion[],
+  opts?: { takenAccountIds?: ReadonlySet<string> },
 ): AccountForSuggestion | null {
   const extTokens = new Set(nameTokens(external.name));
+  const wantedType = compatibleAccountType(external.kind);
   let best: { account: AccountForSuggestion; score: number } | null = null;
   for (const account of accounts) {
     if (account.archived || account.currency !== external.currency) continue;
-    let score = account.type === COMPATIBLE_TYPE[external.kind] ? 2 : 0;
+    if (account.type !== wantedType) continue;
+    if (opts?.takenAccountIds?.has(account.id)) continue;
+    let score = 0;
     for (const t of new Set(nameTokens(account.name))) if (extTokens.has(t)) score++;
     if (
       !best ||
