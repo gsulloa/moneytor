@@ -8,8 +8,9 @@ import {
   extractFunding,
   extractRecipient,
   extractTransferAmounts,
+  recipientOwnership,
 } from "./web-details.ts";
-import type { DetailBundle, MoneyValue } from "./web-details.ts";
+import type { DetailBundle, MoneyValue, Ownership } from "./web-details.ts";
 import {
   activityDirection,
   activityExternalId,
@@ -33,6 +34,8 @@ export type ClassifyCtx = {
   timeZone: string;
   accounts: readonly WalletAccount[];
   detail: DetailBundle | null;
+  /** Nombres del titular (perfil de wise.com) para decidir si un destinatario es propio. */
+  holderNames?: readonly string[];
 };
 export type SkipReason =
   | "cancelled"
@@ -43,9 +46,10 @@ export type SkipReason =
   | "no_direction"
   | "no_account"
   | "bridge_no_recipient"
+  | "bridge_third_party"
   | "ambiguous_source";
 export type Classified =
-  | { kind: "skip"; reason: SkipReason; currency?: string }
+  | { kind: "skip"; reason: SkipReason; currency?: string; pii?: string[] }
   | {
       kind: "legs";
       legs: WebItem[];
@@ -55,6 +59,7 @@ export type Classified =
       funding?: "balance" | "external";
       noDetail?: boolean;
       badSecondary?: boolean;
+      ownership?: Ownership;
     };
 
 const ZERO = BigInt(0);
@@ -62,6 +67,12 @@ const ZERO = BigInt(0);
 export function recipientRef(last4: string, currency: string): string {
   return `wise:recipient:${last4}:${currency}`;
 }
+
+/** counterAmount para el movimiento de una pata en `legCurrency`, si el otro monto es de otra moneda. */
+const counterOf = (v: MoneyValue | null, legCurrency: string) =>
+  v && v.currency !== legCurrency && v.minor > ZERO
+    ? { counterAmount: { amountMinor: v.minor, currency: v.currency } }
+    : {};
 
 function isCard(a: WiseActivity): boolean {
   return a.resource?.type === "CARD_TRANSACTION" || a.type === "CARD_TRANSACTION";
@@ -124,23 +135,38 @@ export function classifyActivity(a: WiseActivity, ctx: ClassifyCtx): Classified 
     if (!target) return { kind: "skip", reason: "no_account", currency: primary.currency };
     let amountMinor: bigint;
     let other: string | null = null;
+    let counter: MoneyValue | null = null;
     if (target.currency === primary.currency) {
       amountMinor = primary.minor;
       if (secondary && secondary.currency !== primary.currency && a.secondaryAmount) {
         other = amountText(a.secondaryAmount);
+        counter = { minor: secondary.minor, currency: secondary.currency };
       }
     } else if (secondary && secondary.currency === target.currency) {
       amountMinor = secondary.minor;
       other = amountText(a.primaryAmount);
+      counter = { minor: primary.minor, currency: primary.currency };
     } else {
       return { kind: "skip", reason: "no_account", currency: primary.currency };
+    }
+    if (detail) {
+      const src = extractTransferAmounts(detail).source;
+      if (src && src.currency !== target.currency) counter = src; // el detalle manda
     }
     const jar = target.balanceType === "SAVINGS" ? target : null;
     const description = normalizeDescription(
       `CARGA DE SALDO WISE${jar?.jarName ? ` A ${jar.jarName}` : ""}${other ? ` - ${other}` : ""}`,
     );
     return legs(
-      [mk(target.ref, { externalId: baseId, amountMinor, direction: "in", description })],
+      [
+        mk(target.ref, {
+          externalId: baseId,
+          amountMinor,
+          direction: "in",
+          description,
+          ...counterOf(counter, target.currency),
+        }),
+      ],
       { pii: !jar ? piiList(name) : [] },
     );
   }
@@ -236,8 +262,11 @@ export function classifyActivity(a: WiseActivity, ctx: ClassifyCtx): Classified 
 
     const rinfo = detail ? extractRecipient(detail) : null;
     const rcur = rinfo?.currency ?? target.currency;
+    const ownership: Ownership | null = rinfo
+      ? recipientOwnership(rinfo, ctx.holderNames ?? [])
+      : null;
     const recipient: ExternalAccount | null =
-      rinfo && rcur === target.currency
+      rinfo && ownership !== "third_party" && rcur === target.currency
         ? {
             ref: recipientRef(rinfo.last4, rcur),
             name: `${rinfo.bankName ?? "Destinatario"} ··${rinfo.last4}`,
@@ -246,7 +275,14 @@ export function classifyActivity(a: WiseActivity, ctx: ClassifyCtx): Classified 
           }
         : null;
     const pii = piiList(...(rinfo?.pii ?? []), name, stripTags(a.shortTitle ?? ""));
-    const common = { recipient, pii, fundingVia, funding, noDetail } as const;
+    const common = {
+      recipient,
+      pii,
+      fundingVia,
+      funding,
+      noDetail,
+      ...(ownership ? { ownership } : {}),
+    } as const;
 
     const recipientLeg = (): WebItem | null =>
       recipient
@@ -259,12 +295,19 @@ export function classifyActivity(a: WiseActivity, ctx: ClassifyCtx): Classified 
                 source.currency !== target.currency ? ` - ${formatWiseAmount(source)}` : ""
               }`,
             ),
+            ...counterOf(source, target.currency),
           })
         : null;
 
     if (funding === "external") {
       const leg = recipientLeg();
-      if (!leg) return { kind: "skip", reason: "bridge_no_recipient" };
+      if (!leg) {
+        return {
+          kind: "skip",
+          reason: ownership === "third_party" ? "bridge_third_party" : "bridge_no_recipient",
+          pii,
+        };
+      }
       return legs([leg], common);
     }
 
@@ -284,6 +327,7 @@ export function classifyActivity(a: WiseActivity, ctx: ClassifyCtx): Classified 
         direction: "out",
         description: describeActivity(a, "out", primary, secondary),
         ...(Object.keys(counterparty).length > 0 ? { counterparty } : {}),
+        ...(recipient ? counterOf(target, source.currency) : {}),
       }),
     ];
     if (fee > ZERO) {
@@ -323,6 +367,7 @@ export function normalizeActivities(
     accounts: readonly WalletAccount[];
     details: ReadonlyMap<string, DetailBundle>;
     timeZone?: string;
+    holderNames?: readonly string[];
   },
 ): {
   items: WebItem[];
@@ -342,11 +387,13 @@ export function normalizeActivities(
     noDirection: 0,
     badSecondary: 0,
     bridgeNoRecipient: 0,
+    bridgeThirdParty: 0,
     noDetail: 0,
     bridge: 0,
     balance: 0,
   };
   const noAccount = new Map<string, number>();
+  const unknownOwner = new Set<string>();
 
   for (const a of activities) {
     const detail = a.resource ? (opts.details.get(String(a.resource.id)) ?? null) : null;
@@ -355,13 +402,16 @@ export function normalizeActivities(
       timeZone: opts.timeZone ?? APP_TIME_ZONE,
       accounts: opts.accounts,
       detail,
+      holderNames: opts.holderNames ?? [],
     });
     if (activityStatus(a.status) === "unknown") c.unknownStatus++;
     if (r.kind === "skip") {
+      for (const p of r.pii ?? []) pii.add(p);
       if (r.reason === "no_amount") c.noAmount++;
       else if (r.reason === "no_date") c.noDate++;
       else if (r.reason === "no_direction") c.noDirection++;
       else if (r.reason === "bridge_no_recipient") c.bridgeNoRecipient++;
+      else if (r.reason === "bridge_third_party") c.bridgeThirdParty++;
       else if (r.reason === "no_account") {
         const cur = r.currency ?? "?";
         noAccount.set(cur, (noAccount.get(cur) ?? 0) + 1);
@@ -378,6 +428,7 @@ export function normalizeActivities(
       seen.add(key);
       items.push(leg);
     }
+    if (r.recipient && r.ownership === "unknown") unknownOwner.add(r.recipient.ref);
     if (r.recipient && !recipients.has(r.recipient.ref)) recipients.set(r.recipient.ref, r.recipient);
     for (const p of r.pii) pii.add(p);
   }
@@ -406,6 +457,16 @@ export function normalizeActivities(
   if (c.bridgeNoRecipient > 0) {
     warnings.push(
       `Wise: ${c.bridgeNoRecipient} envíos pagados desde tu banco (puente) quedaron fuera porque no se pudieron leer los datos del destinatario. Corre con --headful --capture .bank-sync/captures y comparte la captura.`,
+    );
+  }
+  if (c.bridgeThirdParty > 0) {
+    warnings.push(
+      `Wise: ${c.bridgeThirdParty} envíos puente a terceros no se importan desde Wise (el gasto queda en tu banco de origen).`,
+    );
+  }
+  if (unknownOwner.size > 0) {
+    warnings.push(
+      `Wise: no se pudo confirmar si ${unknownOwner.size} destinatarios son tuyos (Wise no indicó ownedByCustomer y no se leyó tu nombre); se ofrecen en --link: enlaza solo tus cuentas propias.`,
     );
   }
   if (c.noDetail > 0) {

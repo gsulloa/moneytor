@@ -81,8 +81,8 @@ Para cada movimiento decide la primera regla que aplica:
 | 2 | Cuota `n > 1` | `skip:installment` |
 | 3 | `(cuenta, external_id)` ya existe | `skip:existing` (un id repetido en el mismo lote va a `review`) |
 | 4 | Un movimiento **sin enlazar** de la misma cuenta, mismo monto, mismo tipo y ±3 días | `link:existing` (si hay varios candidatos, o varios movimientos reclaman el mismo, `review`) |
-| 5 | Otra pata de transferencia dentro del lote (ver abajo): explícita, monto exacto o entre monedas con tasa en banda | `transfer` |
-| 6 | Glosa de transferencia y la contraparte ya existe suelta (ingreso o gasto) en otra cuenta, ±3 días: misma moneda y mismo monto, o, si no hay ningún candidato con monto exacto, monedas distintas con glosa también en la nota existente y tasa dentro de la banda `fx` | `convert:transfer` si la creó bank-sync; `review` si es manual, de Excel o ambigua |
+| 5 | Otra pata de transferencia dentro del lote (ver abajo): explícita, monto exacto (misma moneda, o monto exacto entre monedas informado por el proveedor: `counterAmount`) o entre monedas con tasa en banda | `transfer` |
+| 6 | Glosa de transferencia y la contraparte ya existe suelta (ingreso o gasto) en otra cuenta, ±3 días: misma moneda y mismo monto, o `counterAmount` exacto contra la pata guardada (`amount_minor` en la moneda de su cuenta), o, si no hay ningún candidato con monto exacto, monedas distintas con glosa también en la nota existente y tasa dentro de la banda `fx` | `convert:transfer` si la creó bank-sync; `review` si es manual, de Excel o ambigua |
 | 7 | Nada de lo anterior | `create` (`out` → gasto, `in` → ingreso) |
 
 **Mismo tipo** en el enlace: una salida calza con un gasto o con una pata `out` de transferencia; una entrada, con un ingreso o una pata `in`. Así también se enlazan transferencias registradas a mano.
@@ -90,6 +90,7 @@ Para cada movimiento decide la primera regla que aplica:
 **Transferencias dentro del lote** (una salida `a` y una entrada `b` en cuentas distintas, a ±3 días). Se empareja solo si la pareja es única en ambos sentidos:
 
 - Niveles, de mayor a menor: **explícita** (mismo `external_id` o `counterparty.accountRef`; sin banda), **monto exacto** (misma moneda, mismo monto, glosa en alguno) y **entre monedas** (glosa en ambos y tasa implícita dentro de la banda `fx`; un par no listado nunca se empareja solo).
+- **Monto exacto entre monedas (`counterAmount`):** si el proveedor informa el monto exacto de la otra pata (Wise lo hace en envíos puente, cargas desde CLP y envíos con saldo a cuentas propias) y coincide sin tolerancia con el monto y la moneda del otro movimiento (que debe tener glosa de transferencia), es del mismo nivel que `monto exacto`: gana sobre la banda y respeta el 1 a 1. Detalle: `monto exacto entre monedas (informado por Wise)`. No se guarda en la base. Por eso, entre corridas solo sirve cuando la pata nueva trae el monto (p. ej. Santander nuevo contra un Banco de Chile ya guardado). En el caso inverso se usa la banda.
 - Se procesa nivel por nivel, 1 a 1 en todo el lote: un par se registra si es único en ambos sentidos. Un movimiento con candidatos de un nivel superior no se considera en los inferiores, así que un monto exacto único gana aunque existan candidatos entre monedas.
 - `review` solo si quedan dos o más candidatos del mismo nivel. Sin candidatos válidos → `create`.
 - El detalle dice el motivo: `monto exacto`, `entre monedas, tasa 1.000 CLP/USD` o `referencia del banco`.
@@ -418,7 +419,8 @@ saldo de Wise. Lo que se importa es:
 - un ingreso por el monto que llegó (`+1.000 EUR`).
 
 Con el `TRASPASO A:WISE CHILE SPA −1.200.000` de Banco de Chile, el motor arma una transferencia
-CLP→EUR (tasa 1.200 CLP/EUR, dentro de la banda). Cómo se decide si fue puente o pago con saldo, en
+CLP→EUR. El emparejamiento es **exacto**: Wise informa `1.200.000 CLP` como `counterAmount` del
+ingreso de `1.000 EUR`. La banda de tipo de cambio (1.200 CLP/EUR) queda como respaldo. Cómo se decide si fue puente o pago con saldo, en
 orden:
 
 1. el medio de pago del detalle;
@@ -430,8 +432,13 @@ orden:
 
 Primero crea en moneytor la cuenta «Santander EUR» (banco, EUR). Corre
 `pnpm bank-sync wise --email … --link` y, cuando pregunte por «BANCO SANTANDER S.A. ··4242», elige el
-número de «Santander EUR» (o `c` para crearla ahí mismo). Los destinatarios de terceros se dejan sin
-enlazar (`0`) y sus movimientos no se importan. Se puede reenlazar con `--relink`.
+número de «Santander EUR» (o `c` para crearla ahí mismo). Se puede reenlazar con `--relink`.
+
+Solo se ofrecen **destinatarios propios**. Se usa `ownedByCustomer` del destinatario (Wise); si
+falta, se compara su nombre con el del titular (leído de la respuesta de perfil de wise.com,
+enmascarado en logs). Si no se puede saber, se ofrece igual con un aviso. Los envíos a terceros no
+crean cuenta destinatario: pagados con saldo son un gasto del balance; como puente no se importan
+desde Wise (el gasto ya está en tu banco).
 
 #### Otros casos
 
@@ -445,8 +452,13 @@ enlazar (`0`) y sus movimientos no se importan. Se puede reenlazar con `--relink
 - **Cancelados:** no se importan. La devolución de una carga cancelada llega a tu banco como abono
   normal.
 - **Ambigüedad conocida:** si el mismo día hay otro traspaso en CLP cuya tasa contra el monto en EUR
-  también cae en la banda, ambos van a `review`. La solución es acotar la banda en `rules.json`
-  (`"fx": { "CLP/EUR": { "min": 1000, "max": 1300 } }`).
+  también cae en la banda, ambos van a `review`. Se resuelve sola cuando la pata de Wise trae
+  `counterAmount`. Acotar la banda en `rules.json`
+  (`"fx": { "CLP/EUR": { "min": 1000, "max": 1300 } }`) sigue sirviendo si la pata de Wise ya estaba
+  guardada.
+- **`/home` lento:** si la página de inicio no carga a tiempo, la corrida no aborta: sigue con los
+  balances que alcanzaron a llegar o, si no, con las monedas de los movimientos, y avisa. Solo una
+  redirección a `/login` es error de sesión.
 - Cambiar de modo después de haber importado con el otro puede **duplicar** movimientos, porque los
   ids externos son distintos.
 
