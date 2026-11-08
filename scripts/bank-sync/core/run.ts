@@ -148,6 +148,7 @@ export async function runSync(
       providerId: opts.providerId,
       range,
       headful: common.headful,
+      connect: common.connect,
       includePending: common.includePending,
       saveSession: common.saveSession,
       repoRoot: opts.repoRoot,
@@ -354,7 +355,11 @@ export async function runSync(
   } catch (e) {
     if (created?.isBrowserOpen()) {
       log.error(e instanceof Error ? e.message : String(e));
-      log.info("Cerrando el navegador…");
+      log.info(
+        common.connect
+          ? "Cerrando la pestaña del script (tu Chrome sigue abierto)…"
+          : "Cerrando el navegador…",
+      );
       markReported(e);
     }
     throw e;

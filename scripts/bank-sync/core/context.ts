@@ -1,6 +1,6 @@
 // Contexto que el core entrega a los proveedores (helpers de navegador, pausas, 2FA, capturas).
 import { join } from "node:path";
-import { launchBrowser } from "./browser.ts";
+import { connectBrowser, launchBrowser } from "./browser.ts";
 import type { BrowserHandle } from "./browser.ts";
 import { BankSyncError } from "./errors.ts";
 import type { Capture, DateRange, Logger, ProviderContext, ProviderId } from "./provider.ts";
@@ -14,6 +14,7 @@ export function createProviderContext(opts: {
   providerId: ProviderId;
   range: DateRange;
   headful: boolean;
+  connect: string | null;
   includePending: boolean;
   saveSession: boolean;
   repoRoot: string;
@@ -32,17 +33,22 @@ export function createProviderContext(opts: {
   const ctx: ProviderContext = {
     providerId: opts.providerId,
     range: opts.range,
-    headful: opts.headful,
+    headful: opts.headful || opts.connect !== null,
+    connected: opts.connect !== null,
     includePending: opts.includePending,
     log: opts.log,
     capture: opts.capture,
     redact: (...values) => opts.redactor.addPii(...values),
     async browser() {
       if (!handle) {
-        const sessionFile = opts.saveSession
-          ? join(opts.repoRoot, ".bank-sync/sessions", `${opts.providerId}.json`)
-          : null;
-        handle = launchBrowser({ headful: opts.headful, sessionFile, log: opts.log });
+        if (opts.connect !== null) {
+          handle = connectBrowser({ url: opts.connect, log: opts.log });
+        } else {
+          const sessionFile = opts.saveSession
+            ? join(opts.repoRoot, ".bank-sync/sessions", `${opts.providerId}.json`)
+            : null;
+          handle = launchBrowser({ headful: opts.headful, sessionFile, log: opts.log });
+        }
       }
       return (await handle).session;
     },
@@ -60,7 +66,9 @@ export function createProviderContext(opts: {
       if (await done()) return;
       throw new BankSyncError(
         "second_factor",
-        `Se agotó la espera (${seconds} s) del paso manual. Vuelve a intentar con --headful y complétalo en el navegador.`,
+        opts.connect !== null
+          ? `Se agotó la espera (${seconds} s) del paso manual. Complétalo en tu Chrome y vuelve a correr.`
+          : `Se agotó la espera (${seconds} s) del paso manual. Vuelve a intentar con --headful y complétalo en el navegador.`,
       );
     },
   };

@@ -68,4 +68,26 @@ test("findParamCollisions detecta flags comunes y repetidos", () => {
     "--rut",
   ]);
   assert.deepEqual(findParamCollisions([spec("--rut")]), []);
+  assert.deepEqual(findParamCollisions([spec("--connect")]), ["--connect"]);
+});
+
+test("parseCli: --connect", () => {
+  const base = ["fake", "--email", "a@b.cl"];
+  const connectOf = (argv: string[]) => {
+    const r = parseCli(argv, null, TODAY);
+    assert.equal(r.kind, "run");
+    return r.kind === "run" ? r.common.connect : undefined;
+  };
+  const isUsage = (e: unknown) => e instanceof BankSyncError && e.code === "usage";
+  assert.equal(connectOf(base), null);
+  assert.equal(connectOf([...base, "--connect"]), "http://127.0.0.1:9222");
+  assert.equal(connectOf(["fake", "--connect", "--email", "a@b.cl"]), "http://127.0.0.1:9222");
+  assert.equal(connectOf([...base, "--connect", "9333"]), "http://127.0.0.1:9333");
+  assert.throws(() => parseCli([...base, "--connect", "http://10.0.0.2:9222"], null, TODAY), isUsage);
+  assert.throws(() => parseCli([...base, "--connect", "--headful"], null, TODAY), isUsage);
+  assert.throws(() => parseCli([...base, "--connect", "--save-session"], null, TODAY), isUsage);
+  assert.deepEqual(parseCli(["fake", "--connect", "--help"], null, TODAY), {
+    kind: "help",
+    providerId: "fake",
+  });
 });

@@ -64,7 +64,10 @@ export type BrowserSession = { context: BrowserContext; page: Page };
 export type ProviderContext = {
   readonly providerId: ProviderId;
   readonly range: DateRange;
+  /** true si el usuario ve el navegador (--headful o --connect): se puede esperar un paso manual. */
   readonly headful: boolean;
+  /** true con --connect: el navegador es el Chrome del usuario (sesiones y desafíos los maneja él). */
+  readonly connected: boolean;
   readonly includePending: boolean;
   readonly log: Logger;
   readonly capture: Capture;
