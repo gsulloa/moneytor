@@ -9,6 +9,7 @@ import {
   transactions,
   type AccountType,
 } from "../../../src/db/schema.ts";
+import type { AccountInput } from "../../../src/lib/accounts.ts";
 import { BANK_SYNC_SOURCE_PREFIX } from "../../../src/lib/transaction-source.ts";
 import type { CategoryRef, EntryKind, HistoryRow } from "./categorize.ts";
 import type { ScriptDb } from "./db.ts";
@@ -86,6 +87,22 @@ export async function listAccountLinks(
     currency: r.currency,
     archived: r.archivedAt !== null,
   }));
+}
+
+/** Q8 (--link/--relink). Todos los enlaces del usuario (todos los proveedores), solo a cuentas suyas. */
+export async function listAllUserAccountLinks(
+  db: ScriptDb,
+  userId: string,
+): Promise<{ provider: string; externalRef: string; accountId: string }[]> {
+  return db
+    .select({
+      provider: accountLinks.provider,
+      externalRef: accountLinks.externalRef,
+      accountId: accountLinks.accountId,
+    })
+    .from(accountLinks)
+    .innerJoin(accounts, and(eq(accounts.id, accountLinks.accountId), eq(accounts.userId, userId)))
+    .where(eq(accountLinks.userId, userId));
 }
 
 /** Q4. Categorías del usuario. */
@@ -236,4 +253,37 @@ export async function upsertAccountLink(
     on conflict (user_id, provider, external_ref) do update set account_id = excluded.account_id
     returning id`);
   return rows.length > 0;
+}
+
+/**
+ * W0b (--link/--relink, "Crear cuenta nueva"). Cuenta + enlace en una transacción, para el userId
+ * de --email. Mismas columnas que `src/server/accounts.ts → insertAccountQuery`.
+ */
+export async function createAccountWithLink(
+  db: ScriptDb,
+  userId: string,
+  provider: ProviderId,
+  externalRef: string,
+  input: AccountInput,
+): Promise<{ accountId: string }> {
+  return db.transaction(async (tx) => {
+    const [row] = await tx
+      .insert(accounts)
+      .values({
+        userId,
+        name: input.name,
+        type: input.type,
+        currency: input.currency,
+        initialBalanceMinor: input.initialBalanceMinor,
+      })
+      .returning({ id: accounts.id });
+    await tx
+      .insert(accountLinks)
+      .values({ userId, accountId: row.id, provider, externalRef })
+      .onConflictDoUpdate({
+        target: [accountLinks.userId, accountLinks.provider, accountLinks.externalRef],
+        set: { accountId: row.id },
+      });
+    return { accountId: row.id };
+  });
 }

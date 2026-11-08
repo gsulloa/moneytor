@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { planSync } from "./engine.ts";
 import type { LinkedAccount } from "./engine.ts";
-import { renderPlanTable, renderSummary } from "./render.ts";
+import { renderPlanTable, renderSummary, renderUncategorizedHint, renderUnlinked } from "./render.ts";
 import { createRedactor } from "./sanitize.ts";
 
 const A: LinkedAccount = {
@@ -61,4 +61,25 @@ test("el resumen menciona las conversiones en transferencia", () => {
   };
   assert.match(renderSummary(counts, true), /1 convertidos en transferencia/);
   assert.match(renderSummary(counts, false), /1 por convertir en transferencia/);
+});
+
+test("renderUncategorizedHint", () => {
+  assert.equal(renderUncategorizedHint(0, { hasRules: false, committed: false }), "");
+  const one = renderUncategorizedHint(1, { hasRules: false, committed: false });
+  assert.match(one, /1 movimiento quedaría/);
+  assert.match(one, /rules\.example\.json/);
+  const three = renderUncategorizedHint(3, { hasRules: true, committed: true });
+  assert.match(three, /3 movimientos quedaron/);
+  assert.match(three, /\/movimientos/);
+});
+
+test("renderUnlinked sin sugerida explica el criterio", () => {
+  const out = renderUnlinked([
+    {
+      external: { ref: "r", name: "Tarjeta", kind: "credit_card", currency: "CLP" },
+      reason: "sin enlace",
+      suggestion: null,
+    },
+  ]);
+  assert.match(out, /mismo tipo y moneda/);
 });

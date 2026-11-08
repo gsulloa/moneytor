@@ -53,6 +53,14 @@ test("parseCli", () => {
   }
 });
 
+test("parseCli: --relink", () => {
+  const base = ["fake", "--email", "a@b.cl"];
+  const on = parseCli([...base, "--relink"], [], TODAY);
+  const off = parseCli(base, [], TODAY);
+  assert.equal(on.kind === "run" && on.common.relink, true);
+  assert.equal(off.kind === "run" && off.common.relink, false);
+});
+
 test("findParamCollisions detecta flags comunes y repetidos", () => {
   const spec = (flag: string) => ({ name: flag, flag, secret: false, required: false, description: "" });
   assert.deepEqual(findParamCollisions([spec("--email"), spec("--rut"), spec("--rut")]), [

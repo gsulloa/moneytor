@@ -64,3 +64,15 @@ test("suggestAccount ignora archivadas y desempata por nombre", () => {
   const card = [acc({ id: "1", name: "Visa", type: "credit_card" }), acc({ id: "2", name: "Zeta" })];
   assert.equal(suggestAccount(ext({ kind: "credit_card", name: "Tarjeta" }), card)?.id, "1");
 });
+
+test("suggestAccount no sugiere cuentas de otro tipo", () => {
+  const card = ext({ kind: "credit_card", name: "Tarjeta" });
+  assert.equal(suggestAccount(card, [acc({ id: "1", name: "Banco", type: "bank" })]), null);
+});
+
+test("suggestAccount excluye las cuentas ya enlazadas (takenAccountIds)", () => {
+  const only = [acc({ id: "1", name: "Banco" })];
+  assert.equal(suggestAccount(ext({}), only, { takenAccountIds: new Set(["1"]) }), null);
+  const two = [...only, acc({ id: "2", name: "Otro banco" })];
+  assert.equal(suggestAccount(ext({}), two, { takenAccountIds: new Set(["1"]) })?.id, "2");
+});
