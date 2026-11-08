@@ -7,6 +7,7 @@ import type { BrowserSession, Logger } from "./provider.ts";
 
 export type BrowserHandle = {
   session: BrowserSession;
+  saveSession(): Promise<void>;
   close(opts: { saveSession: boolean }): Promise<void>;
 };
 
@@ -42,17 +43,20 @@ export async function launchBrowser(opts: {
     storageState,
   });
   const page = await context.newPage();
+  const save = async (): Promise<void> => {
+    if (!opts.sessionFile) return;
+    const state = await context.storageState();
+    await mkdir(dirname(opts.sessionFile), { recursive: true, mode: 0o700 });
+    await writeFile(opts.sessionFile, JSON.stringify(state), { mode: 0o600 });
+    await chmod(opts.sessionFile, 0o600);
+    opts.log.info("Sesión del navegador guardada (permisos 0600).");
+  };
   return {
     session: { context, page },
+    saveSession: save,
     async close({ saveSession }) {
       try {
-        if (saveSession && opts.sessionFile) {
-          const state = await context.storageState();
-          await mkdir(dirname(opts.sessionFile), { recursive: true, mode: 0o700 });
-          await writeFile(opts.sessionFile, JSON.stringify(state), { mode: 0o600 });
-          await chmod(opts.sessionFile, 0o600);
-          opts.log.info("Sesión del navegador guardada (permisos 0600).");
-        }
+        if (saveSession) await save();
       } finally {
         await browser.close();
       }

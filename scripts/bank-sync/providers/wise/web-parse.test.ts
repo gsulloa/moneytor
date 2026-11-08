@@ -1,21 +1,24 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { planSync } from "../../core/engine.ts";
-import type { LinkedAccount } from "../../core/engine.ts";
 import { BankSyncError } from "../../core/errors.ts";
-import type { DateRange, ExternalAccount } from "../../core/provider.ts";
-import { hasTransferHint } from "../../core/text.ts";
+import type { DateRange } from "../../core/provider.ts";
+import { createRedactor } from "../../core/sanitize.ts";
 import {
   activityDirection,
   activityStatus,
   activityWindows,
   allTransactionsUrl,
   collectActivities,
+  detailTargets,
+  detailUrl,
+  formatWiseAmount,
+  gatewayPathTemplate,
   isLoggedInUrl,
+  jarSlug,
   matchActivitiesUrl,
   matchBalancesUrl,
-  normalizeActivities,
+  namedJar,
   parseActivities,
   parseWebBalances,
   parseWiseAmount,
@@ -24,16 +27,12 @@ import {
   splitWindow,
   webAccounts,
 } from "./web-parse.ts";
-import type { WiseActivity } from "./web-parse.ts";
+import type { WebBalance, WiseActivity } from "./web-parse.ts";
 
 const fx = (name: string): unknown =>
   JSON.parse(readFileSync(`scripts/bank-sync/providers/wise/fixtures/web/${name}`, "utf8"));
 
 const OCT: DateRange = { from: "2026-10-01", to: "2026-10-31" };
-const OWN = new Set(["EUR", "CLP", "JPY"]);
-const acts = (): WiseActivity[] => parseActivities(fx("activities-2026-10.json"));
-const run = (a: WiseActivity[] = acts(), own: ReadonlySet<string> = OWN) =>
-  normalizeActivities(a, { range: OCT, ownCurrencies: own });
 const act = (o: Partial<WiseActivity> = {}): WiseActivity => ({ id: "x", ...o });
 
 test("parseWiseAmount: formatos válidos", () => {
@@ -86,70 +85,6 @@ test("activityStatus", () => {
   assert.equal(activityStatus("CANCELLED"), "cancelled");
   assert.equal(activityStatus("OTHER"), "unknown");
   assert.equal(activityStatus(null), "unknown");
-});
-
-test("normalizeActivities sobre el fixture", () => {
-  const { items, warnings } = run();
-  const byId = (id: string, cur: string) =>
-    items.find((i) => i.movement.externalId === id && i.currency === cur)?.movement;
-  const id = (n: number) => `${n === 11 ? "MYSTERY" : "TRANSFER"}:${9000000 + n}`;
-
-  const a1 = byId(id(1), "EUR");
-  assert.ok(a1);
-  assert.equal(a1.direction, "out");
-  assert.equal(a1.amountMinor, BigInt(123456));
-  assert.equal(a1.date, "2026-10-10");
-  assert.ok(a1.description.includes("TRANSFERENCIA WISE A TITULAR FICTICIO - 1.300.000 CLP"));
-  assert.ok(hasTransferHint(a1.description));
-
-  const a2 = byId(id(2), "EUR");
-  assert.equal(a2?.direction, "in");
-  assert.equal(a2?.amountMinor, BigInt(5000));
-
-  const a3 = byId(`CARD_TRANSACTION:${9000000 + 3}`, "EUR");
-  assert.equal(a3?.direction, "out");
-  assert.equal(a3?.amountMinor, BigInt(1230));
-  assert.equal(a3?.counterparty?.name, "Comercio & Cía");
-
-  const a4 = byId(`BALANCE_DEPOSIT:${9000000 + 4}`, "EUR");
-  assert.equal(a4?.direction, "in");
-  assert.equal(a4?.amountMinor, BigInt(50000));
-  assert.ok(a4 && hasTransferHint(a4.description));
-
-  const cid = `CONVERSION:${9000000 + 5}`;
-  const out = byId(cid, "EUR");
-  const inn = byId(cid, "CLP");
-  assert.equal(out?.direction, "out");
-  assert.equal(out?.amountMinor, BigInt(10000));
-  assert.equal(inn?.direction, "in");
-  assert.equal(inn?.amountMinor, BigInt(105000));
-
-  assert.equal(byId(id(6), "EUR"), undefined);
-  const a7 = byId(id(7), "EUR");
-  assert.equal(a7?.status, "pending");
-  assert.equal(a7?.date, "2026-10-25");
-  const a8 = byId(`CARD_TRANSACTION:${9000000 + 8}`, "JPY");
-  assert.equal(a8?.amountMinor, BigInt(1500));
-  assert.equal(byId(id(9), "EUR"), undefined);
-  assert.equal(byId(id(10), "EUR")?.date, "2026-10-01");
-  assert.equal(byId(id(11), "EUR"), undefined);
-
-  assert.ok(warnings.some((w) => w.includes("1 actividades sin dirección reconocible")));
-  assert.ok(!warnings.join(" ").includes("Titular"));
-  assert.ok(!warnings.join(" ").includes("Comercio"));
-});
-
-test("una conversión sin balance destino emite una sola pata", () => {
-  const { items } = run(acts(), new Set(["EUR"]));
-  const conv = items.filter((i) => i.movement.externalId.startsWith("CONVERSION:"));
-  assert.equal(conv.length, 1);
-  assert.equal(conv[0].currency, "EUR");
-});
-
-test("normalizeActivities deduplica", () => {
-  const once = run();
-  const twice = run([...acts(), ...acts()]);
-  assert.equal(twice.items.length, once.items.length);
 });
 
 test("activityWindows", () => {
@@ -238,7 +173,8 @@ test("matchers de URL", () => {
     matchBalancesUrl("https://wise.com/gateway/v4/profiles/12345678/balances?types=STANDARD"),
     "12345678",
   );
-  assert.equal(matchBalancesUrl("https://wise.com/gateway/v2/profiles/12345678/balances"), null);
+  assert.equal(matchBalancesUrl("https://wise.com/gateway/v2/profiles/12345678/balances"), "12345678");
+  assert.equal(matchBalancesUrl("https://wise.com/gateway/v4/profiles/1/balances/123"), null);
   assert.equal(isLoggedInUrl("https://wise.com/home"), true);
   assert.equal(isLoggedInUrl("https://wise.com/all-transactions?from=a"), true);
   assert.equal(isLoggedInUrl("https://wise.com/login"), false);
@@ -250,18 +186,85 @@ test("matchers de URL", () => {
   );
 });
 
+const STD = (id: number, currency: string): WebBalance => ({ id, currency, type: "STANDARD", name: null });
+
 test("cuentas y balances", () => {
-  assert.deepEqual(
-    webAccounts("12345678", ["JPY", "EUR"]).map((a) => a.ref),
-    ["wise:12345678:EUR", "wise:12345678:JPY"],
-  );
-  assert.throws(() => webAccounts("abc", ["EUR"]), BankSyncError);
-  assert.deepEqual(parseWebBalances(fx("balances.json")), [
-    { currency: "EUR" },
-    { currency: "CLP" },
-    { currency: "JPY" },
+  const balances = parseWebBalances(fx("balances.json"));
+  assert.deepEqual(balances, [
+    { id: 1001, currency: "EUR", type: "STANDARD", name: null },
+    { id: 1002, currency: "EUR", type: "SAVINGS", name: "Bote" },
+    { id: 1003, currency: "CLP", type: "STANDARD", name: null },
+    { id: 1004, currency: "JPY", type: "STANDARD", name: null },
   ]);
+  const accounts = webAccounts("12345678", balances!);
+  assert.deepEqual(
+    accounts.map((a) => a.ref),
+    ["wise:7c222fb2:CLP", "wise:7c222fb2:EUR", "wise:7c222fb2:EUR:bote", "wise:7c222fb2:JPY"],
+  );
+  assert.ok(accounts.some((a) => a.name === "Wise EUR Bote"));
+  const long = webAccounts("123456789", [STD(1, "EUR")]);
+  assert.equal(long[0].ref, "wise:f7c3bc1d:EUR");
+  assert.ok(!/\d{9,}/.test(long[0].ref));
+  const bs7 = webAccounts("123456789", parseWebBalances(fx("balances-bs7.json"))!);
+  const jar = bs7.find((a) => a.balanceType === "SAVINGS");
+  assert.equal(jar?.ref, "wise:f7c3bc1d:EUR:eur-bote");
+  assert.equal(jar?.name, "Wise EUR Bote");
+  assert.throws(() => webAccounts("abc", []), BankSyncError);
   assert.equal(parseWebBalances({}), null);
+  assert.equal(parseWebBalances({ balances: [STD(1, "EUR")] })?.length, 1);
+});
+
+test("jarSlug", () => {
+  assert.equal(jarSlug("EUR Bote", 1), "eur-bote");
+  assert.equal(jarSlug("Ahorro Viaje ñandú!!", 1), "ahorro-viaje-nandu");
+  const anon = jarSlug(null, 2002);
+  assert.ok(anon.startsWith("jar-"));
+  assert.equal(anon.length, 10);
+  assert.equal(jarSlug(null, null), "jar");
+});
+
+test("namedJar", () => {
+  const bs7 = webAccounts("123456789", parseWebBalances(fx("balances-bs7.json"))!);
+  const to = namedJar(act({ shortTitle: "A <strong>EUR Bote</strong>" }), bs7);
+  assert.equal(to?.jar.ref, "wise:f7c3bc1d:EUR:eur-bote");
+  assert.equal(to?.from, false);
+  assert.equal(namedJar(act({ shortTitle: "De <strong>EUR Bote</strong>" }), bs7)?.from, true);
+  const old = webAccounts("12345678", parseWebBalances(fx("balances.json"))!);
+  assert.ok(namedJar(act({ title: "<strong>EUR Bote</strong>" }), old));
+  assert.equal(namedJar(act({ title: "<strong>Titular Ficticio</strong>" }), bs7), null);
+});
+
+test("formatWiseAmount", () => {
+  assert.equal(formatWiseAmount({ minor: BigInt(1200000), currency: "CLP" }), "1.200.000 CLP");
+  assert.equal(formatWiseAmount({ minor: BigInt(100000), currency: "EUR" }), "1.000,00 EUR");
+  assert.equal(formatWiseAmount({ minor: BigInt(5), currency: "EUR" }), "0,05 EUR");
+});
+
+test("detailTargets y detailUrl", () => {
+  const R = { from: "2025-08-25", to: "2025-09-08" };
+  const all = parseActivities(fx("activities-bs7.json"));
+  assert.deepEqual(detailTargets(all, R).targets, [
+    { resourceType: "TRANSFER", resourceId: "7000001" },
+    { resourceType: "TRANSFER", resourceId: "7000003" },
+  ]);
+  assert.equal(detailTargets([...all, all[0]], R).targets.length, 2);
+  assert.equal(detailTargets(all, R, undefined, 1).truncated, 1);
+  assert.equal(
+    detailUrl({ resourceType: "TRANSFER", resourceId: "7000001" }),
+    "https://wise.com/transactions/activities/by-resource/TRANSFER/7000001",
+  );
+});
+
+test("gatewayPathTemplate", () => {
+  assert.equal(
+    gatewayPathTemplate("https://wise.com/gateway/v4/profiles/123456789/balances?x=1"),
+    "/gateway/v4/profiles/{id}/balances",
+  );
+  assert.equal(
+    gatewayPathTemplate("https://wise.com/gateway/v3/profiles/1/quotes/11111111-2222-3333-4444-555555555555"),
+    "/gateway/v3/profiles/{id}/quotes/{uuid}",
+  );
+  assert.equal(gatewayPathTemplate("https://otro.com/gateway/v1/x"), null);
 });
 
 test("scrubWebCapture", () => {
@@ -274,42 +277,36 @@ test("scrubWebCapture", () => {
   assert.ok(!out.includes("attachments"));
 });
 
+test("sanitización de capturas: sin nombres, IBAN, BIC ni email", () => {
+  const data = {
+    activities: parseActivities(fx("activities-bs7.json")),
+    detail: fx("detail-bridge.json"),
+  };
+  const scrubbed = scrubWebCapture(data, { keepNames: ["EUR Bote"] });
+  const out = JSON.stringify(createRedactor().json(scrubbed));
+  for (const bad of [
+    "Titular Ficticio",
+    "Titular",
+    "Ficticio",
+    "ES9121000418450200054242",
+    "ES91 2100",
+    "BSCHESMMXXX",
+    "titular@example.invalid",
+    "example.invalid",
+  ]) {
+    assert.ok(!out.includes(bad), bad);
+  }
+  // El redactor puede enmascarar aún más (p. ej. "****"); el scrub ya deja solo los últimos 4.
+  const before = JSON.stringify(scrubbed);
+  for (const good of ["EUR Bote", "[contraparte]", "****4242"]) {
+    assert.ok(before.includes(good), good);
+  }
+  assert.ok(out.includes("EUR Bote") && out.includes("[contraparte]"));
+});
+
 test("parseWiseMode", () => {
   assert.equal(parseWiseMode(undefined), "browser");
   assert.equal(parseWiseMode(""), "browser");
   assert.equal(parseWiseMode("API"), "api");
   assert.throws(() => parseWiseMode("x"), BankSyncError);
-});
-
-test("una conversión se planifica como una sola transferencia", () => {
-  const { items } = run();
-  const link = (cur: string): LinkedAccount => {
-    const external: ExternalAccount = {
-      ref: `wise:12345678:${cur}`,
-      name: `Wise ${cur}`,
-      kind: "wallet",
-      currency: cur,
-    };
-    return {
-      externalRef: external.ref,
-      accountId: `wise-${cur.toLowerCase()}`,
-      accountName: external.name,
-      currency: cur,
-      external,
-    };
-  };
-  const conv = items
-    .filter((i) => i.movement.externalId.startsWith("CONVERSION:"))
-    .map((i) => ({ account: link(i.currency), movement: i.movement }));
-  assert.equal(conv.length, 2);
-  const result = planSync({
-    range: OCT,
-    includePending: false,
-    items: conv,
-    existingExternalKeys: new Set(),
-    windowTxs: [],
-    categorize: (() => ({ via: "respaldo", categoryId: null, name: "Por categorizar" })) as never,
-  });
-  assert.equal(result.counts.transfer, 1);
-  assert.equal(result.counts.create, 0);
 });

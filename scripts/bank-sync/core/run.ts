@@ -13,7 +13,7 @@ import { createProviderContext } from "./context.ts";
 import { connectScriptDb, describeDatabase, scriptDatabaseUrl } from "./db.ts";
 import { planSync } from "./engine.ts";
 import type { LinkedAccount } from "./engine.ts";
-import { BankSyncError } from "./errors.ts";
+import { BankSyncError, markReported } from "./errors.ts";
 import { DEFAULT_FX_BANDS } from "./fx.ts";
 import type { FxBands } from "./fx.ts";
 import { promptAccountLinks } from "./link.ts";
@@ -118,6 +118,7 @@ export async function runSync(
   const readerRef: { current: ReturnType<typeof createLineReader> | null } = { current: null };
   const getReader = () => (readerRef.current ??= createLineReader());
   let dispose: ((o: { success: boolean }) => Promise<void>) | null = null;
+  let created: ReturnType<typeof createProviderContext> | null = null;
   let success = false;
   try {
     // Usuario primero: antes de tocar el banco o pedir la clave.
@@ -143,7 +144,7 @@ export async function runSync(
       redactor,
       log,
     });
-    const created = createProviderContext({
+    created = createProviderContext({
       providerId: opts.providerId,
       range,
       headful: common.headful,
@@ -159,6 +160,7 @@ export async function runSync(
 
     log.info(`Entrando a ${provider.label}…`);
     await provider.login(ctx, creds);
+    await created.persistSession();
     const externals = await provider.listAccounts(ctx);
     validateExternalAccounts(externals);
 
@@ -348,6 +350,13 @@ export async function runSync(
     }
     if (result.categoriesCreated > 0) out(`Se creó la categoría «${UNCATEGORIZED_CATEGORY_NAME}».`);
     success = true;
+  } catch (e) {
+    if (created?.isBrowserOpen()) {
+      log.error(e instanceof Error ? e.message : String(e));
+      log.info("Cerrando el navegador…");
+      markReported(e);
+    }
+    throw e;
   } finally {
     try {
       if (dispose) await dispose({ success });

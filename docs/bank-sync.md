@@ -168,7 +168,7 @@ pnpm bank-sync fake --email tu@email.com --file fixtures/fake-d9-run2.json --fro
 
 ## Sesión y capturas
 
-- `--save-session` guarda el estado del navegador en `.bank-sync/sessions/` (carpeta 0700, archivo 0600). `.bank-sync/` está en `.gitignore`.
+- `--save-session` guarda el estado del navegador en `.bank-sync/sessions/` (carpeta 0700, archivo 0600). `.bank-sync/` está en `.gitignore`. La sesión se guarda **apenas termina el login** y otra vez al terminar bien: si la corrida falla después, no hay que volver a iniciar sesión. Si el error ocurre con el navegador abierto, el mensaje aparece **antes** de «Cerrando el navegador…» (un cierre por error no es un deslogueo).
 - `--capture <carpeta>` debe estar **dentro de `.bank-sync/`** (por ejemplo `.bank-sync/captures`) o **fuera del repo**; cualquier otra ruta dentro del repo es un error de uso. Cada archivo queda 0600.
 - Todo log, tabla y captura pasa por el redactor: RUT, emails, números de cuenta/tarjeta (≥ 9 dígitos), contraseñas, tokens y nombres de titular se enmascaran (`****6789`, `[redactado]`, `***`). Los proveedores deben registrar los datos personales que conozcan con `ctx.redact(...)` apenas los obtengan (nombre del titular, RUT, números de cuenta). Los secretos de `params` se registran solos. Al registrar un nombre de titular con `ctx.redact(nombre)` se ocultan también sus variantes (inicial más apellido, apellidos, apellido solo, con y sin tildes, por palabra completa). Es heurístico: revisa la captura antes de compartirla. Los apellidos de menos de 4 letras no se ocultan solos.
 - La base guarda la glosa sin enmascarar (es tu propia base); los logs y la tabla sí la enmascaran.
@@ -386,31 +386,88 @@ pnpm bank-sync wise --email tu@email.com
 Corre headless y reutiliza `.bank-sync/sessions/wise.json`. Si la sesión expiró, el script pide
 repetir con `--headful --save-session`. Después de revisar la tabla, agrega `--commit`.
 
-**Cómo se leen los datos:** el script hace `page.goto` a
-`wise.com/all-transactions?from=…&to=…` por ventana mensual (si una ventana llega a 50 actividades
-se parte en semanas y luego en días) y captura la respuesta que la propia página recibe de
-`activities/list`, sin leer ni guardar tokens. Las cuentas salen de los balances `STANDARD` de
-`v4/balances`; si esa respuesta no llega, se usan las monedas de los movimientos y aparece un aviso.
+**Cómo se leen los datos:**
+
+- Los balances se leen de `v4/balances` al abrir `wise.com/home`. Si no llegan, se usan las monedas de
+  los movimientos (con aviso) y no hay jars.
+- Los movimientos: el script hace `page.goto` a `wise.com/all-transactions?from=…&to=…` por ventana
+  mensual (si una ventana llega a 50 actividades se parte en semanas y luego en días) y captura la
+  respuesta que la propia página recibe de `activities/list`, sin leer ni guardar tokens.
+- **Detalle:** se abre `wise.com/transactions/activities/by-resource/TRANSFER/<id>` solo para los
+  envíos salientes y las cargas del rango que no estén canceladas. La lectura es secuencial, con
+  pausas, un tope de 40 páginas, una sola vez por recurso en cada corrida y sin leer tokens (se
+  capturan las respuestas `activities/{id}/details`, `v3 transfers`, `v3 quotes` y `v2 accounts`).
 
 **Qué se importa y decisiones:**
 
-- Una cuenta por balance `STANDARD` con la misma referencia que el modo API (`wise:<perfil>:<moneda>`).
-  Los jars (`SAVINGS`) quedan fuera: sus movimientos aparecen en el balance de la misma moneda.
+- **Cuentas:**
+  - una por balance `STANDARD` (`wise:<clave>:<moneda>`, `Wise EUR`) y una por jar `SAVINGS`
+    (`wise:<clave>:<moneda>:<jar>`, `Wise EUR Bote`);
+  - la `<clave>` son 8 caracteres derivados del perfil (sha1). El id del perfil no aparece, y los dos
+    modos comparten la referencia.
 - La fecha se toma de `finishedOn` (o `visibleOn`) según `APP_TIME_ZONE`. Se pide un día de margen a
   cada lado y lo que cae fuera del rango se descarta.
 - Estados: los cancelados no se importan; los pendientes solo con `--include-pending`.
-- **Conversiones** entre balances propios: una transferencia entre monedas, con el mismo id en las
-  dos patas.
-- **Transferencias EUR a Chile**: un solo egreso en EUR con la glosa
-  `TRANSFERENCIA WISE A <NOMBRE> - <monto CLP> CLP`. Empareja con el abono de Banco de Chile creado por
-  bank-sync (el monto a comparar del lado chileno es el que va en la glosa); si ese abono fue manual o
-  vino de Excel, queda en `review`.
+
+#### Envío puente
+
+Un envío pagado con transferencia desde tu banco (p. ej. Banco de Chile → Wise → Santander) no toca tu
+saldo de Wise. Lo que se importa es:
+
+- una cuenta **destinatario** `wise:recipient:<últimos4>:<moneda>` («BANCO SANTANDER S.A. ··4242»);
+- un ingreso por el monto que llegó (`+1.000 EUR`).
+
+Con el `TRASPASO A:WISE CHILE SPA −1.200.000` de Banco de Chile, el motor arma una transferencia
+CLP→EUR (tasa 1.200 CLP/EUR, dentro de la banda). Cómo se decide si fue puente o pago con saldo, en
+orden:
+
+1. el medio de pago del detalle;
+2. si no hay balance en la moneda de origen, es puente;
+3. el medio preferido del quote;
+4. si nada de lo anterior decide, saldo.
+
+#### Enlazar el destinatario a «Santander EUR»
+
+Primero crea en moneytor la cuenta «Santander EUR» (banco, EUR). Corre
+`pnpm bank-sync wise --email … --link` y, cuando pregunte por «BANCO SANTANDER S.A. ··4242», elige el
+número de «Santander EUR» (o `c` para crearla ahí mismo). Los destinatarios de terceros se dejan sin
+enlazar (`0`) y sus movimientos no se importan. Se puede reenlazar con `--relink`.
+
+#### Otros casos
+
+- **Envío pagado con saldo:** egreso en el balance de origen. Si el destinatario está enlazado, se
+  importa también su ingreso y queda como transferencia; con comisión en la misma moneda, la comisión
+  va aparte como gasto (`COMISION WISE TRANSFERENCIA`).
+- **Carga completada:** ingreso en el balance o jar de destino (`CARGA DE SALDO WISE A EUR BOTE -
+  550.000 CLP`), que se empareja con el traspaso de tu banco chileno.
+- **Conversiones y movimientos entre balances o jars:** transferencia con el mismo id en las dos patas.
+- **Pagos con tarjeta:** egreso en el balance cobrado, con la moneda original en la glosa.
+- **Cancelados:** no se importan. La devolución de una carga cancelada llega a tu banco como abono
+  normal.
+- **Ambigüedad conocida:** si el mismo día hay otro traspaso en CLP cuya tasa contra el monto en EUR
+  también cae en la banda, ambos van a `review`. La solución es acotar la banda en `rules.json`
+  (`"fx": { "CLP/EUR": { "min": 1000, "max": 1300 } }`).
 - Cambiar de modo después de haber importado con el otro puede **duplicar** movimientos, porque los
   ids externos son distintos.
 
-**Privacidad:** no se leen tokens ni headers. Las capturas reemplazan el nombre de la contraparte
-(`title`) y quitan `note` y adjuntos. La sesión queda en un archivo con permisos 0600 dentro de
-`.bank-sync/`.
+**Privacidad:**
+
+- las capturas enmascaran `title` y `shortTitle` (salvo los nombres de tus jars), nombres de
+  destinatarios y titulares, emails, IBAN, números de cuenta y BIC;
+- no guardan `note`, adjuntos ni direcciones;
+- los nombres e IBAN leídos del detalle se registran en el redactor, así que tampoco salen en logs ni
+  en la tabla;
+- `gateway-paths.json` lista las rutas `/gateway/*` vistas, con los ids reemplazados;
+- la sesión queda en un archivo con permisos 0600 dentro de `.bank-sync/`.
+
+**Primera corrida tras #47:**
+
+```bash
+pnpm bank-sync wise --email tu@email.com --headful --save-session --link --capture .bank-sync/captures
+```
+
+Revisa `balances.json`, `detail-NN.json` y `gateway-paths.json`. Si la forma real difiere, se ajusta
+solo `providers/wise/web-details.ts`.
 
 **Errores frecuentes:**
 
@@ -467,7 +524,7 @@ Wise lo exige como máximo cada 90 días, así que a veces no aparece.
 
 #### Qué se importa
 
-- Un `ExternalAccount` por balance `STANDARD`: `wise:<perfil>:<moneda>`, tipo billetera. Los jars
+- Un `ExternalAccount` por balance `STANDARD`: `wise:<clave>:<moneda>` (clave corta del perfil), tipo billetera. Los jars
   (`SAVINGS`) quedan fuera. Los ids de perfil con 9 o más dígitos los rechazaría el core.
 - Movimientos registrados del extracto `COMPACT`, con la fecha local según `APP_TIME_ZONE` y montos
   exactos según los decimales de cada moneda. Los movimientos de monto 0 se omiten.

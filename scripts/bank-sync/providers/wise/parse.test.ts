@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { BankSyncError } from "../../core/errors.ts";
 import { hasTransferHint } from "../../core/text.ts";
 import {
+  accountRef,
   decimalToMinor,
   minorToDecimal,
   normalizeStatement,
@@ -118,13 +119,18 @@ test("wiseAccounts", () => {
   const { accounts, balanceByRef } = wiseAccounts(pickProfile(profiles, "personal"), balances);
   assert.deepEqual(
     accounts.map((a) => a.ref),
-    ["wise:14575282:CLP", "wise:14575282:EUR", "wise:14575282:JPY", "wise:14575282:USD"],
+    ["wise:51d5f475:CLP", "wise:51d5f475:EUR", "wise:51d5f475:JPY", "wise:51d5f475:USD"],
   );
   assert.ok(accounts.every((a) => a.kind === "wallet"));
   assert.equal(accounts[0].name, "Wise CLP");
-  assert.equal(balanceByRef.get("wise:14575282:EUR")?.id, 200001);
+  assert.equal(balanceByRef.get("wise:51d5f475:EUR")?.id, 200001);
   const biz = wiseAccounts(pickProfile(profiles, "business"), balances);
   assert.ok(biz.accounts[0].name.endsWith(" (empresa)"));
+});
+
+test("accountRef usa una clave corta sin números largos", () => {
+  assert.equal(accountRef(123456789, "EUR"), "wise:f7c3bc1d:EUR");
+  assert.ok(!/\d{9,}/.test(accountRef(123456789, "EUR")));
 });
 
 type Row = [string, string, number, string, string];
