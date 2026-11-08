@@ -31,6 +31,7 @@ pnpm bank-sync <proveedor> --help   # incluye los parámetros del proveedor
 | `--include-pending` | Incluye pendientes o no facturados. |
 | `--headful` | Navegador visible (segundo factor, captcha). |
 | `--save-session` | Guarda la sesión del navegador en `.bank-sync/sessions/<proveedor>.json` (permisos 0600). |
+| `--connect [url]` | Usa tu propio Chrome abierto con `pnpm bank-sync chrome` (por defecto `http://127.0.0.1:9222`; acepta un puerto o una URL local). Abre una pestaña propia y la cierra al terminar. No se combina con `--headful` ni `--save-session`. Ver «Conectarse a tu Chrome». |
 | `--capture <carpeta>` | Guarda respuestas crudas **sanitizadas**. |
 
 **Credenciales:** cada proveedor declara sus parámetros (por ejemplo `--rut`, `--password`). El orden de resolución es argumento → variable de entorno → prompt (oculto si es secreto, solo con terminal). **No pases contraseñas como argumento**: quedan en el historial del shell. Usa la variable de entorno o deja que el script la pida. Las credenciales nunca se guardan.
@@ -174,11 +175,62 @@ pnpm bank-sync fake --email tu@email.com --file fixtures/fake-d9-run2.json --fro
 - Todo log, tabla y captura pasa por el redactor: RUT, emails, números de cuenta/tarjeta (≥ 9 dígitos), contraseñas, tokens y nombres de titular se enmascaran (`****6789`, `[redactado]`, `***`). Los proveedores deben registrar los datos personales que conozcan con `ctx.redact(...)` apenas los obtengan (nombre del titular, RUT, números de cuenta). Los secretos de `params` se registran solos. Al registrar un nombre de titular con `ctx.redact(nombre)` se ocultan también sus variantes (inicial más apellido, apellidos, apellido solo, con y sin tildes, por palabra completa). Es heurístico: revisa la captura antes de compartirla. Los apellidos de menos de 4 letras no se ocultan solos.
 - La base guarda la glosa sin enmascarar (es tu propia base); los logs y la tabla sí la enmascaran.
 
+## Conectarse a tu Chrome (recomendado para Wise)
+
+**Por qué.** Algunos sitios (el Turnstile de Cloudflare en Wise) no validan el Chromium de
+Playwright. El script **no** intenta engañar al captcha: tú inicias sesión en tu propio Chrome y
+resuelves los desafíos (D8), y el script solo se conecta para leer.
+
+**Pasos.**
+
+1. `pnpm bank-sync chrome` (o `pnpm bank-sync chrome --port 9333`). Es equivalente a este comando
+   (macOS; en Linux, `google-chrome …`):
+
+   ```bash
+   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --remote-debugging-port=9222 --remote-debugging-address=127.0.0.1 --user-data-dir="$HOME/.bank-sync/chrome-profile"
+   ```
+
+2. En esa ventana, inicia sesión en Wise (o en el banco).
+3. `pnpm bank-sync wise --email tu@email.com --connect` (dry-run); después, con `--commit`.
+   Con otro puerto: `--connect 9333`.
+4. Cierra ese Chrome al terminar.
+
+**Qué hace el script.** Se conecta por CDP, usa el contexto existente, abre una pestaña nueva y
+cierra solo esa. Nunca cierra tu Chrome ni otras pestañas. `--headful` y `--save-session` no
+aplican (error de uso si se combinan).
+
+**Por proveedor.**
+
+- Wise: no espera el login. Si no hay sesión, falla con «Inicia sesión en Wise en ese Chrome y
+  vuelve a correr».
+- Banco de Chile: si la sesión está abierta, salta la clave; si no, hace el login automático en la
+  pestaña.
+- Banco Falabella: igual (la verificación de la sesión abierta aún está por validar en la primera
+  corrida real).
+- Captcha o segundo factor: el script espera a que los completes en esa pestaña.
+- RUT y clave se piden igual, por si la sesión no está abierta.
+
+**Seguridad.**
+
+- Mientras ese Chrome está abierto con depuración remota, **cualquier proceso local** podría
+  controlarlo (y usar tus sesiones): ciérralo al terminar.
+- Solo escucha en `127.0.0.1`, y `--connect` rechaza direcciones no locales.
+- El perfil vive en `~/.bank-sync/chrome-profile` (en tu HOME, fuera del repo, permisos 0700),
+  separado de tu Chrome diario. Chrome exige un perfil no predeterminado para la depuración remota.
+- No se usan técnicas de evasión.
+
+**Errores frecuentes.**
+
+- «No hay un Chrome escuchando en …»: corre `pnpm bank-sync chrome`.
+- «Chrome se abrió pero no responde»: cierra el Chrome que use ese perfil y repite.
+
+**Test opcional.** `pnpm test:connect` (requiere el Chromium de Playwright; sin red).
+
 ## Seguridad y advertencias
 
 - Automatizar el acceso a un banco puede infringir sus términos de uso. Úsalo bajo tu responsabilidad y solo con tus propias cuentas.
 - Un login fallido repetido puede **bloquear tu clave**: el script hace como máximo **1 intento de login por corrida** y no reintenta.
-- Sin bypass de segundo factor ni de captcha: si el banco lo pide, completa el paso a mano con `--headful` (`ctx.waitForHuman`).
+- Sin bypass de segundo factor ni de captcha: si el banco lo pide, completa el paso a mano con `--headful` o en tu Chrome con `--connect` (`ctx.waitForHuman`).
 - Ritmo humano: pausas aleatorias entre cuentas.
 - Las credenciales no se persisten. Corre siempre un dry-run antes de `--commit`.
 - Los scripts corren como administrador local: el `userId` sale solo de `--email`, y toda consulta filtra por él.
@@ -276,6 +328,7 @@ página en `dom-scripts.ts`). Regenera las fixtures con `--capture` (ver `fixtur
 - "No se pudo confirmar el ingreso": corre con `--headful --capture .bank-sync/captures`.
 - "Falta Chromium para Playwright": `pnpm exec playwright install chromium`.
 - "Banco Falabella solo muestra 12 meses": el rango pedido es más antiguo que lo que expone el sitio.
+- Si el modo sin ventana o `--headful` es bloqueado, usa `--connect` (ver «Conectarse a tu Chrome»).
 
 ## Banco de Chile
 
@@ -345,7 +398,7 @@ de usar `--commit`.
 - **Credenciales rechazadas**: no se reintenta, para no bloquear la clave.
 - **Clave bloqueada**: desbloquéala en el banco.
 - **Mi Pass u otro segundo factor**: el script espera hasta 3 minutos a que lo apruebes.
-- **Captcha**: corre con `--headful` y resuélvelo en el navegador.
+- **Captcha**: corre con `--headful` y resuélvelo en el navegador. Si el modo sin ventana o `--headful` es bloqueado, usa `--connect` (ver «Conectarse a tu Chrome»).
 - **Mantención**: intenta más tarde.
 - **Sesión expirada**: borra `.bank-sync/sessions/bancochile.json`.
 - **HTTP 429**: detente y vuelve a intentar más tarde.
@@ -366,6 +419,10 @@ EE. UU., Canadá, Australia, Nueva Zelanda, Singapur y Malasia.
 No hay credenciales por parámetro: el login es la sesión del navegador. Wise inicia sesión con
 Google, passkey o contraseña más OTP, y el script no automatiza nada de eso: tú inicias sesión a
 mano en la ventana de Chromium.
+
+Recomendado: usa `--connect` (ver [Conectarse a tu Chrome](#conectarse-a-tu-chrome-recomendado-para-wise)),
+porque el Turnstile de Cloudflare suele bloquear el Chromium de Playwright. El flujo con
+`--headful --save-session` sigue disponible como alternativa.
 
 **Primera corrida:**
 
