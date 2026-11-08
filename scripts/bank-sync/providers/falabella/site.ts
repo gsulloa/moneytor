@@ -201,7 +201,25 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
     );
   }
 
+  // Solo con --connect: si el Chrome del usuario ya tiene sesión, no se ingresa la clave.
+  async function reuseConnectedSession(): Promise<boolean> {
+    const page = await getPage();
+    await page
+      .goto(FALABELLA.urls.loggedInUrl, { waitUntil: "domcontentloaded", timeout: T.navigation })
+      .catch(() => null);
+    const ok = await poll(page, async () => ((await isLoggedIn()) ? true : null), T.existingSession);
+    if (ok) {
+      ctx.log.info("Banco Falabella: sesión ya abierta en tu Chrome; no se ingresa la clave.");
+      return true;
+    }
+    ctx.log.info(
+      "Banco Falabella: no hay sesión abierta en tu Chrome; se ingresa con RUT y clave (1 intento).",
+    );
+    return false;
+  }
+
   async function loginInner(input: { rut: string; password: string }): Promise<void> {
+    if (ctx.connected && (await reuseConnectedSession())) return;
     const page = await getPage();
     const resp = await page.goto(FALABELLA.urls.home, {
       waitUntil: "domcontentloaded",

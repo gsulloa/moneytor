@@ -8,6 +8,7 @@ import {
   isBankSyncProviderId,
 } from "../../../src/lib/transaction-source.ts";
 import { isValidIsoDate } from "../../../src/lib/transactions.ts";
+import { connectConflict, extractConnectFlag, resolveConnectUrl } from "./connect.ts";
 import { BankSyncError } from "./errors.ts";
 import type { DateRange, ProviderId, ProviderParamSpec } from "./provider.ts";
 
@@ -37,6 +38,7 @@ export type CommonArgs = {
   relink: boolean;
   includePending: boolean;
   saveSession: boolean;
+  connect: string | null; // URL CDP normalizada (loopback) o null
 };
 export type ParsedCli =
   | { kind: "help"; providerId: ProviderId | null }
@@ -86,6 +88,7 @@ export function resolveCaptureDir(input: string, repoRoot: string): string {
 export function findParamCollisions(params: readonly ProviderParamSpec[]): string[] {
   const reserved = new Set<string>(Object.keys(COMMON_OPTIONS));
   reserved.add("h");
+  reserved.add("connect"); // se extrae antes de parseArgs, por eso no está en COMMON_OPTIONS
   const seen = new Set<string>();
   const out: string[] = [];
   for (const p of params) {
@@ -125,10 +128,11 @@ export function parseCli(
   };
   for (const p of specs) options[p.flag.replace(/^--/, "")] = { type: "string" };
 
+  const { rest, raw: rawConnect } = extractConnectFlag(argv.slice(1));
   let values: Record<string, string | boolean | undefined>;
   try {
     values = parseArgs({
-      args: argv.slice(1),
+      args: rest,
       options,
       strict: true,
       allowPositionals: false,
@@ -151,6 +155,14 @@ export function parseCli(
   );
   if (!range.ok) throw usageError(range.error);
 
+  const connect = rawConnect === undefined ? null : resolveConnectUrl(rawConnect);
+  const conflict = connectConflict({
+    connect,
+    headful: values.headful === true,
+    saveSession: values["save-session"] === true,
+  });
+  if (conflict) throw usageError(conflict);
+
   const providerValues: Record<string, string | undefined> = {};
   for (const p of specs) {
     const v = values[p.flag.replace(/^--/, "")];
@@ -170,6 +182,7 @@ export function parseCli(
       relink: values.relink === true,
       includePending: values["include-pending"] === true,
       saveSession: values["save-session"] === true,
+      connect,
     },
     providerValues,
   };
@@ -200,6 +213,8 @@ export function buildHelp(
     "  --include-pending      Incluye movimientos pendientes o no facturados (puede duplicar si el banco cambia el id al contabilizar).",
     "  --headful              Abre el navegador visible (para segundo factor o captcha).",
     "  --save-session         Guarda la sesión del navegador en .bank-sync/sessions/ (permisos 0600).",
+    "  --connect [url]        Usa TU Chrome abierto con pnpm bank-sync chrome (por defecto http://127.0.0.1:9222; solo direcciones locales).",
+    "                         Pestaña propia que se cierra al terminar. No se combina con --headful ni --save-session.",
     "  --capture <carpeta>    Guarda respuestas crudas sanitizadas. Debe estar dentro de .bank-sync/ o fuera del repo.",
     "  -h, --help             Muestra esta ayuda (con <proveedor>, incluye sus parámetros).",
   ];
@@ -211,6 +226,9 @@ export function buildHelp(
     }
   }
   lines.push(
+    "",
+    "Otros comandos:",
+    "  pnpm bank-sync chrome [--port <n>]   Abre Google Chrome con un perfil dedicado y depuración local para --connect.",
     "",
     "No pases contraseñas como argumento: quedan en el historial del shell. Usa la variable de entorno o deja que el script la pida.",
     "Base de datos: DATABASE_URL_UNPOOLED o DATABASE_URL (se lee .env.local si existe).",

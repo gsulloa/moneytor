@@ -2,6 +2,7 @@
 import { existsSync } from "node:fs";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { classifyConnectError, notListeningMessage } from "./connect.ts";
 import { BankSyncError } from "./errors.ts";
 import type { BrowserSession, Logger } from "./provider.ts";
 
@@ -11,17 +12,70 @@ export type BrowserHandle = {
   close(opts: { saveSession: boolean }): Promise<void>;
 };
 
+async function loadPlaywright(): Promise<typeof import("playwright")> {
+  try {
+    return await import("playwright");
+  } catch {
+    throw new BankSyncError("config", "Playwright no está instalado. Ejecuta pnpm install.");
+  }
+}
+
+/** Se conecta por CDP al Chrome del usuario (abierto con `pnpm bank-sync chrome`). Sin evasión. */
+export async function connectBrowser(opts: { url: string; log: Logger }): Promise<BrowserHandle> {
+  const pw = await loadPlaywright();
+  let browser;
+  try {
+    browser = await pw.chromium.connectOverCDP(opts.url, {
+      noDefaults: true,
+      isLocal: true,
+      timeout: 10_000,
+    });
+  } catch (e) {
+    const msg = (e instanceof Error ? e.message : String(e)).split("\n")[0] ?? "";
+    if (classifyConnectError(msg) === "not_listening") {
+      throw new BankSyncError("config", notListeningMessage(opts.url, process.platform));
+    }
+    throw new BankSyncError(
+      "config",
+      `No se pudo conectar a Chrome en ${opts.url}: ${msg}. Revisa que sea el puerto de depuración que abrió \`pnpm bank-sync chrome\`.`,
+    );
+  }
+  const context = browser.contexts()[0];
+  if (!context) {
+    await browser.close();
+    throw new BankSyncError(
+      "config",
+      "El Chrome conectado no tiene una ventana normal abierta. Abre una ventana (no de incógnito) y vuelve a correr.",
+    );
+  }
+  const page = await context.newPage();
+  opts.log.info(
+    `Conectado a tu Chrome en ${opts.url}: el script usa una pestaña nueva y la cierra al terminar.`,
+  );
+  return {
+    session: { context, page },
+    saveSession: async () => {},
+    // En connectOverCDP, Browser.close() solo cierra el WebSocket CDP (playwright-core 1.65:
+    // browserProcess.close = transport.closeAndWait). No cierra Chrome ni otras pestañas. Nunca
+    // llamar context.close(): es el contexto del usuario. Lo verifica core/connect.playwright.ts.
+    async close() {
+      try {
+        if (!page.isClosed()) await page.close();
+      } catch {
+        // el usuario pudo cerrarla
+      } finally {
+        await browser.close();
+      }
+    },
+  };
+}
+
 export async function launchBrowser(opts: {
   headful: boolean;
   sessionFile: string | null;
   log: Logger;
 }): Promise<BrowserHandle> {
-  let pw: typeof import("playwright");
-  try {
-    pw = await import("playwright");
-  } catch {
-    throw new BankSyncError("config", "Playwright no está instalado. Ejecuta pnpm install.");
-  }
+  const pw = await loadPlaywright();
   let browser;
   try {
     browser = await pw.chromium.launch({ headless: !opts.headful });

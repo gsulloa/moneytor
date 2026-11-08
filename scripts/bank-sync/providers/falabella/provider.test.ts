@@ -32,6 +32,7 @@ function makeCtx(includePending = false) {
     providerId: "falabella",
     range: RANGE,
     headful: false,
+    connected: false,
     includePending,
     log: { info: push, warn: push, error: push, debug: push },
     capture: {

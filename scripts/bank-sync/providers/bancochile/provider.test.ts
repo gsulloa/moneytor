@@ -25,6 +25,7 @@ function makeCtx() {
     providerId: "bancochile",
     range: RANGE,
     headful: false,
+    connected: false,
     includePending: false,
     log: { info: push, warn: push, error: push, debug: push },
     capture: {

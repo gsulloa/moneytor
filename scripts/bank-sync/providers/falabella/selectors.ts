@@ -5,6 +5,8 @@ export const FALABELLA = {
   urls: {
     home: "https://www.bancofalabella.cl/",
     loggedInPath: "/web-clientes/techbank-client",
+    // Solo con --connect, para reutilizar una sesión abierta. URL no verificada aún con el sitio real.
+    loggedInUrl: "https://www.bancofalabella.cl/web-clientes/techbank-client",
   },
   // Solo para ESPERAR a que lleguen las peticiones; el cuerpo viene cifrado y nunca se lee.
   responses: {
@@ -87,5 +89,6 @@ export const FALABELLA = {
     cmrTables: 30_000,
     afterResponse: 1_500,
     optionalClick: 5_000,
+    existingSession: 10_000,
   },
 } as const;

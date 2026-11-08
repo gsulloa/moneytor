@@ -2,6 +2,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { buildHelp, findParamCollisions, parseCli, resolveCaptureDir } from "./core/args.ts";
+import { runChromeCommand } from "./core/chrome.ts";
 import { BankSyncError, wasReported } from "./core/errors.ts";
 import { PENDING_UNIT, PROVIDERS } from "./core/registry.ts";
 import { createRedactor } from "./core/sanitize.ts";
@@ -16,6 +17,7 @@ async function main(argv: string[], redactor: ReturnType<typeof createRedactor>)
     process.stderr.write("Error: ejecuta `pnpm bank-sync` desde la raíz del repo.\n");
     return 2;
   }
+  if (argv[0] === "chrome") return runChromeCommand(argv.slice(1));
   if (existsSync(join(cwd, ".env.local"))) {
     try {
       process.loadEnvFile(join(cwd, ".env.local"));
