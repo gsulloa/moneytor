@@ -9,7 +9,11 @@ import {
   extractFunding,
   extractRecipient,
   extractTransferAmounts,
+  extractHolderNames,
   fundingFromValue,
+  holderNameMatches,
+  isProfileUrl,
+  recipientOwnership,
   toMoney,
 } from "./web-details.ts";
 import type { DetailBundle } from "./web-details.ts";
@@ -71,6 +75,8 @@ test("detail-bridge: montos, financiamiento y destinatario", () => {
   assert.equal(r.last4, "4242");
   assert.equal(r.currency, "EUR");
   assert.equal(r.bankName, "BANCO SANTANDER S.A.");
+  assert.equal(r.ownedByCustomer, true);
+  assert.equal(r.holderName, "Titular Ficticio");
   for (const v of [
     "Titular Ficticio",
     "ES9121000418450200054242",
@@ -142,4 +148,49 @@ test("fundingFromValue", () => {
 test("extractDepositBalanceId", () => {
   assert.equal(extractDepositBalanceId(bundle({ transfer: { targetBalanceId: 2002 } })), "2002");
   assert.equal(extractDepositBalanceId(emptyDetailBundle()), null);
+});
+
+test("recipientOwnership", () => {
+  const rinfo = extractRecipient(bridge())!;
+  assert.equal(recipientOwnership({ ...rinfo, ownedByCustomer: true }, []), "own");
+  assert.equal(
+    recipientOwnership({ ...rinfo, ownedByCustomer: false }, ["Titular Ficticio"]),
+    "third_party",
+  );
+  const noFlag = { ...rinfo, ownedByCustomer: null };
+  assert.equal(recipientOwnership(noFlag, ["TITULAR FICTICIO"]), "own");
+  assert.equal(recipientOwnership(noFlag, ["Otra Persona"]), "third_party");
+  assert.equal(recipientOwnership(noFlag, []), "unknown");
+  assert.equal(
+    recipientOwnership({ ...noFlag, holderName: null }, ["Titular Ficticio"]),
+    "unknown",
+  );
+});
+
+test("holderNameMatches", () => {
+  assert.equal(holderNameMatches("Titular Ficticio", "TITULAR  FICTICIO"), true);
+  assert.equal(holderNameMatches("Titular Ficticio", "Titular Andrés Ficticio Soto"), true);
+  assert.equal(holderNameMatches("José Pérez", "Jose Perez"), true);
+  assert.equal(holderNameMatches("Titular", "Titular Ficticio"), false);
+  assert.equal(holderNameMatches("Juan Pérez", "Juan Soto"), false);
+});
+
+test("isProfileUrl y extractHolderNames", () => {
+  assert.equal(isProfileUrl("https://wise.com/gateway/v2/profiles"), true);
+  assert.equal(isProfileUrl("https://wise.com/gateway/v1/profiles/123/"), true);
+  assert.equal(isProfileUrl("https://wise.com/gateway/v4/profiles/123/balances"), false);
+  assert.equal(isProfileUrl("https://evil.com/gateway/v2/profiles"), false);
+  assert.equal(isProfileUrl("no-url"), false);
+  assert.deepEqual(
+    extractHolderNames(
+      [[{ id: 123, fullName: "Titular Ficticio" }, { id: 999, fullName: "Empresa X SpA" }]],
+      "123",
+    ),
+    ["Titular Ficticio"],
+  );
+  assert.deepEqual(
+    extractHolderNames([{ id: 123, details: { firstName: "Titular", lastName: "Ficticio" } }], "123"),
+    ["Titular Ficticio"],
+  );
+  assert.deepEqual(extractHolderNames([null, 5, "x"], null), []);
 });

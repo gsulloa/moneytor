@@ -1,5 +1,6 @@
 // Detalle de actividades de wise.com: TODAS las rutas y nombres de campo supuestos viven aquí. Puro y tolerante: nunca lanza.
 // Las formas no están verificadas (ver fixtures/SOURCE.md).
+import { normalizeDescription } from "../../core/text.ts";
 import { decimalToMinor } from "./parse.ts";
 
 export type DetailKind = "activityDetails" | "transfer" | "quote" | "account";
@@ -16,6 +17,10 @@ export type RecipientInfo = {
   last4: string;
   currency: string | null;
   bankName: string | null;
+  /** ownedByCustomer del recipient v2 (campo oficial); null si no viene como boolean. */
+  ownedByCustomer: boolean | null;
+  /** Nombre del destinatario para comparar con el titular; null si no hay. */
+  holderName: string | null;
   /** Valores personales para ctx.redact: titular, IBAN/número, BIC, email, alias. */
   pii: string[];
 };
@@ -42,6 +47,8 @@ export const TARGET_ACCOUNT_KEYS = [
   "recipientId",
   "targetRecipientId",
 ] as const;
+/** Campo oficial del recipient v2: "Indicates if recipient account belongs to profile owner". */
+export const OWNED_KEY = "ownedByCustomer" as const;
 export const DEPOSIT_BALANCE_KEYS = ["targetBalanceId", "balanceId"] as const;
 
 // URLs
@@ -327,12 +334,104 @@ export function extractRecipient(b: DetailBundle): RecipientInfo | null {
   for (const f of fieldMatch(BIC_FIELD_RE)) add(f.value);
   for (const f of fieldMatch(NUMBER_FIELD_RE)) add(f.value);
 
+  const owned = a[OWNED_KEY];
+  const ownedByCustomer = typeof owned === "boolean" ? owned : null;
+  const holderName = firstStr(
+    obj(a.name)?.fullName,
+    typeof a.name === "string" ? a.name : null,
+    a.accountHolderName,
+    d?.accountHolderName,
+    obj(ub?.name)?.fullName,
+  );
+
   return {
     last4,
     currency: currencyOf(a.currency),
     bankName,
+    ownedByCustomer,
+    holderName,
     pii: [...new Set(pii.filter((p) => p.length >= 4))],
   };
+}
+
+/** Tokens de nombre: NFD sin diacríticos, MAYÚSCULAS, solo A-Z/Ñ, tokens de ≥ 2 letras. */
+function nameTokenSet(s: string): string[] {
+  return normalizeDescription(s)
+    .replace(/[^A-ZÑ ]/g, " ")
+    .split(" ")
+    .filter((t) => t.length >= 2);
+}
+
+/** true si los nombres coinciden: mismos tokens, o el más corto (≥ 2 tokens) está contenido en el otro. */
+export function holderNameMatches(a: string, b: string): boolean {
+  const ta = new Set(nameTokenSet(a));
+  const tb = new Set(nameTokenSet(b));
+  if (ta.size === 0 || tb.size === 0) return false;
+  const [short, long] = ta.size <= tb.size ? [ta, tb] : [tb, ta];
+  if (short.size < 2) return false;
+  for (const t of short) if (!long.has(t)) return false;
+  return true;
+}
+
+export type Ownership = "own" | "third_party" | "unknown";
+
+/** D-f: ownedByCustomer → comparación de nombre con holderNames → unknown. */
+export function recipientOwnership(r: RecipientInfo, holderNames: readonly string[]): Ownership {
+  if (r.ownedByCustomer === true) return "own";
+  if (r.ownedByCustomer === false) return "third_party";
+  const name = r.holderName;
+  if (name && holderNames.length > 0) {
+    return holderNames.some((h) => holderNameMatches(h, name)) ? "own" : "third_party";
+  }
+  return "unknown";
+}
+
+/**
+ * GET de perfil en wise.com: /gateway/vN/profiles o /gateway/vN/profiles/{id}.
+ * Supuesto: la forma no está verificada (ver fixtures/SOURCE.md).
+ */
+export function isProfileUrl(url: string): boolean {
+  try {
+    const u = new URL(url);
+    if (u.hostname !== "wise.com") return false;
+    return /^\/gateway\/v\d+\/profiles(\/\d+)?\/?$/.test(u.pathname);
+  } catch {
+    return false;
+  }
+}
+
+export const HOLDER_NAME_KEYS = ["fullName", "name"] as const;
+
+/** Nombres del titular en respuestas de perfil (objeto o array). Tolerante; nunca lanza. */
+export function extractHolderNames(jsons: readonly unknown[], profileId: string | null): string[] {
+  const out: string[] = [];
+  const join = (o: Record<string, unknown> | null) => {
+    const f = str(o?.firstName);
+    const l = str(o?.lastName);
+    return f && l ? `${f} ${l}` : null;
+  };
+  for (const json of jsons) {
+    for (const x of Array.isArray(json) ? json : [json]) {
+      const o = obj(x);
+      if (!o) continue;
+      const id = str(o.id);
+      if (profileId !== null && id !== null && id !== profileId) continue;
+      const details = obj(o.details);
+      const cands = [
+        str(o.fullName),
+        typeof o.name === "string" ? o.name : null,
+        join(details),
+        str(details?.name),
+        str(details?.fullName),
+        join(o),
+      ];
+      for (const c of cands) {
+        const t = c?.trim();
+        if (t && t.length >= 4 && !out.includes(t)) out.push(t);
+      }
+    }
+  }
+  return out;
 }
 
 export function extractDepositBalanceId(b: DetailBundle): string | null {

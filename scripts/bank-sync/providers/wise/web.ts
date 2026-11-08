@@ -8,6 +8,7 @@ import type {
   DateRange,
   ExternalAccount,
   ExternalMovement,
+  Logger,
   ProviderContext,
 } from "../../core/provider.ts";
 import {
@@ -28,7 +29,13 @@ import {
   webAccounts,
 } from "./web-parse.ts";
 import type { DetailTarget, WebBalance, WiseActivity } from "./web-parse.ts";
-import { addDetailResponse, classifyDetailUrl, emptyDetailBundle } from "./web-details.ts";
+import {
+  addDetailResponse,
+  classifyDetailUrl,
+  emptyDetailBundle,
+  extractHolderNames,
+  isProfileUrl,
+} from "./web-details.ts";
 import type { DetailBundle } from "./web-details.ts";
 import { normalizeActivities } from "./web-classify.ts";
 import type { WebItem } from "./web-classify.ts";
@@ -48,6 +55,46 @@ const DETAIL_SETTLE_MS = 10_000;
 const SESSION_EXPIRED =
   "La sesión de Wise expiró. Corre de nuevo con --headful --save-session.";
 
+export type BalancesPage = Pick<Page, "waitForResponse" | "goto" | "url">;
+
+/**
+ * Navega a /home y lee la respuesta de balances. Un timeout de la navegación no aborta: si la
+ * respuesta llegó se usa; si no, devuelve null y el llamador usa las monedas de los movimientos.
+ * Solo una redirección a /login es error de sesión.
+ */
+export async function readBalancesFromHome(
+  p: BalancesPage,
+  log: Pick<Logger, "warn">,
+): Promise<{ raw: unknown; profileId: string | null } | null> {
+  const [resp, navOk] = await Promise.all([
+    p
+      .waitForResponse(
+        (r) => r.request().method() === "GET" && r.ok() && matchBalancesUrl(r.url()) !== null,
+        { timeout: BALANCES_TIMEOUT_MS },
+      )
+      .catch(() => null),
+    p
+      .goto(`${WISE_WEB_ORIGIN}/home`, { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT_MS })
+      .then(
+        () => true,
+        () => false,
+      ),
+  ]);
+  if (!navOk) {
+    if (p.url().includes("/login")) throw new BankSyncError("auth", SESSION_EXPIRED);
+    log.warn(
+      "Wise: la página de inicio (/home) no cargó a tiempo; se siguen con los balances que alcanzaron a llegar o, si no, con las monedas de los movimientos.",
+    );
+  }
+  if (!resp) return null;
+  // El cuerpo se lee antes de cualquier otra navegación.
+  try {
+    return { raw: await resp.json(), profileId: matchBalancesUrl(resp.url()) };
+  } catch {
+    return null;
+  }
+}
+
 export function createWiseWebProvider(
   deps: WiseWebDeps = {},
 ): Pick<BankProvider, "login" | "listAccounts" | "fetchMovements"> {
@@ -61,11 +108,20 @@ export function createWiseWebProvider(
   let currentKeepNames: string[] = [];
   const gatewayPaths = new Set<string>();
   const detailCache = new Map<string, DetailBundle>();
+  const profileJsons: unknown[] = [];
 
   function onResponse(r: Response): void {
     const t = gatewayPathTemplate(r.url());
     if (t && gatewayPaths.size < 200) gatewayPaths.add(t);
     if (r.request().method() !== "GET") return;
+    if (isProfileUrl(r.url())) {
+      if (r.ok() && profileJsons.length < 5) {
+        r.json()
+          .then((j: unknown) => void profileJsons.push(j))
+          .catch(() => {});
+      }
+      return;
+    }
     const id = matchBalancesUrl(r.url());
     if (id === null || !r.ok()) return;
     r.json()
@@ -76,24 +132,12 @@ export function createWiseWebProvider(
       .catch(() => {});
   }
 
-  async function readBalances(p: Page): Promise<void> {
+  async function readBalances(ctx: ProviderContext, p: Page): Promise<void> {
     if (balancesRaw !== null) return;
-    const [resp] = await Promise.all([
-      p
-        .waitForResponse(
-          (r) => r.request().method() === "GET" && r.ok() && matchBalancesUrl(r.url()) !== null,
-          { timeout: BALANCES_TIMEOUT_MS },
-        )
-        .catch(() => null),
-      p.goto(`${WISE_WEB_ORIGIN}/home`, { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT_MS }),
-    ]);
-    if (!resp) return;
-    // El cuerpo se lee antes de cualquier otra navegación.
-    try {
-      balancesRaw = await resp.json();
-      balancesProfileId = matchBalancesUrl(resp.url());
-    } catch {
-      // sin cuerpo legible: se usan las monedas de los movimientos
+    const r = await readBalancesFromHome(p, ctx.log);
+    if (r && balancesRaw === null) {
+      balancesRaw = r.raw;
+      balancesProfileId = r.profileId;
     }
   }
 
@@ -188,10 +232,12 @@ export function createWiseWebProvider(
       const { page: p } = await ctx.browser();
       page = p;
       p.on("response", onResponse);
-      await p.goto(`${WISE_WEB_ORIGIN}/home`, {
-        waitUntil: "domcontentloaded",
-        timeout: NAV_TIMEOUT_MS,
-      });
+      await p
+        .goto(`${WISE_WEB_ORIGIN}/home`, {
+          waitUntil: "domcontentloaded",
+          timeout: NAV_TIMEOUT_MS,
+        })
+        .catch(() => null);
       await p
         .waitForURL((u) => isLoggedInUrl(u.toString()) || u.pathname.startsWith("/login"), {
           timeout: LOGIN_CHECK_MS,
@@ -220,7 +266,7 @@ export function createWiseWebProvider(
     async listAccounts(ctx: ProviderContext): Promise<ExternalAccount[]> {
       const p = page;
       if (!p) throw new BankSyncError("provider", "El proveedor wise no inició sesión.");
-      await readBalances(p);
+      await readBalances(ctx, p);
       if (balancesRaw !== null) {
         await ctx.capture.save("balances", scrubWebCapture(balancesRaw));
       }
@@ -304,10 +350,13 @@ export function createWiseWebProvider(
         ctx.log.info(`Wise: detalle leído de ${detailCache.size} actividades.`);
       }
 
+      const holderNames = extractHolderNames(profileJsons, profileId);
+      if (holderNames.length > 0) ctx.redact(...holderNames);
       const result = normalizeActivities(acts, {
         range: ctx.range,
         accounts,
         details: detailCache,
+        holderNames,
       });
       // Primero se registra la PII; después se emiten los avisos.
       if (result.pii.length > 0) ctx.redact(...result.pii);

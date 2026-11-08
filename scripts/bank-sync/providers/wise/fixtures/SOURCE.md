@@ -24,3 +24,6 @@
   `v2 accounts`) **no está verificada**: los nombres de campo supuestos están todos en
   `web-details.ts`.
 - Para regenerarlos, corre con `--capture` y revisa `detail-NN.json` y `gateway-paths.json`.
+- `ownedByCustomer` (en `accounts[]` de `detail-bridge.json`) es un campo **oficial** del recipient v2
+  de Wise (`docs.wise.com/api-reference/recipient/recipient.md`). La forma de las respuestas de perfil
+  (`/gateway/vN/profiles[/id]`), de donde se lee el nombre del titular, **no está verificada**.
