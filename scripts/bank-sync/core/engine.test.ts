@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { planSync } from "./engine.ts";
 import type { ExistingTx, LinkedAccount, PlanInput } from "./engine.ts";
+import { buildFxBands } from "./fx.ts";
 import type { ExternalMovement } from "./provider.ts";
 
 const RANGE = { from: "2025-08-01", to: "2025-09-05" };
@@ -171,7 +172,8 @@ test("transferencia entre monedas distintas", () => {
   assert.deepEqual(kinds(strong), ["transfer"]);
   const bothHints = plan([
     { account: A, movement: payOut() },
-    { account: usd, movement: payIn({ amountMinor: BigInt(11) }) },
+    // 10.000 CLP / 10,00 USD = 1.000 CLP/USD (en banda)
+    { account: usd, movement: payIn({ amountMinor: BigInt(1000) }) },
   ]);
   assert.deepEqual(kinds(bothHints), ["transfer"]);
   const oneHint = plan([
@@ -309,7 +311,8 @@ test("D9: ventana de 3 días, monto distinto y falta de glosa no convierten", ()
 
 test("D9: entre monedas exige glosa también en la nota existente", () => {
   const w = acc("W", "USD");
-  const wise = mv({ description: "WISE CARGA DE SALDO", direction: "in", date: "2025-08-22", amountMinor: BigInt(1999) });
+  // 50.000 CLP / 49,99 USD ≈ 1.000 CLP/USD (en banda)
+  const wise = mv({ description: "WISE CARGA DE SALDO", direction: "in", date: "2025-08-22", amountMinor: BigInt(4999) });
   const withNote = plan([{ account: w, movement: wise }], {
     windowTxs: [looseA({ note: "TRANSFERENCIA A WISE" })],
   });
@@ -468,4 +471,152 @@ test("real: solo la CMR en el lote y la CC ya creada por bank-sync → convert:t
     },
   );
   assert.deepEqual(kinds(p), ["convert:transfer"]);
+});
+
+// --- Corrida real 2025-09-07 (#45): desambiguación de transferencias ---
+function realAcc(
+  id: string,
+  name: string,
+  kind: "checking" | "credit_card",
+  currency: string,
+): LinkedAccount {
+  return {
+    externalRef: `ref-${id}`,
+    accountId: id,
+    accountName: name,
+    currency,
+    external: { ref: `ref-${id}`, name, kind, currency },
+  };
+}
+const BCH = realAcc("bch-cc", "Banco Chile", "checking", "CLP");
+const VI_CLP = realAcc("bch-vi-clp", "Visa Infinite CLP", "credit_card", "CLP");
+const VI_USD = realAcc("bch-vi-usd", "Visa Infinite USD", "credit_card", "USD");
+const VP_CLP = realAcc("bch-vp-clp", "Visa Platinum CLP", "credit_card", "CLP");
+const real = (
+  account: LinkedAccount,
+  externalId: string,
+  date: string,
+  direction: "in" | "out",
+  amount: number,
+  description: string,
+) => ({ account, movement: mv({ externalId, date, direction, amountMinor: BigInt(amount), description }) });
+const REAL_ITEMS = [
+  real(BCH, "cc-1", "2025-09-02", "out", 300000, "CARGO POR PAGO TC"),
+  real(BCH, "cc-2", "2025-09-02", "out", 45000, "CARGO POR PAGO TC"),
+  real(BCH, "cc-3", "2025-09-02", "out", 400000, "PAGO TARJETA DE CREDITO"),
+  real(BCH, "cc-4", "2025-09-02", "out", 1000, "TRASPASO A:COMERCIO DEMOSTRACION"),
+  real(BCH, "cc-5", "2025-09-02", "out", 1200000, "TRASPASO A:WISE CHILE SPA"),
+  real(BCH, "cc-6", "2025-09-02", "out", 1400000, "TRASPASO A:TITULAR EJEMPLO"),
+  real(VI_CLP, "vi-clp-1", "2025-08-30", "in", 300000, "PAGO PESOS TEF PAGO NORMAL"),
+  real(VP_CLP, "vp-clp-1", "2025-08-30", "in", 45000, "PAGO PESOS TEF PAGO NORMAL"),
+  real(VI_USD, "vi-usd-1", "2025-08-30", "in", 40000, "PAGO DOLAR TEF PAGOS INT.VISA"),
+];
+const pick = (...ids: string[]) =>
+  REAL_ITEMS.filter((i) => ids.includes(i.movement.externalId));
+
+test("regresión sintética: 9 movimientos → 3 transferencias, 3 create, 0 review", () => {
+  const p = plan(REAL_ITEMS);
+  assert.deepEqual(p.counts, {
+    create: 3,
+    link: 0,
+    transfer: 3,
+    convert: 0,
+    skipExisting: 0,
+    skipPending: 0,
+    skipInstallment: 0,
+    review: 0,
+  });
+  const byOut = (n: number) => p.transfers.find((t) => t.out.amountMinor === n)!;
+  assert.equal(byOut(300000).in.accountId, "bch-vi-clp");
+  assert.equal(byOut(300000).in.amountMinor, 300000);
+  assert.equal(byOut(45000).in.accountId, "bch-vp-clp");
+  assert.equal(byOut(400000).in.accountId, "bch-vi-usd");
+  assert.equal(byOut(400000).in.amountMinor, 40000);
+  assert.equal(byOut(400000).occurredAt, "2025-09-02");
+  const reasonOf = (id: string) =>
+    p.actions.find((a) => a.kind === "transfer" && a.out.movement.externalId === id)!.reason;
+  assert.ok(reasonOf("cc-3").includes("entre monedas, tasa 1.000 CLP/USD"));
+  assert.ok(reasonOf("cc-1").includes("monto exacto"));
+  assert.deepEqual(p.creates.map((c) => c.externalId).sort(), ["cc-4", "cc-5", "cc-6"]);
+  assert.ok(p.creates.every((c) => c.type === "expense"));
+  const rev = plan([...REAL_ITEMS].reverse());
+  assert.deepEqual(
+    rev.actions.map((a) => [a.kind, a.reason]),
+    p.actions.map((a) => [a.kind, a.reason]),
+  );
+});
+
+test("regresión sintética: sin los pares exactos, dos débiles del mismo nivel → review", () => {
+  const p = plan(pick("cc-1", "cc-3", "vi-usd-1"));
+  assert.deepEqual(kinds(p).sort(), ["review", "review", "review"]);
+});
+
+test("regresión sintética: fuerte único gana sobre débil", () => {
+  const p = plan(pick("cc-1", "vi-clp-1", "vi-usd-1"));
+  assert.equal(p.counts.review, 0);
+  assert.equal(p.counts.transfer, 1);
+  assert.equal(p.counts.create, 1);
+  const t = p.actions.find((a) => a.kind === "transfer")!;
+  assert.ok(t.kind === "transfer" && t.out.movement.externalId === "cc-1");
+  assert.ok(t.reason.includes("monto exacto"));
+  assert.equal(p.creates[0].externalId, "vi-usd-1");
+});
+
+test("regresión sintética: par no listado → create, no review", () => {
+  const gb = realAcc("gb", "GBP", "credit_card", "GBP");
+  const items = [
+    { account: A, movement: mv({ description: "PAGO TARJETA X", direction: "out", amountMinor: BigInt(100000) }) },
+    { account: gb, movement: mv({ description: "PAGO TEF", direction: "in", amountMinor: BigInt(10000) }) },
+  ];
+  assert.deepEqual(kinds(plan(items)), ["create", "create"]);
+  assert.deepEqual(
+    kinds(plan(items, { fx: buildFxBands({ "CLP/GBP": { min: 900, max: 1300 } }) })),
+    ["transfer"],
+  );
+});
+
+const bchExpense = (n: number, extra: Partial<ExistingTx> = {}) =>
+  tx({
+    id: `x-${n}`,
+    accountId: "bch-cc",
+    accountName: "Banco Chile",
+    accountCurrency: "CLP",
+    type: "expense",
+    occurredAt: "2025-09-02",
+    createdByBankSync: true,
+    externalId: `cc-${n}`,
+    note: "PAGO TARJETA",
+    amountMinor: n,
+    ...extra,
+  });
+
+test("D9 #45: entre corridas, la pata USD se convierte solo con la tasa en banda", () => {
+  const p = plan(pick("vi-usd-1"), {
+    windowTxs: [
+      bchExpense(400000),
+      bchExpense(1000),
+      bchExpense(1200000),
+      bchExpense(1400000),
+      bchExpense(300000, { type: "transfer", transferDirection: "out" }),
+      bchExpense(45000, { type: "transfer", transferDirection: "out" }),
+    ],
+  });
+  assert.deepEqual(kinds(p), ["convert:transfer"]);
+  assert.equal(p.conversions[0].existing.amountMinor, 400000);
+  assert.ok(p.actions[0].reason.includes("entre monedas, tasa 1.000 CLP/USD"));
+});
+
+test("D9 #45: exacto único gana sobre débil; dos débiles → review", () => {
+  const usdTx = bchExpense(30000, {
+    id: "x-usd",
+    accountId: "usd-x",
+    accountName: "USD X",
+    accountCurrency: "USD",
+    externalId: "usd-1",
+  });
+  const a = plan(pick("vi-clp-1"), { windowTxs: [bchExpense(300000), usdTx] });
+  assert.deepEqual(kinds(a), ["convert:transfer"]);
+  assert.ok(a.actions[0].reason.includes("monto exacto"));
+  const b = plan(pick("vi-usd-1"), { windowTxs: [bchExpense(300000), bchExpense(400000)] });
+  assert.deepEqual(kinds(b), ["review"]);
 });

@@ -14,6 +14,8 @@ import { connectScriptDb, describeDatabase, scriptDatabaseUrl } from "./db.ts";
 import { planSync } from "./engine.ts";
 import type { LinkedAccount } from "./engine.ts";
 import { BankSyncError } from "./errors.ts";
+import { DEFAULT_FX_BANDS } from "./fx.ts";
+import type { FxBands } from "./fx.ts";
 import { promptAccountLinks } from "./link.ts";
 import type { CurrentLink } from "./link.ts";
 import { createLogger, writeOut } from "./logger.ts";
@@ -255,12 +257,14 @@ export async function runSync(
     const rulesPath = join(opts.repoRoot, "scripts/bank-sync/rules.json");
     const hasRules = existsSync(rulesPath);
     let rules: SyncRule[] = [];
+    let fx: FxBands = DEFAULT_FX_BANDS;
     if (hasRules) {
       const parsed = parseRules(readFileSync(rulesPath, "utf8"));
       if (!parsed.ok) {
         throw new BankSyncError("config", `${parsed.error} en scripts/bank-sync/rules.json`);
       }
       rules = parsed.rules;
+      fx = parsed.fx;
     } else {
       log.info("Sin reglas locales (copia scripts/bank-sync/rules.example.json a rules.json).");
     }
@@ -284,6 +288,7 @@ export async function runSync(
       items,
       existingExternalKeys: existingKeys,
       windowTxs,
+      fx,
       categorize: (type, description) => categorizer.categorize(type, description),
     });
     for (const w of categorizer.warnings) log.warn(w);
