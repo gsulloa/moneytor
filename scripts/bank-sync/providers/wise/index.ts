@@ -11,6 +11,7 @@ import type {
 } from "../../core/provider.ts";
 import { WISE_API_PARAMS, createWiseApiProvider } from "./api.ts";
 import type { WiseApiDeps } from "./api.ts";
+import { verifyWiseConnectedSession } from "./connect.ts";
 import { createWiseWebProvider } from "./web.ts";
 import type { WiseWebDeps } from "./web.ts";
 import { parseWiseMode } from "./web-parse.ts";
@@ -24,7 +25,7 @@ const MODE_PARAM: ProviderParamSpec = {
   secret: false,
   required: false,
   description:
-    "browser (por defecto: sesión del navegador, login manual con --headful) o api (token personal; no sirve para extractos de perfiles UE/UK)",
+    "browser (por defecto: sesión del navegador; recomendado con --connect a tu Chrome, o login manual con --headful) o api (token personal; no sirve para extractos de perfiles UE/UK)",
 };
 
 type Impl = Pick<BankProvider, "login" | "listAccounts" | "fetchMovements">;
@@ -53,8 +54,10 @@ export function createWiseProvider(deps: WiseProviderDeps = {}): BankProvider {
             "Modo navegador: se ignoran --token, --private-key y --profile (solo aplican a --mode api).",
           );
         }
+        if (ctx.connected) await verifyWiseConnectedSession(ctx);
         impl = createWiseWebProvider(deps);
       } else {
+        if (ctx.connected) ctx.log.info("Modo API: se ignora --connect (no usa navegador).");
         impl = createWiseApiProvider(deps);
       }
       return impl.login(ctx, creds);
