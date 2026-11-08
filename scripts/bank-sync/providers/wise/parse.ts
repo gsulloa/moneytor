@@ -1,4 +1,5 @@
 // Normalizadores puros del proveedor Wise (API oficial). Sin red, sin disco.
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { displayExponent } from "../../../../src/lib/money.ts";
 import { APP_TIME_ZONE, addDays, todayInTimeZone } from "../../../../src/lib/periods.ts";
@@ -121,8 +122,13 @@ export function parseBalances(raw: unknown): WiseBalance[] {
     .map((b) => ({ id: b.id, currency: b.currency }));
 }
 
-export function accountRef(profileId: number, currency: string): string {
-  return `wise:${profileId}:${currency}`;
+/** Clave corta y estable del perfil (8 hex). Evita el profileId (≥ 9 dígitos) en los refs. */
+export function wiseProfileKey(profileId: number | string): string {
+  return createHash("sha1").update(String(profileId)).digest("hex").slice(0, 8);
+}
+
+export function accountRef(profileId: number | string, currency: string): string {
+  return `wise:${wiseProfileKey(profileId)}:${currency}`;
 }
 
 export function wiseAccounts(

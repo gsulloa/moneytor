@@ -620,3 +620,35 @@ test("D9 #45: exacto único gana sobre débil; dos débiles → review", () => {
   const b = plan(pick("vi-usd-1"), { windowTxs: [bchExpense(300000), bchExpense(400000)] });
   assert.deepEqual(kinds(b), ["review"]);
 });
+
+// --- Wise ronda 2 (#47): envío puente Banco de Chile → Wise → Santander ---
+const SANT = realAcc("sant-eur", "Santander EUR", "checking", "EUR");
+const SANT_IN = real(
+  SANT,
+  "TRANSFER:7000001:target",
+  "2025-08-30",
+  "in",
+  100000,
+  "TRANSFERENCIA WISE - 1.200.000 CLP",
+);
+
+test("puente sintético: TRASPASO A:WISE CHILE SPA -1.200.000 CLP + Santander +1.000 EUR → transfer entre monedas", () => {
+  const p = plan([...pick("cc-5"), SANT_IN]);
+  assert.deepEqual(kinds(p), ["transfer"]);
+  assert.ok(p.actions[0].reason.includes("entre monedas, tasa 1.200 CLP/EUR"));
+});
+
+test("puente sintético: entre corridas, la pata CLP creada por bank-sync se convierte", () => {
+  const p = plan([SANT_IN], {
+    windowTxs: [bchExpense(1200000, { note: "TRASPASO A:WISE CHILE SPA" })],
+  });
+  assert.deepEqual(kinds(p), ["convert:transfer"]);
+});
+
+test("puente sintético: con TRASPASO A:TITULAR EJEMPLO (1.400 CLP/EUR) hay ambigüedad; la banda acotada la resuelve", () => {
+  const items = [...pick("cc-5", "cc-6"), SANT_IN];
+  const p = plan(items);
+  assert.ok(kinds(p).every((k) => k === "review"));
+  const q = plan(items, { fx: buildFxBands({ "CLP/EUR": { min: 1000, max: 1300 } }) });
+  assert.deepEqual(kinds(q).sort(), ["create", "transfer"]);
+});

@@ -2,7 +2,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { buildHelp, findParamCollisions, parseCli, resolveCaptureDir } from "./core/args.ts";
-import { BankSyncError } from "./core/errors.ts";
+import { BankSyncError, wasReported } from "./core/errors.ts";
 import { PENDING_UNIT, PROVIDERS } from "./core/registry.ts";
 import { createRedactor } from "./core/sanitize.ts";
 import { runSync } from "./core/run.ts";
@@ -78,6 +78,13 @@ main(process.argv.slice(2), redactor)
   })
   .catch((e: unknown) => {
     const debug = process.env.BANK_SYNC_DEBUG === "1";
+    if (wasReported(e)) {
+      process.exitCode = e instanceof BankSyncError && e.code === "usage" ? 2 : 1;
+      if (debug && e instanceof Error && !(e instanceof BankSyncError) && e.stack) {
+        process.stderr.write(`${redactor.text(e.stack)}\n`);
+      }
+      return;
+    }
     if (e instanceof BankSyncError) {
       const msg = redactor.text(e.message);
       if (e.code === "usage") {

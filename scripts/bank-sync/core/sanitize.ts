@@ -11,6 +11,7 @@ export const RUT_RE = /\b\d{1,2}(?:\.\d{3}){2}-[\dkK]\b|\b\d{7,8}-[\dkK]\b/g;
 export const EMAIL_RE = /[^\s@"'<>]+@[^\s@"'<>]+\.[a-z]{2,}/gi;
 export const CARD_GROUPS_RE = /\b\d{4}(?:[ -]\d{4}){2,3}\b/g;
 // ≥ 9: no toca fechas "20261015" ni montos CLP de 8 dígitos.
+export const IBAN_RE = /\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?\b/g;
 export const LONG_DIGITS_RE = /\b\d{9,19}\b/g;
 
 export type RegisteredValues = {
@@ -100,6 +101,7 @@ export function sanitizeText(text: string, registered?: RegisteredValues): strin
     }
   }
   out = out.replace(EMAIL_RE, "[email]");
+  out = out.replace(IBAN_RE, (m) => (digitCount(m) >= 10 ? maskTail(m) : m));
   out = out.replace(RUT_RE, (m) => maskTail(m));
   out = out.replace(CARD_GROUPS_RE, (m) => maskTail(m));
   out = out.replace(LONG_DIGITS_RE, (m) => maskTail(m));

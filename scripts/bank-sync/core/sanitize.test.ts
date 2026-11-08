@@ -79,3 +79,10 @@ test("addPii de un nombre oculta variantes abreviadas por palabra completa", () 
   assert.equal(r.text("PAGO A PEREZ SOTO"), "PAGO A [redactado]");
   assert.equal(r.text("SOTOMAYOR"), "SOTOMAYOR");
 });
+
+test("sanitizeText enmascara IBAN sin tocar texto en mayúsculas", () => {
+  assert.equal(sanitizeText("IBAN ES91 2100 0418 4502 0005 4242"), "IBAN ****4242");
+  assert.equal(sanitizeText("ES9121000418450200054242"), "****4242");
+  assert.equal(sanitizeText("TRASPASO A:WISE CHILE SPA"), "TRASPASO A:WISE CHILE SPA");
+  assert.equal(sanitizeText("PAGO ABCD EFGH IJKL MNOP"), "PAGO ABCD EFGH IJKL MNOP");
+});

@@ -20,7 +20,12 @@ export function createProviderContext(opts: {
   log: Logger;
   capture: Capture;
   redactor: Redactor;
-}): { ctx: ProviderContext; dispose(opts: { success: boolean }): Promise<void> } {
+}): {
+  ctx: ProviderContext;
+  dispose(opts: { success: boolean }): Promise<void>;
+  persistSession(): Promise<void>;
+  isBrowserOpen(): boolean;
+} {
   let handle: Promise<BrowserHandle> | null = null;
   let disposed = false;
 
@@ -62,6 +67,19 @@ export function createProviderContext(opts: {
 
   return {
     ctx,
+    async persistSession() {
+      if (!opts.saveSession || !handle || disposed) return;
+      try {
+        const h = await handle;
+        await h.saveSession();
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        opts.log.warn(`No se pudo guardar la sesión del navegador: ${msg}`);
+      }
+    },
+    isBrowserOpen() {
+      return handle !== null && !disposed;
+    },
     async dispose({ success }) {
       if (disposed) return;
       disposed = true;
