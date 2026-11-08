@@ -1,0 +1,42 @@
+[
+  {
+    "id": "QlM3LUE=", "type": "TRANSFER", "resource": { "type": "TRANSFER", "id": 7000001 },
+    "thumbnail": "icon://out", "title": "<strong>Titular Ficticio</strong>", "shortTitle": "Titular Ficticio",
+    "description": "Enviado", "primaryAmount": "<sensitive>1.000</sensitive> EUR",
+    "secondaryAmount": "<sensitive>1.200.000</sensitive> CLP", "status": "COMPLETED",
+    "finishedOn": "2025-08-30T15:00:00.000Z", "visibleOn": "2025-08-30T15:00:00.000Z", "category": "GENERAL",
+    "isHidden": false, "note": null, "attachments": []
+  },
+  {
+    "id": "QlM3LUI=", "type": "BALANCE_DEPOSIT", "resource": { "type": "TRANSFER", "id": 7000002 },
+    "thumbnail": "icon://topUpCancelled", "title": "<strong>EUR Bote</strong>", "shortTitle": "A <strong>EUR Bote</strong>",
+    "description": "Cancelado", "primaryAmount": "<sensitive>800,00</sensitive> EUR",
+    "secondaryAmount": "<sensitive>960.000</sensitive> CLP", "status": "CANCELLED",
+    "finishedOn": "2025-09-03T13:00:00.000Z", "visibleOn": "2025-09-03T13:00:00.000Z", "category": "MONEY_ADDED",
+    "isHidden": false, "note": null, "attachments": []
+  },
+  {
+    "id": "QlM3LUM=", "type": "BALANCE_DEPOSIT", "resource": { "type": "TRANSFER", "id": 7000003 },
+    "thumbnail": "icon://topUp", "title": "<strong>EUR Bote</strong>", "shortTitle": "A <strong>EUR Bote</strong>",
+    "description": "Añadido", "primaryAmount": "<sensitive>500,00</sensitive> EUR",
+    "secondaryAmount": "<sensitive>550.000</sensitive> CLP", "status": "COMPLETED",
+    "finishedOn": "2025-09-04T12:00:00.000Z", "visibleOn": "2025-09-04T12:00:00.000Z", "category": "MONEY_ADDED",
+    "isHidden": false, "note": null, "attachments": []
+  },
+  {
+    "id": "QlM3LUQ=", "type": "CARD_TRANSACTION", "resource": { "type": "CARD_TRANSACTION", "id": 7000004 },
+    "thumbnail": "https://cdn.invalid/logo.png", "title": "<strong>Tienda Ejemplo</strong>", "shortTitle": "Tienda Ejemplo",
+    "description": "Gastado", "primaryAmount": "<sensitive>23,45</sensitive> EUR",
+    "secondaryAmount": "<sensitive>25,00</sensitive> USD", "status": "COMPLETED",
+    "finishedOn": "2025-09-05T20:00:00.000Z", "visibleOn": "2025-09-05T20:00:00.000Z", "category": "GENERAL",
+    "isHidden": false, "note": null, "attachments": []
+  },
+  {
+    "id": "QlM3LUU=", "type": "CONVERSION", "resource": { "type": "CONVERSION", "id": 7000005 },
+    "thumbnail": "icon://convert", "title": "<strong>EUR Bote</strong>", "shortTitle": "A <strong>EUR Bote</strong>",
+    "description": "Movido", "primaryAmount": "<sensitive>200,00</sensitive> EUR",
+    "secondaryAmount": null, "status": "COMPLETED",
+    "finishedOn": "2025-09-06T12:00:00.000Z", "visibleOn": "2025-09-06T12:00:00.000Z", "category": "GENERAL",
+    "isHidden": false, "note": null, "attachments": []
+  }
+]

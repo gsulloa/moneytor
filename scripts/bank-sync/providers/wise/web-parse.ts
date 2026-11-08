@@ -1,10 +1,12 @@
 // Lógica pura del modo navegador de Wise (actividades de wise.com). Sin Playwright, sin red, sin disco.
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { APP_TIME_ZONE, addDays, rangeDays } from "../../../../src/lib/periods.ts";
 import { BankSyncError } from "../../core/errors.ts";
-import type { DateRange, ExternalAccount, ExternalMovement } from "../../core/provider.ts";
+import type { DateRange, ExternalAccount } from "../../core/provider.ts";
+import { IBAN_RE, maskTail } from "../../core/sanitize.ts";
 import { normalizeDescription } from "../../core/text.ts";
-import { accountRef, decimalToMinor, wiseDate } from "./parse.ts";
+import { accountRef, decimalToMinor, minorToDecimal, wiseDate } from "./parse.ts";
 
 export const WISE_WEB_ORIGIN = "https://wise.com";
 export const ACTIVITY_PAGE_SIZE = 50;
@@ -38,7 +40,7 @@ export function matchActivitiesUrl(url: string): string | null {
 }
 
 export function matchBalancesUrl(url: string): string | null {
-  return matchPath(url, /^\/gateway\/v4\/profiles\/(\d+)\/balances\/?$/);
+  return matchPath(url, /^\/gateway\/v\d+\/profiles\/(\d+)\/balances\/?$/);
 }
 
 export function isLoggedInUrl(url: string): boolean {
@@ -94,7 +96,7 @@ export function parseWiseAmount(text: string): WiseAmount {
   return { minor, currency, sign };
 }
 
-function amountText(text: string): string {
+export function amountText(text: string): string {
   return stripTags(text).replace(/^[+\-−]\s*/, "");
 }
 
@@ -106,6 +108,8 @@ const activitySchema = z.object({
   resource: z.object({ type: z.string(), id: z.union([z.string(), z.number()]) }).nullish(),
   thumbnail: z.string().nullish(),
   title: z.string().nullish(),
+  shortTitle: z.string().nullish(),
+  category: z.string().nullish(),
   description: z.string().nullish(),
   primaryAmount: z.string().nullish(),
   secondaryAmount: z.string().nullish(),
@@ -115,8 +119,8 @@ const activitySchema = z.object({
 });
 export type WiseActivity = z.infer<typeof activitySchema>;
 
-const balanceSchema = z.object({
-  id: z.number().int(),
+const balanceSchema = z.looseObject({
+  id: z.union([z.number(), z.string()]).nullish(),
   currency: z.string(),
   type: z.string(),
   name: z.string().nullish(),
@@ -139,22 +143,36 @@ export function parseActivities(raw: unknown): WiseActivity[] {
   return Array.isArray(parsed.data) ? parsed.data : parsed.data.activities;
 }
 
-export function parseWebBalances(raw: unknown): { currency: string }[] | null {
-  const parsed = z.array(balanceSchema).safeParse(raw);
+export type WebBalance = {
+  id: number | string | null;
+  currency: string;
+  type: "STANDARD" | "SAVINGS";
+  name: string | null;
+};
+
+export function parseWebBalances(raw: unknown): WebBalance[] | null {
+  const parsed = z
+    .union([z.array(balanceSchema), z.object({ balances: z.array(balanceSchema) })])
+    .safeParse(raw);
   if (!parsed.success) return null;
+  const list = Array.isArray(parsed.data) ? parsed.data : parsed.data.balances;
   const seen = new Set<string>();
-  const out: { currency: string }[] = [];
-  for (const b of parsed.data) {
-    if (b.type.toUpperCase() !== "STANDARD" || seen.has(b.currency)) continue;
-    seen.add(b.currency);
-    out.push({ currency: b.currency });
+  const out: WebBalance[] = [];
+  for (const b of list) {
+    const type = b.type.toUpperCase();
+    if ((type !== "STANDARD" && type !== "SAVINGS") || !/^[A-Z]{3}$/.test(b.currency)) continue;
+    if (type === "STANDARD") {
+      if (seen.has(b.currency)) continue;
+      seen.add(b.currency);
+    }
+    out.push({ id: b.id ?? null, currency: b.currency, type, name: b.name ?? null });
   }
   return out;
 }
 
 // Clasificación
 
-function norm(s: string): string {
+export function normText(s: string): string {
   return s
     .normalize("NFD")
     .replace(/\p{Diacritic}/gu, "")
@@ -164,9 +182,9 @@ function norm(s: string): string {
 
 export function isConversion(a: WiseActivity): boolean {
   return (
-    norm(a.resource?.type ?? "").includes("conversion") ||
-    norm(a.type ?? "").includes("conversion") ||
-    norm(a.description ?? "").startsWith("convert")
+    normText(a.resource?.type ?? "").includes("conversion") ||
+    normText(a.type ?? "").includes("conversion") ||
+    normText(a.description ?? "").startsWith("convert")
   );
 }
 
@@ -179,10 +197,10 @@ export function activityDirection(
 ): "in" | "out" | null {
   if (primarySign === "+") return "in";
   if (primarySign === "-") return "out";
-  const thumb = norm(a.thumbnail ?? "");
+  const thumb = normText(a.thumbnail ?? "");
   if (thumb === "icon://in") return "in";
   if (thumb === "icon://out") return "out";
-  const desc = norm(a.description ?? "");
+  const desc = normText(a.description ?? "");
   if (OUT_WORDS.has(desc)) return "out";
   if (IN_WORDS.has(desc)) return "in";
   const rt = a.resource?.type;
@@ -247,118 +265,6 @@ export function describeActivity(
   }
   const text = parts.filter((p): p is string => !!p && p.trim() !== "").join(" - ");
   return normalizeDescription(text || `MOVIMIENTO WISE ${rt ?? a.type ?? ""}`);
-}
-
-// Normalizador
-
-export type WebItem = { currency: string; movement: ExternalMovement };
-
-export function normalizeActivities(
-  activities: WiseActivity[],
-  opts: { range: DateRange; ownCurrencies: ReadonlySet<string>; timeZone?: string },
-): { items: WebItem[]; warnings: string[] } {
-  const items: WebItem[] = [];
-  const seen = new Set<string>();
-  const counts = { unknownStatus: 0, noAmount: 0, noDate: 0, noDirection: 0, badSecondary: 0 };
-
-  const push = (item: WebItem) => {
-    const key = `${item.currency}|${item.movement.externalId}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    items.push(item);
-  };
-
-  for (const a of activities) {
-    let status = activityStatus(a.status);
-    if (status === "cancelled") continue;
-    if (status === "unknown") {
-      counts.unknownStatus++;
-      status = "pending";
-    }
-    if (!a.primaryAmount) {
-      counts.noAmount++;
-      continue;
-    }
-    const primary = parseWiseAmount(a.primaryAmount);
-    if (primary.minor === BigInt(0)) continue;
-    const iso = a.finishedOn ?? a.visibleOn;
-    if (!iso) {
-      counts.noDate++;
-      continue;
-    }
-    const date = wiseDate(iso, opts.timeZone ?? APP_TIME_ZONE);
-    if (date < opts.range.from || date > opts.range.to) continue;
-    const direction = activityDirection(a, primary.sign);
-    if (!direction) {
-      counts.noDirection++;
-      continue;
-    }
-    let secondary: WiseAmount | null = null;
-    if (a.secondaryAmount) {
-      try {
-        secondary = parseWiseAmount(a.secondaryAmount);
-      } catch {
-        counts.badSecondary++;
-      }
-    }
-    const externalId = activityExternalId(a);
-    const description = describeActivity(a, direction, primary, secondary);
-    const name = counterpartyName(a);
-    const movement: ExternalMovement = {
-      externalId,
-      date,
-      amountMinor: primary.minor,
-      direction,
-      description,
-      status,
-      raw: a,
-    };
-    if (name) movement.counterparty = { name };
-    push({ currency: primary.currency, movement });
-
-    if (
-      isConversion(a) &&
-      secondary &&
-      secondary.currency !== primary.currency &&
-      opts.ownCurrencies.has(secondary.currency) &&
-      secondary.minor > BigInt(0)
-    ) {
-      push({
-        currency: secondary.currency,
-        movement: {
-          externalId,
-          date,
-          amountMinor: secondary.minor,
-          direction: direction === "out" ? "in" : "out",
-          description,
-          status,
-          raw: a,
-        },
-      });
-    }
-  }
-
-  const warnings: string[] = [];
-  if (counts.unknownStatus > 0) {
-    warnings.push(
-      `Wise: ${counts.unknownStatus} actividades con estado desconocido se trataron como pendientes.`,
-    );
-  }
-  if (counts.noAmount > 0) {
-    warnings.push(`Wise: ${counts.noAmount} actividades sin monto quedaron fuera.`);
-  }
-  if (counts.noDate > 0) {
-    warnings.push(`Wise: ${counts.noDate} actividades sin fecha quedaron fuera.`);
-  }
-  if (counts.noDirection > 0) {
-    warnings.push(
-      `Wise: ${counts.noDirection} actividades sin dirección reconocible quedaron fuera. Corre con --capture y comparte la captura.`,
-    );
-  }
-  if (counts.badSecondary > 0) {
-    warnings.push(`Wise: ${counts.badSecondary} montos secundarios ilegibles se ignoraron.`);
-  }
-  return { items, warnings };
 }
 
 // Ventanas
@@ -430,36 +336,303 @@ export async function collectActivities(opts: {
   return out;
 }
 
-// Cuentas
+// Cuentas, jars y balances
 
-export function webAccounts(profileId: string, currencies: string[]): ExternalAccount[] {
+export type WalletAccount = ExternalAccount & {
+  balanceType: "STANDARD" | "SAVINGS";
+  balanceId: string | null;
+  jarName: string | null;
+};
+
+function sha1Hex(v: string): string {
+  return createHash("sha1").update(v).digest("hex");
+}
+
+export function jarSlug(name: string | null, id: number | string | null): string {
+  if (name) {
+    const slug = name
+      .normalize("NFD")
+      .replace(/\p{Diacritic}/gu, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 24)
+      .replace(/-+$/g, "");
+    if (slug !== "") return slug;
+  }
+  if (id !== null && id !== undefined) return `jar-${sha1Hex(String(id)).slice(0, 6)}`;
+  return "jar";
+}
+
+export function webAccounts(profileId: string, balances: WebBalance[]): WalletAccount[] {
   if (!/^\d+$/.test(profileId)) {
     throw new BankSyncError("provider", "Id de perfil de Wise inválido.");
   }
-  return [...currencies].sort().map(
-    (cur): ExternalAccount => ({
-      ref: accountRef(Number(profileId), cur),
-      name: `Wise ${cur}`,
+  const out: WalletAccount[] = [];
+  const refs = new Set<string>();
+  for (const b of balances) {
+    const balanceId = b.id === null ? null : String(b.id);
+    if (b.type === "STANDARD") {
+      const ref = accountRef(profileId, b.currency);
+      if (refs.has(ref)) continue;
+      refs.add(ref);
+      out.push({
+        ref,
+        name: `Wise ${b.currency}`,
+        kind: "wallet",
+        currency: b.currency,
+        balanceType: "STANDARD",
+        balanceId,
+        jarName: null,
+      });
+      continue;
+    }
+    const base = `${accountRef(profileId, b.currency)}:${jarSlug(b.name, b.id)}`;
+    let ref = base;
+    for (let n = 2; refs.has(ref); n++) ref = `${base}-${n}`;
+    refs.add(ref);
+    const jar = b.name?.trim() || null;
+    const label = jar
+      ? normText(jar).startsWith(normText(b.currency))
+        ? `Wise ${jar}`
+        : `Wise ${b.currency} ${jar}`
+      : `Wise ${b.currency} jar`;
+    out.push({
+      ref,
+      name: label.slice(0, 40),
       kind: "wallet",
-      currency: cur,
-    }),
+      currency: b.currency,
+      balanceType: "SAVINGS",
+      balanceId,
+      jarName: jar,
+    });
+  }
+  return out.sort((a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0));
+}
+
+/** Jar nombrado en el título de una actividad (activities/list no trae el id del balance). */
+export function namedJar(
+  a: WiseActivity,
+  accounts: readonly WalletAccount[],
+): { jar: WalletAccount; from: boolean } | null {
+  const jars = accounts.filter((x) => x.balanceType === "SAVINGS" && x.jarName);
+  if (jars.length === 0) return null;
+  for (const text of [a.shortTitle, a.title]) {
+    if (!text || text.trim() === "") continue;
+    const strong = /<strong>([\s\S]*?)<\/strong>/i.exec(text);
+    const inner = normText(strong ? stripTags(strong[1]) : stripTags(text));
+    const plain = normText(stripTags(text));
+    const from = /^(de|desde|from)\s/.test(plain);
+    const bare = plain.replace(/^(a|to|de|desde|from)\s+/, "");
+    for (const jar of jars) {
+      const name = normText(jar.jarName ?? "");
+      const withCur = normText(`${jar.currency} ${jar.jarName}`);
+      if (
+        inner === name ||
+        inner === withCur ||
+        (inner === "" && (bare === name || bare === withCur)) ||
+        bare === name ||
+        bare === withCur
+      ) {
+        return { jar, from };
+      }
+    }
+  }
+  return null;
+}
+
+export function formatWiseAmount(m: { minor: bigint; currency: string }): string {
+  const dec = minorToDecimal(m.minor, m.currency);
+  const [int, frac] = dec.split(".");
+  const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  return `${m.minor < BigInt(0) ? "-" : ""}${grouped}${frac ? `,${frac}` : ""} ${m.currency}`;
+}
+
+// Detalle de actividades
+
+export type DetailTarget = { resourceType: string; resourceId: string };
+
+export function isBalanceDeposit(a: WiseActivity): boolean {
+  return (
+    a.type === "BALANCE_DEPOSIT" ||
+    a.resource?.type === "BALANCE_DEPOSIT" ||
+    normText(a.category ?? "") === "money_added" ||
+    normText(a.thumbnail ?? "").startsWith("icon://topup")
   );
+}
+
+export function isOutgoingTransfer(a: WiseActivity): boolean {
+  if (!(a.resource?.type === "TRANSFER" || a.type === "TRANSFER")) return false;
+  if (isBalanceDeposit(a)) return false;
+  let sign: "+" | "-" | null = null;
+  try {
+    sign = a.primaryAmount ? parseWiseAmount(a.primaryAmount).sign : null;
+  } catch {
+    sign = null;
+  }
+  return activityDirection(a, sign) === "out";
+}
+
+export function detailTargets(
+  acts: WiseActivity[],
+  range: DateRange,
+  timeZone: string = APP_TIME_ZONE,
+  max = 40,
+): { targets: DetailTarget[]; truncated: number } {
+  const seen = new Set<string>();
+  const targets: DetailTarget[] = [];
+  let truncated = 0;
+  for (const a of acts) {
+    if (activityStatus(a.status) === "cancelled") continue;
+    const res = a.resource;
+    if (!res || !/^[A-Z_]+$/.test(res.type) || !/^\d+$/.test(String(res.id))) continue;
+    const iso = a.finishedOn ?? a.visibleOn;
+    if (!iso) continue;
+    let date: string;
+    try {
+      date = wiseDate(iso, timeZone);
+    } catch {
+      continue;
+    }
+    if (date < range.from || date > range.to) continue;
+    if (!(isOutgoingTransfer(a) || isBalanceDeposit(a))) continue;
+    const resourceId = String(res.id);
+    if (seen.has(resourceId)) continue;
+    seen.add(resourceId);
+    if (targets.length >= max) {
+      truncated++;
+      continue;
+    }
+    targets.push({ resourceType: res.type, resourceId });
+  }
+  return { targets, truncated };
+}
+
+export function detailUrl(t: DetailTarget): string {
+  return `${WISE_WEB_ORIGIN}/transactions/activities/by-resource/${t.resourceType}/${t.resourceId}`;
+}
+
+/** Ruta /gateway/* con ids reemplazados (diagnóstico para --capture). */
+export function gatewayPathTemplate(url: string): string | null {
+  let pathname: string;
+  try {
+    const u = new URL(url);
+    if (u.hostname !== "wise.com") return null;
+    pathname = u.pathname;
+  } catch {
+    return null;
+  }
+  if (!pathname.startsWith("/gateway/")) return null;
+  return pathname
+    .split("/")
+    .map((seg) => {
+      if (/^\d+$/.test(seg)) return "{id}";
+      if (/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(seg)) {
+        return "{uuid}";
+      }
+      if (seg.length > 20) return "{id}";
+      return seg;
+    })
+    .join("/");
 }
 
 // Capturas
 
-const WEB_SCRUB_KEYS = new Set(["note", "attachments", "avatar", "contactDetails", "bankDetails"]);
+const DROP_KEYS = new Set(
+  [
+    "note",
+    "attachments",
+    "avatar",
+    "contactDetails",
+    "bankDetails",
+    "address",
+    "bankAddress",
+    "originator",
+    "ultimateBeneficiary",
+    "confirmations",
+    "commonFieldMap",
+    "hash",
+    "dateOfBirth",
+  ].map((k) => k.toLowerCase()),
+);
+const PERSON_KEYS = new Set(
+  [
+    "name",
+    "fullName",
+    "givenName",
+    "familyName",
+    "middleName",
+    "middleNames",
+    "patronymicName",
+    "accountHolderName",
+    "holderName",
+    "recipientName",
+    "senderName",
+    "nickname",
+    "contactName",
+    "firstName",
+    "lastName",
+    "businessName",
+    "email",
+  ].map((k) => k.toLowerCase()),
+);
+const ACCOUNT_KEYS = new Set(
+  [
+    "iban",
+    "accountNumber",
+    "sortCode",
+    "routingNumber",
+    "abartn",
+    "bsbCode",
+    "clabe",
+    "cardNumber",
+    "pan",
+  ].map((k) => k.toLowerCase()),
+);
+const BIC_KEYS = new Set(["bic", "swift", "swiftCode", "bicSwift", "bankCode"].map((k) => k.toLowerCase()));
 
-export function scrubWebCapture(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(scrubWebCapture);
-  if (value && typeof value === "object") {
+function maskHtmlNames(value: string, keep: ReadonlySet<string>): string {
+  if (/<strong>/i.test(value)) {
+    return value.replace(/<strong>([\s\S]*?)<\/strong>/gi, (m, inner: string) =>
+      keep.has(normText(stripTags(inner))) ? m : "<strong>[contraparte]</strong>",
+    );
+  }
+  if (value.trim() === "" || keep.has(normText(stripTags(value)))) return value;
+  return "[contraparte]";
+}
+
+export function scrubWebCapture(
+  value: unknown,
+  opts: { keepNames?: readonly string[] } = {},
+): unknown {
+  const keep = new Set((opts.keepNames ?? []).map((n) => normText(n)));
+  const walk = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(walk);
+    if (typeof v === "string") return v.replace(IBAN_RE, (m) => maskTail(m));
+    if (!v || typeof v !== "object") return v;
     const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value)) {
-      if (WEB_SCRUB_KEYS.has(k)) continue;
-      out[k] =
-        k === "title" && typeof v === "string" ? "<strong>[contraparte]</strong>" : scrubWebCapture(v);
+    for (const [k, val] of Object.entries(v)) {
+      const key = k.toLowerCase();
+      if (DROP_KEYS.has(key)) continue;
+      if ((key === "title" || key === "shortTitle".toLowerCase()) && typeof val === "string") {
+        out[k] = maskHtmlNames(val, keep);
+      } else if (key === "displayfields" && Array.isArray(val)) {
+        out[k] = val.map((f) =>
+          f && typeof f === "object" ? { ...(f as object), value: "[redactado]" } : f,
+        );
+      } else if (PERSON_KEYS.has(key)) {
+        if (val === null || val === undefined) out[k] = val;
+        else if (key === "name" && typeof val === "string" && keep.has(normText(val))) out[k] = val;
+        else out[k] = "[redactado]";
+      } else if (ACCOUNT_KEYS.has(key)) {
+        out[k] = val === null || val === undefined ? val : maskTail(String(val));
+      } else if (BIC_KEYS.has(key)) {
+        out[k] = val === null || val === undefined ? val : "[bic]";
+      } else {
+        out[k] = walk(val);
+      }
     }
     return out;
-  }
-  return value;
+  };
+  return walk(value);
 }

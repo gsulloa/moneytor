@@ -1,0 +1,4 @@
+[
+  { "id": 2001, "currency": "EUR", "type": "STANDARD", "name": null, "amount": { "value": 1000.5, "currency": "EUR" }, "visible": true },
+  { "id": 2002, "currency": "EUR", "type": "SAVINGS", "name": "EUR Bote", "amount": { "value": 300, "currency": "EUR" }, "visible": true }
+]

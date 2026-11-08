@@ -17,3 +17,10 @@
   `GET /gateway/v4/profiles/{id}/balances`). Todos los valores, ids y nombres son ficticios.
 - Para regenerarlos con datos reales: `pnpm bank-sync wise --email … --headful --capture .bank-sync/captures`,
   revisa y anonimiza los archivos de `.bank-sync/captures/` antes de copiarlos aquí.
+- `activities-bs7.json`, `balances-bs7.json` y `detail-bridge.json` son **sintéticos**: reproducen las
+  dos escenarios con valores inventados (envío puente de 1.000 EUR / 1.200.000 CLP y carga cancelada) y agregan tres casos supuestos (carga completada al jar, pago con tarjeta con
+  conversión y movimiento EUR → EUR Bote).
+- La forma de los JSON de detalle (`activities/{id}/details`, `v3 transfers`, `v3 quotes`,
+  `v2 accounts`) **no está verificada**: los nombres de campo supuestos están todos en
+  `web-details.ts`.
+- Para regenerarlos, corre con `--capture` y revisa `detail-NN.json` y `gateway-paths.json`.

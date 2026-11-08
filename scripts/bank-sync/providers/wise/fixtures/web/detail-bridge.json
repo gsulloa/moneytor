@@ -1,0 +1,29 @@
+{
+  "activityDetails": { "id": "QlM3LUE=", "title": "<strong>Titular Ficticio</strong>", "shortTitle": "Titular Ficticio" },
+  "transfer": {
+    "id": 7000001, "targetAccount": 8000001, "sourceAccount": null, "quoteUuid": "11111111-2222-3333-4444-555555555555",
+    "sourceCurrency": "CLP", "sourceValue": 1200000, "targetCurrency": "EUR", "targetValue": 1000,
+    "rate": 0.0008333333333333334, "status": "outgoing_payment_sent", "details": { "reference": "" }
+  },
+  "quotes": [
+    {
+      "id": "11111111-2222-3333-4444-555555555555", "sourceCurrency": "CLP", "targetCurrency": "EUR",
+      "sourceAmount": 1200000, "targetAmount": 1000, "payIn": "BANK_TRANSFER", "preferredPayIn": "BANK_TRANSFER",
+      "paymentOptions": [ { "payIn": "BALANCE", "disabled": true }, { "payIn": "BANK_TRANSFER", "disabled": false } ]
+    }
+  ],
+  "accounts": [
+    {
+      "id": 8000001, "currency": "EUR", "country": "ES", "type": "iban",
+      "name": { "fullName": "Titular Ficticio", "givenName": "Titular", "familyName": "Ficticio" },
+      "accountHolderName": "Titular Ficticio", "email": "titular@example.invalid",
+      "details": { "iban": "ES9121000418450200054242", "bic": "BSCHESMMXXX", "bankName": "BANCO SANTANDER S.A." },
+      "accountSummary": "··4242", "longAccountSummary": "EUR account ending in 4242",
+      "displayFields": [
+        { "key": "IBAN", "label": "IBAN", "value": "ES91 2100 0418 4502 0005 4242" },
+        { "key": "BIC", "label": "BIC", "value": "BSCHESMMXXX" }
+      ],
+      "ownedByCustomer": true
+    }
+  ]
+}

@@ -1,0 +1,338 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { planSync } from "../../core/engine.ts";
+import type { LinkedAccount } from "../../core/engine.ts";
+import type { DateRange, ExternalAccount } from "../../core/provider.ts";
+import { createRedactor } from "../../core/sanitize.ts";
+import { hasTransferHint } from "../../core/text.ts";
+import { normalizeActivities } from "./web-classify.ts";
+import type { WebItem } from "./web-classify.ts";
+import type { DetailBundle } from "./web-details.ts";
+import { parseActivities, parseWebBalances, webAccounts } from "./web-parse.ts";
+import type { WiseActivity } from "./web-parse.ts";
+
+const fx = (name: string): unknown =>
+  JSON.parse(readFileSync(`scripts/bank-sync/providers/wise/fixtures/web/${name}`, "utf8"));
+
+const R: DateRange = { from: "2025-08-25", to: "2025-09-08" };
+const accounts = webAccounts("123456789", parseWebBalances(fx("balances-bs7.json"))!);
+const STD = "wise:f7c3bc1d:EUR";
+const JAR = "wise:f7c3bc1d:EUR:eur-bote";
+const REC = "wise:recipient:4242:EUR";
+const bridge = (): DetailBundle => fx("detail-bridge.json") as DetailBundle;
+const details = new Map([["7000001", bridge()]]);
+const acts = parseActivities(fx("activities-bs7.json"));
+const res = normalizeActivities(acts, { range: R, accounts, details });
+const byExt = (items: WebItem[], id: string) =>
+  items.filter((i) => i.movement.externalId === id);
+
+test("puente: ingreso en el destinatario y nada en cuentas Wise", () => {
+  assert.deepEqual(res.recipients, [
+    { ref: REC, name: "BANCO SANTANDER S.A. ··4242", kind: "checking", currency: "EUR" },
+  ]);
+  const onRec = res.items.filter((i) => i.ref === REC);
+  assert.equal(onRec.length, 1);
+  const m = onRec[0].movement;
+  assert.equal(m.externalId, "TRANSFER:7000001:target");
+  assert.equal(m.direction, "in");
+  assert.equal(m.amountMinor, BigInt(100000));
+  assert.equal(m.date, "2025-08-30");
+  assert.equal(m.status, "posted");
+  assert.ok(hasTransferHint(m.description));
+  assert.ok(m.description.includes("1.200.000 CLP"));
+  assert.ok(
+    !res.items.some(
+      (i) => i.ref.startsWith("wise:f7c3bc1d:") && i.movement.externalId.startsWith("TRANSFER:7000001"),
+    ),
+  );
+});
+
+test("carga cancelada no produce movimientos", () => {
+  assert.equal(byExt(res.items, "TRANSFER:7000002").length, 0);
+});
+
+test("carga completada al jar", () => {
+  const [i] = byExt(res.items, "TRANSFER:7000003");
+  assert.equal(i.ref, JAR);
+  assert.equal(i.movement.direction, "in");
+  assert.equal(i.movement.amountMinor, BigInt(50000));
+  assert.ok(hasTransferHint(i.movement.description));
+  assert.ok(i.movement.description.includes("EUR BOTE"));
+  assert.ok(i.movement.description.includes("550.000 CLP"));
+});
+
+test("pago con tarjeta con conversión", () => {
+  const [i] = byExt(res.items, "CARD_TRANSACTION:7000004");
+  assert.equal(i.ref, STD);
+  assert.equal(i.movement.direction, "out");
+  assert.equal(i.movement.amountMinor, BigInt(2345));
+  assert.ok(i.movement.description.includes("25,00 USD"));
+});
+
+test("EUR a EUR Bote: dos patas con el mismo id", () => {
+  const legs = byExt(res.items, "CONVERSION:7000005");
+  assert.equal(legs.length, 2);
+  const out = legs.find((l) => l.ref === STD)!;
+  const inn = legs.find((l) => l.ref === JAR)!;
+  assert.equal(out.movement.direction, "out");
+  assert.equal(out.movement.amountMinor, BigInt(20000));
+  assert.equal(inn.movement.direction, "in");
+  assert.equal(inn.movement.amountMinor, BigInt(20000));
+});
+
+test("puente sin detalle: queda fuera con aviso", () => {
+  const r = normalizeActivities(acts, { range: R, accounts, details: new Map() });
+  assert.equal(byExt(r.items, "TRANSFER:7000001").length, 0);
+  assert.equal(byExt(r.items, "TRANSFER:7000001:target").length, 0);
+  assert.equal(r.recipients.length, 0);
+  assert.ok(r.warnings.some((w) => w.includes("puente")));
+});
+
+test("respaldo por moneda: sin payIn ni preferredPayIn y sin balance CLP", () => {
+  const b = bridge();
+  b.quotes = b.quotes.map((q) => {
+    const { payIn: _p, preferredPayIn: _pp, paymentOptions: _po, ...rest } = q as Record<string, unknown>;
+    return rest;
+  });
+  const r = normalizeActivities(acts, { range: R, accounts, details: new Map([["7000001", b]]) });
+  assert.equal(r.items.filter((i) => i.ref === REC).length, 1);
+  assert.equal(byExt(r.items, "TRANSFER:7000001").length, 0);
+});
+
+const paidWithBalance: WiseActivity = {
+  id: "x",
+  type: "TRANSFER",
+  resource: { type: "TRANSFER", id: 7000009 },
+  thumbnail: "icon://out",
+  title: "<strong>Titular Ficticio</strong>",
+  description: "Enviado",
+  primaryAmount: "100,50 EUR",
+  status: "COMPLETED",
+  finishedOn: "2025-09-02T12:00:00.000Z",
+};
+const balanceBundle = (): DetailBundle => ({
+  ...bridge(),
+  activityDetails: null,
+  transfer: {
+    id: 7000009,
+    sourceCurrency: "EUR",
+    sourceValue: 100.5,
+    targetCurrency: "EUR",
+    targetValue: 100,
+    targetAccount: 8000001,
+  },
+  quotes: [{ payIn: "BALANCE" }],
+});
+const res8 = normalizeActivities([paidWithBalance], {
+  range: R,
+  accounts,
+  details: new Map([["7000009", balanceBundle()]]),
+});
+
+test("pagado con saldo, misma moneda y comisión", () => {
+  const out = byExt(res8.items, "TRANSFER:7000009")[0];
+  assert.equal(out.ref, STD);
+  assert.equal(out.movement.direction, "out");
+  assert.equal(out.movement.amountMinor, BigInt(10000));
+  assert.equal(out.movement.counterparty?.accountRef, REC);
+  const fee = byExt(res8.items, "TRANSFER:7000009:fee")[0];
+  assert.equal(fee.ref, STD);
+  assert.equal(fee.movement.amountMinor, BigInt(50));
+  const inn = byExt(res8.items, "TRANSFER:7000009:target")[0];
+  assert.equal(inn.ref, REC);
+  assert.equal(inn.movement.amountMinor, BigInt(10000));
+
+  const link = (ref: string, id: string, name: string): LinkedAccount => {
+    const external: ExternalAccount = { ref, name, kind: "wallet", currency: "EUR" };
+    return { externalRef: ref, accountId: id, accountName: name, currency: "EUR", external };
+  };
+  const wise = link(STD, "wise-eur", "Wise EUR");
+  const sant = link(REC, "santander", "Santander");
+  const plan = planSync({
+    range: R,
+    includePending: false,
+    items: res8.items.map((i) => ({
+      account: i.ref === STD ? wise : sant,
+      movement: i.movement,
+    })),
+    existingExternalKeys: new Set(),
+    windowTxs: [],
+    categorize: (() => ({ via: "respaldo", categoryId: null, name: "Por categorizar" })) as never,
+  });
+  assert.equal(plan.counts.transfer, 1);
+  assert.equal(plan.counts.create, 1);
+});
+
+// Fixture viejo (títulos con personas, balances STANDARD y un jar "Bote")
+const OCT: DateRange = { from: "2026-10-01", to: "2026-10-31" };
+const oldActs = (): WiseActivity[] => parseActivities(fx("activities-2026-10.json"));
+const oldAccounts = webAccounts("12345678", parseWebBalances(fx("balances.json"))!);
+const K = "wise:7c222fb2";
+
+test("envíos sin detalle con balances en las dos monedas (fixture)", () => {
+  const { items, warnings } = normalizeActivities(oldActs(), {
+    range: OCT,
+    accounts: oldAccounts,
+    details: new Map(),
+  });
+  const byId = (id: string, ref: string) =>
+    items.find((i) => i.movement.externalId === id && i.ref === ref)?.movement;
+  const id = (n: number) => `${n === 11 ? "MYSTERY" : "TRANSFER"}:${9000000 + n}`;
+
+  const a1 = byId(id(1), `${K}:EUR`);
+  assert.ok(a1);
+  assert.equal(a1.direction, "out");
+  assert.equal(a1.amountMinor, BigInt(123456));
+  assert.equal(a1.date, "2026-10-10");
+  assert.ok(a1.description.includes("TRANSFERENCIA WISE A TITULAR FICTICIO - 1.300.000 CLP"));
+  assert.ok(hasTransferHint(a1.description));
+
+  const a2 = byId(id(2), `${K}:EUR`);
+  assert.equal(a2?.direction, "in");
+  assert.equal(a2?.amountMinor, BigInt(5000));
+
+  const a3 = byId(`CARD_TRANSACTION:${9000000 + 3}`, `${K}:EUR`);
+  assert.equal(a3?.direction, "out");
+  assert.equal(a3?.amountMinor, BigInt(1230));
+  assert.equal(a3?.counterparty?.name, "Comercio & Cía");
+
+  const a4 = byId(`BALANCE_DEPOSIT:${9000000 + 4}`, `${K}:EUR`);
+  assert.equal(a4?.direction, "in");
+  assert.equal(a4?.amountMinor, BigInt(50000));
+  assert.ok(a4 && hasTransferHint(a4.description));
+
+  const cid = `CONVERSION:${9000000 + 5}`;
+  const out = byId(cid, `${K}:EUR`);
+  const inn = byId(cid, `${K}:CLP`);
+  assert.equal(out?.direction, "out");
+  assert.equal(out?.amountMinor, BigInt(10000));
+  assert.equal(inn?.direction, "in");
+  assert.equal(inn?.amountMinor, BigInt(105000));
+
+  assert.equal(byId(id(6), `${K}:EUR`), undefined);
+  const a7 = byId(id(7), `${K}:EUR`);
+  assert.equal(a7?.status, "pending");
+  assert.equal(a7?.date, "2026-10-25");
+  const a8 = byId(`CARD_TRANSACTION:${9000000 + 8}`, `${K}:JPY`);
+  assert.equal(a8?.amountMinor, BigInt(1500));
+  assert.equal(byId(id(9), `${K}:EUR`), undefined);
+  assert.equal(byId(id(10), `${K}:EUR`)?.date, "2026-10-01");
+  assert.equal(byId(id(11), `${K}:EUR`), undefined);
+
+  assert.ok(warnings.some((w) => w.includes("1 actividades sin dirección reconocible")));
+  assert.ok(!warnings.join(" ").includes("Titular"));
+  assert.ok(!warnings.join(" ").includes("Comercio"));
+});
+
+test("una conversión sin balance destino emite una sola pata", () => {
+  const onlyEur = webAccounts("12345678", [{ id: 1, currency: "EUR", type: "STANDARD", name: null }]);
+  const { items } = normalizeActivities(oldActs(), { range: OCT, accounts: onlyEur, details: new Map() });
+  const conv = items.filter((i) => i.movement.externalId.startsWith("CONVERSION:"));
+  assert.equal(conv.length, 1);
+  assert.equal(conv[0].ref, `${K}:EUR`);
+});
+
+test("normalizeActivities deduplica", () => {
+  const run = (a: WiseActivity[]) =>
+    normalizeActivities(a, { range: OCT, accounts: oldAccounts, details: new Map() });
+  assert.equal(run([...oldActs(), ...oldActs()]).items.length, run(oldActs()).items.length);
+});
+
+test("una conversión se planifica como una sola transferencia", () => {
+  const { items } = normalizeActivities(oldActs(), {
+    range: OCT,
+    accounts: oldAccounts,
+    details: new Map(),
+  });
+  const link = (ref: string): LinkedAccount => {
+    const cur = ref.slice(-3);
+    const external: ExternalAccount = { ref, name: `Wise ${cur}`, kind: "wallet", currency: cur };
+    return {
+      externalRef: ref,
+      accountId: `wise-${cur.toLowerCase()}`,
+      accountName: external.name,
+      currency: cur,
+      external,
+    };
+  };
+  const conv = items
+    .filter((i) => i.movement.externalId.startsWith("CONVERSION:"))
+    .map((i) => ({ account: link(i.ref), movement: i.movement }));
+  assert.equal(conv.length, 2);
+  const result = planSync({
+    range: OCT,
+    includePending: false,
+    items: conv,
+    existingExternalKeys: new Set(),
+    windowTxs: [],
+    categorize: (() => ({ via: "respaldo", categoryId: null, name: "Por categorizar" })) as never,
+  });
+  assert.equal(result.counts.transfer, 1);
+  assert.equal(result.counts.create, 0);
+});
+
+test("de punta a punta con el motor: puente y carga al jar", () => {
+  const rec = res.items.find((i) => i.ref === REC)!;
+  const jar = res.items.find((i) => i.ref === JAR)!;
+  const link = (ref: string, id: string, name: string, currency: string): LinkedAccount => {
+    const external: ExternalAccount = { ref, name, kind: "checking", currency };
+    return { externalRef: ref, accountId: id, accountName: name, currency, external };
+  };
+  const bch = link("bancochile:cc-1234", "bch", "Banco de Chile", "CLP");
+  const bchMv = (externalId: string, date: string, amount: number) => ({
+    account: bch,
+    movement: {
+      externalId,
+      date,
+      direction: "out" as const,
+      amountMinor: BigInt(amount),
+      description: "TRASPASO A:WISE CHILE SPA",
+      status: "posted" as const,
+    },
+  });
+  const p = planSync({
+    range: R,
+    includePending: false,
+    items: [
+      { account: link(REC, "santander", "Santander EUR", "EUR"), movement: rec.movement },
+      { account: link(JAR, "wise-bote", "Wise EUR Bote", "EUR"), movement: jar.movement },
+      bchMv("cc-5", "2026-11-02", 1200000),
+      bchMv("cc-7", "2026-11-04", 550000),
+    ],
+    existingExternalKeys: new Set(),
+    windowTxs: [],
+    categorize: (() => ({ via: "respaldo", categoryId: null, name: "Por categorizar" })) as never,
+  });
+  assert.equal(p.counts.transfer, 2);
+  assert.equal(p.counts.review, 0);
+  const reasons = p.actions.map((a) => a.reason).join(" | ");
+  assert.ok(reasons.includes("entre monedas, tasa 1.200 CLP/EUR"), reasons);
+  assert.ok(reasons.includes("1.100 CLP/EUR"), reasons);
+});
+
+test("sanitización de logs: sin nombre, IBAN ni email", () => {
+  const combined = normalizeActivities([...acts, paidWithBalance], {
+    range: R,
+    accounts,
+    details: new Map([
+      ["7000001", bridge()],
+      ["7000009", balanceBundle()],
+    ]),
+  });
+  const r = createRedactor();
+  r.addPii(...combined.pii);
+  const texts = [
+    ...combined.items.map((i) => i.movement.description),
+    ...combined.warnings,
+    ...combined.recipients.map((x) => x.name),
+  ];
+  for (const t of texts) {
+    const out = r.text(t);
+    for (const bad of ["Titular Ficticio", "Titular", "Ficticio", "ES91", "BSCHESMMXXX", "titular@example.invalid"]) {
+      assert.ok(!out.includes(bad), `${bad} en «${out}»`);
+    }
+  }
+  assert.ok(combined.pii.includes("Titular Ficticio"));
+  assert.ok(!combined.warnings.join(" ").includes("Titular"));
+});
