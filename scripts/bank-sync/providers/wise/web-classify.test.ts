@@ -86,12 +86,19 @@ test("EUR a EUR Bote: dos patas con el mismo id", () => {
   assert.equal(inn.movement.counterAmount, undefined);
 });
 
-test("puente sin detalle: queda fuera con aviso", () => {
+test("puente sin detalle y sin destinatario conocido: review con motivo", () => {
   const r = normalizeActivities(acts, { range: R, accounts, details: new Map() });
-  assert.equal(byExt(r.items, "TRANSFER:7000001").length, 0);
+  const std = byExt(r.items, "TRANSFER:7000001").filter((i) => i.ref === STD);
+  assert.equal(std.length, 1);
+  assert.equal(std[0].movement.direction, "out");
+  assert.equal(std[0].movement.amountMinor, BigInt(100000));
+  assert.ok(std[0].movement.reviewReason?.includes("Sin detalle de Wise"));
   assert.equal(byExt(r.items, "TRANSFER:7000001:target").length, 0);
   assert.equal(r.recipients.length, 0);
-  assert.ok(r.warnings.some((w) => w.includes("puente")));
+  assert.ok(
+    r.notes.some((n) => n.reason.includes("sin detalle de Wise") && n.date === "2025-08-30"),
+  );
+  assert.ok(r.warnings.some((w) => w.includes("en revisión")));
 });
 
 test("respaldo por moneda: sin payIn ni preferredPayIn y sin balance CLP", () => {
@@ -310,6 +317,7 @@ test("envíos sin detalle con balances en las dos monedas (fixture)", () => {
   assert.ok(a1);
   assert.equal(a1.direction, "out");
   assert.equal(a1.amountMinor, BigInt(123456));
+  assert.ok(a1.reviewReason?.includes("Sin detalle de Wise"));
   assert.equal(a1.date, "2026-10-10");
   assert.ok(a1.description.includes("TRANSFERENCIA WISE A TITULAR FICTICIO - 1.300.000 CLP"));
   assert.ok(hasTransferHint(a1.description));
@@ -470,4 +478,176 @@ test("sanitización de logs: sin nombre, IBAN ni email", () => {
   }
   assert.ok(combined.pii.includes("Titular Ficticio"));
   assert.ok(!combined.warnings.join(" ").includes("Titular"));
+});
+
+// --- BS-11 (#54) ---
+
+const R11: DateRange = { from: "2026-09-01", to: "2026-11-08" };
+const acts11 = parseActivities(fx("activities-bs11.json"));
+const combined = (): DetailBundle => fx("detail-combined-bs11.json") as DetailBundle;
+const detailsBs11 = () => new Map([["7000001", combined()]]);
+const SANT_ACC: LinkedAccount = {
+  externalRef: REC,
+  accountId: "santander",
+  accountName: "Santander EUR",
+  currency: "EUR",
+  external: { ref: REC, name: "Santander EUR", kind: "checking", currency: "EUR" },
+};
+const BCH_ACC: LinkedAccount = {
+  externalRef: "bancochile:cc-1234",
+  accountId: "bch",
+  accountName: "Banco de Chile",
+  currency: "CLP",
+  external: { ref: "bancochile:cc-1234", name: "Banco de Chile", kind: "checking", currency: "CLP" },
+};
+const bchMv11 = (externalId: string, date: string, amount: number, description = "TRASPASO A:WISE CHILE SPA") => ({
+  account: BCH_ACC,
+  movement: {
+    externalId,
+    date,
+    direction: "out" as const,
+    amountMinor: BigInt(amount),
+    description,
+    status: "posted" as const,
+  },
+});
+const categorize11 = (() => ({ via: "respaldo", categoryId: null, name: "Por categorizar" })) as never;
+const MOTIVE = "monto exacto entre monedas (informado por Wise)";
+
+test("BS-11: envío de 1.000 EUR con detalle sintético: counterAmount = monto pagado y comisión en la glosa", () => {
+  const r = normalizeActivities(acts11, { range: R11, accounts, details: detailsBs11() });
+  const [leg] = byExt(r.items, "TRANSFER:7000001:target");
+  assert.equal(leg.ref, REC);
+  assert.equal(leg.movement.amountMinor, BigInt(100000));
+  assert.deepEqual(leg.movement.counterAmount, { amountMinor: BigInt(1200000), currency: "CLP" });
+  const d = leg.movement.description;
+  assert.ok(d.includes("1.200.000 CLP"), d);
+  assert.ok(d.includes("COMISION WISE 12.000 CLP"), d);
+  assert.ok(!d.includes("1.188.000"), d);
+  assert.ok(hasTransferHint(d));
+  assert.ok(
+    !r.items.some(
+      (i) => i.ref.startsWith("wise:f7c3bc1d:") && i.movement.externalId.startsWith("TRANSFER:7000001"),
+    ),
+  );
+});
+
+test("BS-11: actividad sin detalle se asigna por heurística al destinatario propio conocido", () => {
+  const r = normalizeActivities(acts11, { range: R11, accounts, details: detailsBs11() });
+  const [leg] = byExt(r.items, "TRANSFER:7000011:target");
+  assert.equal(leg.ref, REC);
+  assert.equal(leg.movement.amountMinor, BigInt(180000));
+  assert.deepEqual(leg.movement.counterAmount, { amountMinor: BigInt(2160000), currency: "CLP" });
+  assert.ok(leg.movement.description.includes("2.160.000 CLP"));
+  assert.ok(
+    r.notes.some(
+      (n) =>
+        n.date === "2025-07-10" && n.reason.includes("sin detalle de Wise") && n.reason.includes("se asignó"),
+    ),
+  );
+});
+
+test("BS-11: sin destinatario conocido ni balance → skip no_detail listado en notas", () => {
+  const only = webAccounts("123456789", [{ id: 1, currency: "JPY", type: "STANDARD", name: null }]);
+  const r = normalizeActivities(acts11, { range: R11, accounts: only, details: new Map() });
+  assert.ok(!r.items.some((i) => i.movement.externalId.startsWith("TRANSFER:7000011")));
+  const withReason = r.notes.filter((n) => n.reason.includes("sin detalle de Wise"));
+  assert.equal(withReason.length, 2);
+});
+
+test("BS-11: de punta a punta con el motor: monto exacto entre monedas contra Banco de Chile", () => {
+  const r = normalizeActivities(acts11, { range: R11, accounts, details: detailsBs11() });
+  const recs = r.items.filter((i) => i.ref === REC);
+  assert.equal(recs.length, 2);
+  const p = planSync({
+    range: R11,
+    includePending: false,
+    items: [
+      ...recs.map((i) => ({ account: SANT_ACC, movement: i.movement })),
+      bchMv11("cc-5", "2025-08-30", 1200000),
+      bchMv11("cc-9", "2025-07-10", 2160000),
+      bchMv11("cc-6", "2025-08-30", 1400000, "TRASPASO A:TITULAR EJEMPLO"),
+    ],
+    existingExternalKeys: new Set(),
+    windowTxs: [],
+    providerLabel: "Wise",
+    categorize: categorize11,
+  });
+  assert.equal(p.counts.transfer, 2);
+  assert.equal(p.counts.review, 0);
+  const reasons = p.actions.map((a) => a.reason).join(" | ");
+  assert.equal(reasons.split(MOTIVE).length - 1, 2, reasons);
+  assert.ok(!reasons.includes("tasa"), reasons);
+});
+
+test("BS-11: convert:transfer contra Banco de Chile guardado (creado por bank-sync)", () => {
+  const r = normalizeActivities(acts11, { range: R11, accounts, details: detailsBs11() });
+  const leg = byExt(r.items, "TRANSFER:7000001:target")[0];
+  const p = planSync({
+    range: R11,
+    includePending: false,
+    items: [{ account: SANT_ACC, movement: leg.movement }],
+    existingExternalKeys: new Set(),
+    windowTxs: [
+      {
+        id: "x-1",
+        accountId: "bch",
+        accountName: "Banco de Chile",
+        accountCurrency: "CLP",
+        type: "expense",
+        transferDirection: null,
+        amountMinor: 1200000,
+        occurredAt: "2025-08-30",
+        externalId: "cc-5",
+        note: "TRASPASO A:WISE CHILE SPA",
+        createdByBankSync: true,
+      },
+    ],
+    providerLabel: "Wise",
+    categorize: categorize11,
+  });
+  assert.deepEqual(
+    p.actions.map((a) => a.kind),
+    ["convert:transfer"],
+  );
+  assert.ok(p.actions[0].reason.includes(MOTIVE), p.actions[0].reason);
+});
+
+test("BS-11: pagado con saldo entre monedas usa el total pagado en la pata de salida", () => {
+  const accountsUsd = webAccounts("123456789", [
+    { id: 2001, currency: "EUR", type: "STANDARD", name: null },
+    { id: 2003, currency: "USD", type: "STANDARD", name: null },
+  ]);
+  const act: WiseActivity = {
+    ...paidWithBalance,
+    resource: { type: "TRANSFER", id: 7000010 },
+    primaryAmount: "1.000,00 EUR",
+    secondaryAmount: "1.850,00 USD",
+  };
+  const b: DetailBundle = {
+    ...bridge(),
+    activityDetails: null,
+    transfer: {
+      id: 7000010,
+      sourceCurrency: "USD",
+      sourceValue: 1850,
+      invoiceAmount: 1860,
+      feeAmount: 10,
+      targetCurrency: "EUR",
+      targetValue: 1000,
+      targetAccount: 8000001,
+    },
+    quotes: [{ payIn: "BALANCE" }],
+  };
+  const r = normalizeActivities([act], {
+    range: R,
+    accounts: accountsUsd,
+    details: new Map([["7000010", b]]),
+  });
+  const out = r.items.find((i) => i.movement.externalId === "TRANSFER:7000010")!;
+  assert.equal(out.ref, "wise:f7c3bc1d:USD");
+  assert.equal(out.movement.amountMinor, BigInt(186000));
+  const inn = byExt(r.items, "TRANSFER:7000010:target")[0];
+  assert.deepEqual(inn.movement.counterAmount, { amountMinor: BigInt(186000), currency: "USD" });
+  assert.ok(inn.movement.description.includes("COMISION WISE 10,00 USD"), inn.movement.description);
 });

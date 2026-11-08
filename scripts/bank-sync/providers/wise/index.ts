@@ -7,6 +7,7 @@ import type {
   ExternalAccount,
   ExternalMovement,
   ProviderContext,
+  ProviderNote,
   ProviderParamSpec,
 } from "../../core/provider.ts";
 import { WISE_API_PARAMS, createWiseApiProvider } from "./api.ts";
@@ -28,7 +29,7 @@ const MODE_PARAM: ProviderParamSpec = {
     "browser (por defecto: sesión del navegador; recomendado con --connect a tu Chrome, o login manual con --headful) o api (token personal; no sirve para extractos de perfiles UE/UK)",
 };
 
-type Impl = Pick<BankProvider, "login" | "listAccounts" | "fetchMovements">;
+type Impl = Pick<BankProvider, "login" | "listAccounts" | "fetchMovements" | "notes">;
 
 export function createWiseProvider(deps: WiseProviderDeps = {}): BankProvider {
   let impl: Impl | null = null;
@@ -65,6 +66,10 @@ export function createWiseProvider(deps: WiseProviderDeps = {}): BankProvider {
 
     listAccounts(ctx: ProviderContext): Promise<ExternalAccount[]> {
       return ready().listAccounts(ctx);
+    },
+
+    notes(): readonly ProviderNote[] {
+      return impl?.notes?.() ?? [];
     },
 
     fetchMovements(

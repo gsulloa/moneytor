@@ -7,6 +7,7 @@ import type { DateRange, ExternalAccount } from "../../core/provider.ts";
 import { IBAN_RE, maskTail } from "../../core/sanitize.ts";
 import { normalizeDescription } from "../../core/text.ts";
 import { accountRef, decimalToMinor, minorToDecimal, wiseDate } from "./parse.ts";
+import { holderNameMatches } from "./web-details.ts";
 
 export const WISE_WEB_ORIGIN = "https://wise.com";
 export const ACTIVITY_PAGE_SIZE = 50;
@@ -450,7 +451,7 @@ export function formatWiseAmount(m: { minor: bigint; currency: string }): string
 
 // Detalle de actividades
 
-export type DetailTarget = { resourceType: string; resourceId: string };
+export type DetailTarget = { resourceType: string; resourceId: string; activityId: string };
 
 export function isBalanceDeposit(a: WiseActivity): boolean {
   return (
@@ -503,13 +504,28 @@ export function detailTargets(
       truncated++;
       continue;
     }
-    targets.push({ resourceType: res.type, resourceId });
+    targets.push({ resourceType: res.type, resourceId, activityId: a.id });
   }
   return { targets, truncated };
 }
 
 export function detailUrl(t: DetailTarget): string {
   return `${WISE_WEB_ORIGIN}/transactions/activities/by-resource/${t.resourceType}/${t.resourceId}`;
+}
+
+/** Reemplaza ids numéricos, uuids y segmentos largos de un path por plantillas. */
+function templateSegments(pathname: string): string {
+  return pathname
+    .split("/")
+    .map((seg) => {
+      if (/^\d+$/.test(seg)) return "{id}";
+      if (/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(seg)) {
+        return "{uuid}";
+      }
+      if (seg.length > 20) return "{id}";
+      return seg;
+    })
+    .join("/");
 }
 
 /** Ruta /gateway/* con ids reemplazados (diagnóstico para --capture). */
@@ -523,17 +539,73 @@ export function gatewayPathTemplate(url: string): string | null {
     return null;
   }
   if (!pathname.startsWith("/gateway/")) return null;
-  return pathname
-    .split("/")
-    .map((seg) => {
-      if (/^\d+$/.test(seg)) return "{id}";
-      if (/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(seg)) {
-        return "{uuid}";
+  return templateSegments(pathname);
+}
+
+const STATIC_ASSET_RE = /\.(js|css|png|svg|jpg|jpeg|gif|webp|woff|woff2|ico|map)$/i;
+
+/** Plantilla de path de cualquier llamada a wise.com o *.wise.com (diagnóstico por fase); null si no es de Wise o es un asset. */
+export function diagPathTemplate(url: string): string | null {
+  let host: string;
+  let pathname: string;
+  try {
+    const u = new URL(url);
+    host = u.hostname;
+    pathname = u.pathname;
+  } catch {
+    return null;
+  }
+  if (host !== "wise.com" && !host.endsWith(".wise.com")) return null;
+  if (STATIC_ASSET_RE.test(pathname)) return null;
+  const path = templateSegments(pathname);
+  return host === "wise.com" ? path : `${host}${path}`;
+}
+
+/** Monto(s) y tipo de una actividad, sin nombres (para listarla en el resumen). */
+export function activitySummary(a: WiseActivity): string {
+  const p = a.primaryAmount ? amountText(a.primaryAmount) : "sin monto";
+  const s = a.secondaryAmount ? ` (${amountText(a.secondaryAmount)})` : "";
+  return `${p}${s} · ${a.resource?.type ?? a.type ?? "ACTIVIDAD"}`;
+}
+
+const JAR_DEPOSIT_RE = /^(?:a|to)\s+<strong>(.+?)<\/strong>\s*$/i;
+const JAR_CONVERSION_RE = /^(?:a|to|de|desde|from)\s+<strong>(.+?)<\/strong>\s*$/i;
+
+/** Jars deducidos desde `shortTitle` de depósitos y conversiones («A <strong>EUR Bote</strong>»). */
+export function discoverJars(
+  acts: WiseActivity[],
+  opts: { holderNames?: readonly string[] } = {},
+): WebBalance[] {
+  const holderNames = opts.holderNames ?? [];
+  const seen = new Set<string>();
+  const out: WebBalance[] = [];
+  for (const a of acts) {
+    const raw = a.shortTitle ?? "";
+    const re = isBalanceDeposit(a) ? JAR_DEPOSIT_RE : isConversion(a) ? JAR_CONVERSION_RE : null;
+    if (!re) continue;
+    const m = re.exec(raw.trim());
+    if (!m) continue;
+    const name = stripTags(m[1]).trim();
+    if (name === "" || /^[A-Z]{3}$/.test(name) || /^[A-Z]{3}\s+(?:a|to)\s+[A-Z]{3}$/i.test(name)) continue;
+    if (holderNames.some((h) => holderNameMatches(h, name))) continue;
+    const key = normText(name);
+    if (seen.has(key)) continue;
+    const curs: string[] = [];
+    for (const t of [a.primaryAmount, a.secondaryAmount]) {
+      if (!t) continue;
+      try {
+        curs.push(parseWiseAmount(t).currency);
+      } catch {
+        // ignorar montos ilegibles
       }
-      if (seg.length > 20) return "{id}";
-      return seg;
-    })
-    .join("/");
+    }
+    const prefix = /^([A-Z]{3})\b/.exec(name)?.[1];
+    const currency = prefix && curs.slice(0, 2).includes(prefix) ? prefix : curs[0];
+    if (!currency) continue;
+    seen.add(key);
+    out.push({ id: null, currency, type: "SAVINGS", name });
+  }
+  return out;
 }
 
 // Capturas

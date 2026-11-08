@@ -1,0 +1,16 @@
+[
+  {
+    "id": "VFJBTlNGRVI6NzAwMDAwMQ==", "type": "TRANSFER", "resource": { "type": "TRANSFER", "id": 7000001 },
+    "thumbnail": "icon://out", "title": "<strong>[contraparte]</strong>", "shortTitle": "[contraparte]",
+    "description": "Enviado", "primaryAmount": "<sensitive>1.000</sensitive> EUR",
+    "secondaryAmount": "<sensitive>1.200.000</sensitive> CLP", "status": "COMPLETED",
+    "finishedOn": "2025-08-30T15:00:00.000Z", "visibleOn": "2025-08-30T15:00:00.000Z", "category": "GENERAL"
+  },
+  {
+    "id": "VFJBTlNGRVI6NzAwMDAxMQ==", "type": "TRANSFER", "resource": { "type": "TRANSFER", "id": 7000011 },
+    "thumbnail": "icon://out", "title": "<strong>[contraparte]</strong>", "shortTitle": "[contraparte]",
+    "description": "Enviado", "primaryAmount": "<sensitive>1.800,00</sensitive> EUR",
+    "secondaryAmount": "<sensitive>2.160.000</sensitive> CLP", "status": "COMPLETED",
+    "finishedOn": "2025-07-10T15:00:00.000Z", "visibleOn": "2025-07-10T15:00:00.000Z", "category": "GENERAL"
+  }
+]

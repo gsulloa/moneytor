@@ -27,3 +27,8 @@
 - `ownedByCustomer` (en `accounts[]` de `detail-bridge.json`) es un campo **oficial** del recipient v2
   de Wise (`docs.wise.com/api-reference/recipient/recipient.md`). La forma de las respuestas de perfil
   (`/gateway/vN/profiles[/id]`), de donde se lee el nombre del titular, **no está verificada**.
+- `web/detail-combined-bs11.json` y `web/activities-bs11.json` reproducen, con valores ficticios, la forma real
+  observada en la corrida con `--connect` del 2026-11-08: la respuesta combinada de `activities/{id}/details`
+  (`{activityDetails, transfer, quotes, accounts}`, con `invoiceAmount`, `feeAmount`, `funding`,
+  `accountSummary`, `ownedByCustomer` y `targetAccountDetailsOwnedByProfile`) quedó **verificada**.
+  `detail-bridge.json` queda como forma supuesta antigua.

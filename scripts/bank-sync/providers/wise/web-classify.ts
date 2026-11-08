@@ -1,17 +1,20 @@
 // Clasificación de actividades de wise.com en movimientos por cuenta (balances, jars y destinatarios). Puro.
 import { APP_TIME_ZONE } from "../../../../src/lib/periods.ts";
-import type { DateRange, ExternalAccount, ExternalMovement } from "../../core/provider.ts";
+import type { DateRange, ExternalAccount, ExternalMovement, ProviderNote } from "../../core/provider.ts";
 import { normalizeDescription } from "../../core/text.ts";
 import { wiseDate } from "./parse.ts";
 import {
   extractDepositBalanceId,
   extractFunding,
+  extractPaidAndFee,
   extractRecipient,
   extractTransferAmounts,
+  hasDetailData,
   recipientOwnership,
 } from "./web-details.ts";
-import type { DetailBundle, MoneyValue, Ownership } from "./web-details.ts";
+import type { DetailBundle, MoneyValue, Ownership, RecipientInfo } from "./web-details.ts";
 import {
+  activitySummary,
   activityDirection,
   activityExternalId,
   activityStatus,
@@ -36,6 +39,8 @@ export type ClassifyCtx = {
   detail: DetailBundle | null;
   /** Nombres del titular (perfil de wise.com) para decidir si un destinatario es propio. */
   holderNames?: readonly string[];
+  /** Destinatarios propios conocidos en esta corrida (leídos del detalle de otras actividades). */
+  knownRecipients?: readonly ExternalAccount[];
 };
 export type SkipReason =
   | "cancelled"
@@ -47,7 +52,8 @@ export type SkipReason =
   | "no_account"
   | "bridge_no_recipient"
   | "bridge_third_party"
-  | "ambiguous_source";
+  | "ambiguous_source"
+  | "no_detail";
 export type Classified =
   | { kind: "skip"; reason: SkipReason; currency?: string; pii?: string[] }
   | {
@@ -60,6 +66,10 @@ export type Classified =
       noDetail?: boolean;
       badSecondary?: boolean;
       ownership?: Ownership;
+      /** Motivo cuando la pata va a revisión (sin detalle y sin destinatario deducible). */
+      review?: string;
+      /** Nombre del destinatario deducido por heurística (sin detalle). */
+      heuristic?: string;
     };
 
 const ZERO = BigInt(0);
@@ -74,6 +84,16 @@ const counterOf = (v: MoneyValue | null, legCurrency: string) =>
     ? { counterAmount: { amountMinor: v.minor, currency: v.currency } }
     : {};
 
+/** Cuenta externa del destinatario a partir de lo leído del detalle. */
+export function recipientAccountOf(rinfo: RecipientInfo, currency: string): ExternalAccount {
+  return {
+    ref: recipientRef(rinfo.last4, currency),
+    name: `${rinfo.bankName ?? "Destinatario"} ··${rinfo.last4}`,
+    kind: "checking",
+    currency,
+  };
+}
+
 function isCard(a: WiseActivity): boolean {
   return a.resource?.type === "CARD_TRANSACTION" || a.type === "CARD_TRANSACTION";
 }
@@ -87,6 +107,8 @@ export function classifyActivity(a: WiseActivity, ctx: ClassifyCtx): Classified 
   const standardOf = (cur: string) =>
     accounts.find((x) => x.balanceType === "STANDARD" && x.currency === cur);
   const hasBalance = (cur: string) => !!standardOf(cur);
+
+  const detail = ctx.detail && hasDetailData(ctx.detail) ? ctx.detail : null;
 
   // Preludio
   const st = activityStatus(a.status);
@@ -128,7 +150,6 @@ export function classifyActivity(a: WiseActivity, ctx: ClassifyCtx): Classified 
 
   // A. Carga
   if (isBalanceDeposit(a)) {
-    const detail = ctx.detail;
     const balanceId = detail ? extractDepositBalanceId(detail) : null;
     const byId = balanceId ? accounts.find((x) => x.balanceId === balanceId) : undefined;
     const target = byId ?? namedJar(a, accounts)?.jar ?? standardOf(primary.currency);
@@ -150,8 +171,12 @@ export function classifyActivity(a: WiseActivity, ctx: ClassifyCtx): Classified 
       return { kind: "skip", reason: "no_account", currency: primary.currency };
     }
     if (detail) {
-      const src = extractTransferAmounts(detail).source;
-      if (src && src.currency !== target.currency) counter = src; // el detalle manda
+      const { paid } = extractPaidAndFee(detail);
+      const src = paid ?? extractTransferAmounts(detail).source;
+      if (src && src.currency !== target.currency) {
+        counter = src; // el detalle manda (monto pagado si existe)
+        if (paid) other = formatWiseAmount(paid);
+      }
     }
     const jar = target.balanceType === "SAVINGS" ? target : null;
     const description = normalizeDescription(
@@ -219,7 +244,46 @@ export function classifyActivity(a: WiseActivity, ctx: ClassifyCtx): Classified 
 
   // E. Envío saliente
   if (isOutgoingTransfer(a)) {
-    const detail = ctx.detail;
+    if (detail === null && secondary && secondary.currency !== primary.currency && a.secondaryAmount) {
+      const sec = secondary;
+      const known = (ctx.knownRecipients ?? []).filter((r) => r.currency === primary.currency);
+      if (!hasBalance(sec.currency) && known.length === 1) {
+        const rec = known[0];
+        const leg = mk(rec.ref, {
+          externalId: `${baseId}:target`,
+          amountMinor: primary.minor,
+          direction: "in",
+          description: normalizeDescription(
+            `TRANSFERENCIA WISE - ${formatWiseAmount({ minor: sec.minor, currency: sec.currency })}`,
+          ),
+          ...counterOf({ minor: sec.minor, currency: sec.currency }, primary.currency),
+        });
+        return legs([leg], {
+          recipient: rec,
+          pii: piiList(name, stripTags(a.shortTitle ?? "")),
+          funding: "external",
+          fundingVia: "moneda",
+          noDetail: true,
+          heuristic: rec.name,
+        });
+      }
+      const acc = standardOf(primary.currency) ?? standardOf(sec.currency);
+      if (!acc) return { kind: "skip", reason: "no_detail", pii: piiList(name) };
+      const amountMinor = acc.currency === primary.currency ? primary.minor : sec.minor;
+      const reason = `Sin detalle de Wise: envío de ${amountText(a.secondaryAmount)} → ${amountText(a.primaryAmount)} sin destinatario identificable; revísalo en wise.com y vuelve a correr`;
+      return legs(
+        [
+          mk(acc.ref, {
+            externalId: baseId,
+            amountMinor,
+            direction: "out",
+            description: describeActivity(a, "out", primary, secondary),
+            reviewReason: reason,
+          }),
+        ],
+        { pii: piiList(name), noDetail: true, review: reason },
+      );
+    }
     const found = detail ? extractTransferAmounts(detail) : { source: null, target: null };
     let source: MoneyValue;
     let target: MoneyValue;
@@ -267,13 +331,21 @@ export function classifyActivity(a: WiseActivity, ctx: ClassifyCtx): Classified 
       : null;
     const recipient: ExternalAccount | null =
       rinfo && ownership !== "third_party" && rcur === target.currency
-        ? {
-            ref: recipientRef(rinfo.last4, rcur),
-            name: `${rinfo.bankName ?? "Destinatario"} ··${rinfo.last4}`,
-            kind: "checking",
-            currency: rcur,
-          }
+        ? recipientAccountOf(rinfo, rcur)
         : null;
+    const pf = detail ? extractPaidAndFee(detail) : { paid: null, fee: null };
+    const cross = source.currency !== target.currency;
+    const listPaid: MoneyValue | null =
+      secondary && secondary.currency === source.currency
+        ? { minor: secondary.minor, currency: secondary.currency }
+        : null;
+    const paidSource: MoneyValue = cross
+      ? ((pf.paid && pf.paid.currency === source.currency ? pf.paid : null) ?? listPaid ?? source)
+      : source;
+    const feeTxt =
+      cross && pf.fee && pf.fee.currency === paidSource.currency
+        ? ` - COMISION WISE ${formatWiseAmount(pf.fee)}`
+        : "";
     const pii = piiList(...(rinfo?.pii ?? []), name, stripTags(a.shortTitle ?? ""));
     const common = {
       recipient,
@@ -291,11 +363,9 @@ export function classifyActivity(a: WiseActivity, ctx: ClassifyCtx): Classified 
             amountMinor: target.minor,
             direction: "in",
             description: normalizeDescription(
-              `TRANSFERENCIA WISE${
-                source.currency !== target.currency ? ` - ${formatWiseAmount(source)}` : ""
-              }`,
+              `TRANSFERENCIA WISE${cross ? ` - ${formatWiseAmount(paidSource)}${feeTxt}` : ""}`,
             ),
-            ...counterOf(source, target.currency),
+            ...counterOf(paidSource, target.currency),
           })
         : null;
 
@@ -323,7 +393,7 @@ export function classifyActivity(a: WiseActivity, ctx: ClassifyCtx): Classified 
     const outLegs: WebItem[] = [
       mk(src.ref, {
         externalId: baseId,
-        amountMinor: fee > ZERO ? target.minor : source.minor,
+        amountMinor: fee > ZERO ? target.minor : cross ? paidSource.minor : source.minor,
         direction: "out",
         description: describeActivity(a, "out", primary, secondary),
         ...(Object.keys(counterparty).length > 0 ? { counterparty } : {}),
@@ -360,6 +430,20 @@ export function classifyActivity(a: WiseActivity, ctx: ClassifyCtx): Classified 
   });
 }
 
+const SKIP_REASON_TEXT: Record<
+  Exclude<SkipReason, "cancelled" | "out_of_range" | "no_account">,
+  string
+> = {
+  zero: "monto cero",
+  no_amount: "sin monto",
+  no_date: "sin fecha",
+  no_direction: "dirección no reconocible",
+  bridge_no_recipient: "envío puente sin datos del destinatario",
+  bridge_third_party: "envío puente a un tercero (el gasto queda en tu banco de origen)",
+  ambiguous_source: "origen ambiguo",
+  no_detail: "sin detalle de Wise y sin balance Wise donde dejarlo en revisión",
+};
+
 export function normalizeActivities(
   activities: WiseActivity[],
   opts: {
@@ -375,6 +459,7 @@ export function normalizeActivities(
   pii: string[];
   warnings: string[];
   stats: { bridge: number; balance: number };
+  notes: ProviderNote[];
 } {
   const items: WebItem[] = [];
   const seen = new Set<string>();
@@ -389,23 +474,62 @@ export function normalizeActivities(
     bridgeNoRecipient: 0,
     bridgeThirdParty: 0,
     noDetail: 0,
+    review: 0,
+    heuristic: 0,
     bridge: 0,
     balance: 0,
   };
   const noAccount = new Map<string, number>();
   const unknownOwner = new Set<string>();
+  const notes: ProviderNote[] = [];
+  const timeZone = opts.timeZone ?? APP_TIME_ZONE;
+  const holderNames = opts.holderNames ?? [];
+  const noteDate = (a: WiseActivity): string | null => {
+    const iso = a.finishedOn ?? a.visibleOn;
+    if (!iso) return null;
+    try {
+      return wiseDate(iso, timeZone);
+    } catch {
+      return null;
+    }
+  };
+
+  // Pasada 1: destinatarios propios conocidos (para deducir los envíos sin detalle).
+  const known = new Map<string, ExternalAccount>();
+  for (const a of activities) {
+    if (!a.resource) continue;
+    const d = opts.details.get(String(a.resource.id));
+    if (!d || !hasDetailData(d) || !isOutgoingTransfer(a)) continue;
+    const rinfo = extractRecipient(d);
+    if (rinfo && rinfo.currency && recipientOwnership(rinfo, holderNames) === "own") {
+      const rec = recipientAccountOf(rinfo, rinfo.currency);
+      if (!known.has(rec.ref)) known.set(rec.ref, rec);
+    }
+  }
+  const knownRecipients = [...known.values()];
 
   for (const a of activities) {
     const detail = a.resource ? (opts.details.get(String(a.resource.id)) ?? null) : null;
     const r = classifyActivity(a, {
       range: opts.range,
-      timeZone: opts.timeZone ?? APP_TIME_ZONE,
+      timeZone,
       accounts: opts.accounts,
       detail,
-      holderNames: opts.holderNames ?? [],
+      holderNames,
+      knownRecipients,
     });
     if (activityStatus(a.status) === "unknown") c.unknownStatus++;
     if (r.kind === "skip") {
+      if (r.reason !== "cancelled" && r.reason !== "out_of_range") {
+        notes.push({
+          date: noteDate(a),
+          summary: activitySummary(a),
+          reason:
+            r.reason === "no_account"
+              ? `no hay balance Wise en ${r.currency ?? "?"}`
+              : SKIP_REASON_TEXT[r.reason],
+        });
+      }
       for (const p of r.pii ?? []) pii.add(p);
       if (r.reason === "no_amount") c.noAmount++;
       else if (r.reason === "no_date") c.noDate++;
@@ -420,6 +544,22 @@ export function normalizeActivities(
     }
     if (r.badSecondary) c.badSecondary++;
     if (r.noDetail) c.noDetail++;
+    if (r.review) {
+      c.review++;
+      notes.push({
+        date: noteDate(a),
+        summary: activitySummary(a),
+        reason: "sin detalle de Wise; quedó en revisión en la cuenta Wise (si está enlazada)",
+      });
+    }
+    if (r.heuristic) {
+      c.heuristic++;
+      notes.push({
+        date: noteDate(a),
+        summary: activitySummary(a),
+        reason: `sin detalle de Wise; se asignó a «${r.heuristic}», tu único destinatario propio en esa moneda (verifícalo)`,
+      });
+    }
     if (r.funding === "external") c.bridge++;
     else if (r.funding === "balance") c.balance++;
     for (const leg of r.legs) {
@@ -475,11 +615,19 @@ export function normalizeActivities(
     );
   }
 
+  if (c.review > 0) warnings.push(`Wise: ${c.review} envíos sin detalle quedaron en revisión.`);
+  if (c.heuristic > 0) {
+    warnings.push(
+      `Wise: ${c.heuristic} envíos sin detalle se asignaron a tu destinatario propio por deducción (verifícalos).`,
+    );
+  }
+
   return {
     items,
     recipients: [...recipients.values()].sort((x, y) => (x.ref < y.ref ? -1 : x.ref > y.ref ? 1 : 0)),
     pii: [...pii],
     warnings,
     stats: { bridge: c.bridge, balance: c.balance },
+    notes,
   };
 }
