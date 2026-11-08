@@ -31,6 +31,13 @@ export type ExternalMovement = {
   counterparty?: { name?: string; accountRef?: string };
   /** Compras en cuotas: el movimiento de compra (current = 1) debe traer el monto TOTAL de la compra. */
   installments?: { current: number; total: number };
+  /**
+   * Monto exacto de la OTRA pata de una transferencia entre monedas, cuando el proveedor lo conoce
+   * (p. ej. Wise: 1.200.000 CLP pagados por un envío que llegó como 1.000 EUR).
+   * Valor absoluto (> 0) en unidades menores de `currency`; `currency` ≠ moneda de esta cuenta.
+   * Evidencia fuerte para emparejar transferencias. Nunca se persiste.
+   */
+  counterAmount?: { amountMinor: bigint; currency: string };
   raw?: unknown; // solo para --capture; nunca se persiste
 };
 export type Credentials = Readonly<Record<string, string | undefined>>;

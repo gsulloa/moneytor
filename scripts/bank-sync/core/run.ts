@@ -291,6 +291,7 @@ export async function runSync(
       existingExternalKeys: existingKeys,
       windowTxs,
       fx,
+      providerLabel: provider.label,
       categorize: (type, description) => categorizer.categorize(type, description),
     });
     for (const w of categorizer.warnings) log.warn(w);

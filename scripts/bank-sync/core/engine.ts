@@ -2,8 +2,9 @@
 // Precedencia por movimiento (la primera regla que aplica decide):
 //   0 validación → review · 1 pendiente → skip:pending · 2 cuota > 1 → skip:installment ·
 //   3 ya existe → skip:existing · 4 calza con uno sin enlazar → link:existing ·
-//   5 transferencia dentro del lote (explícita → monto exacto → entre monedas con tasa en banda; 1 a 1) → transfer ·
-//   6 contraparte suelta en la base (monto exacto, luego entre monedas con tasa en banda)
+//   5 transferencia dentro del lote (explícita → monto exacto o monto exacto entre monedas informado
+//     (counterAmount) → entre monedas con tasa en banda; 1 a 1) → transfer ·
+//   6 contraparte suelta en la base (monto exacto o counterAmount exacto, luego entre monedas con tasa en banda)
 //     → convert:transfer (si la creó bank-sync) o review ·
 //   7 resto → create.
 import { formatIsoDmy } from "../../../src/lib/import.ts";
@@ -121,10 +122,35 @@ export type PlanInput = {
   categorize: (type: "income" | "expense", description: string) => CategoryDecision;
   /** Bandas de tipo de cambio para pares entre monedas (default DEFAULT_FX_BANDS). */
   fx?: FxBands;
+  /** Nombre del proveedor para el detalle «informado por …» (p. ej. "Wise"). */
+  providerLabel?: string;
 };
 
 const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
 const ZERO = BigInt(0);
+const CURRENCY_RE = /^[A-Z]{3}$/;
+
+/** counterAmount válido del ítem (D-b) en number, o null. */
+function counterOf(item: SyncItem): { amountMinor: number; currency: string } | null {
+  const c = item.movement.counterAmount;
+  if (
+    !c ||
+    typeof c.amountMinor !== "bigint" ||
+    c.amountMinor <= ZERO ||
+    c.amountMinor > MAX_SAFE ||
+    typeof c.currency !== "string" ||
+    !CURRENCY_RE.test(c.currency) ||
+    c.currency === item.account.currency
+  ) {
+    return null;
+  }
+  return { amountMinor: Number(c.amountMinor), currency: c.currency };
+}
+
+function counterMatches(item: SyncItem, otherAmountMinor: number, otherCurrency: string): boolean {
+  const c = counterOf(item);
+  return c !== null && c.currency === otherCurrency && c.amountMinor === otherAmountMinor;
+}
 
 /** Días de diferencia (absoluta) entre dos fechas ISO. */
 export function daysApart(a: string, b: string): number {
@@ -167,6 +193,7 @@ function cmp(a: string, b: string): number {
 export function planSync(input: PlanInput): SyncPlan {
   const { range } = input;
   const fx = input.fx ?? DEFAULT_FX_BANDS;
+  const counterMotive = `monto exacto entre monedas (informado por ${input.providerLabel ?? "el proveedor"})`;
   const decided = new Map<Entry, SyncAction>();
 
   const entries: Entry[] = input.items
@@ -304,7 +331,7 @@ export function planSync(input: PlanInput): SyncPlan {
     a.item.account.accountId !== b.item.account.accountId &&
     daysApart(a.item.movement.date, b.item.movement.date) <= MATCH_WINDOW_DAYS;
 
-  type Tier = 0 | 1 | 2; // 0 explícita · 1 monto exacto · 2 entre monedas
+  type Tier = 0 | 1 | 2; // 0 explícita · 1 monto exacto (misma moneda o counterAmount) · 2 banda
   type Edge = { out: Entry; in: Entry; tier: Tier; motive: string; days: number };
   const explicitLink = (a: Entry, b: Entry) =>
     a.item.movement.externalId === b.item.movement.externalId ||
@@ -314,6 +341,13 @@ export function planSync(input: PlanInput): SyncPlan {
     if (!baseOk(a, b)) return null;
     if (explicitLink(a, b) && (!sameCurrency(a, b) || a.item.amountMinor === b.item.amountMinor)) {
       return { tier: 0, motive: "referencia del banco" };
+    }
+    if (
+      !sameCurrency(a, b) &&
+      ((counterMatches(a.item, b.item.amountMinor, b.item.account.currency) && hint(b)) ||
+        (counterMatches(b.item, a.item.amountMinor, a.item.account.currency) && hint(a)))
+    ) {
+      return { tier: 1, motive: counterMotive };
     }
     if (sameCurrency(a, b)) {
       return a.item.amountMinor === b.item.amountMinor && (hint(a) || hint(b))
@@ -435,11 +469,18 @@ export function planSync(input: PlanInput): SyncPlan {
           return false;
         }
         if (level === "exact") {
-          if (tx.accountCurrency !== item.account.currency || tx.amountMinor !== item.amountMinor) {
-            return false;
+          if (tx.accountCurrency === item.account.currency && tx.amountMinor === item.amountMinor) {
+            motives.set(tx.id, "monto exacto");
+            return true;
           }
-          motives.set(tx.id, "monto exacto");
-          return true;
+          if (
+            counterMatches(item, tx.amountMinor, tx.accountCurrency) &&
+            hasTransferHint(tx.note ?? "")
+          ) {
+            motives.set(tx.id, counterMotive);
+            return true;
+          }
+          return false;
         }
         if (tx.accountCurrency === item.account.currency || !hasTransferHint(tx.note ?? "")) {
           return false;

@@ -631,6 +631,12 @@ const SANT_IN = real(
   100000,
   "TRANSFERENCIA WISE - 1.200.000 CLP",
 );
+const CLP_1200000 = { amountMinor: BigInt(1200000), currency: "CLP" };
+const santIn = (counterAmount?: ExternalMovement["counterAmount"]) => ({
+  account: SANT,
+  movement: { ...SANT_IN.movement, ...(counterAmount ? { counterAmount } : {}) },
+});
+const SANT_IN_CA = santIn(CLP_1200000);
 
 test("puente sintético: TRASPASO A:WISE CHILE SPA -1.200.000 CLP + Santander +1.000 EUR → transfer entre monedas", () => {
   const p = plan([...pick("cc-5"), SANT_IN]);
@@ -645,10 +651,113 @@ test("puente sintético: entre corridas, la pata CLP creada por bank-sync se con
   assert.deepEqual(kinds(p), ["convert:transfer"]);
 });
 
-test("puente sintético: con TRASPASO A:TITULAR EJEMPLO (1.400 CLP/EUR) hay ambigüedad; la banda acotada la resuelve", () => {
+test("puente sintético: sin counterAmount, TRASPASO A:TITULAR EJEMPLO (1.400 CLP/EUR) da ambigüedad; la banda acotada la resuelve", () => {
   const items = [...pick("cc-5", "cc-6"), SANT_IN];
   const p = plan(items);
   assert.ok(kinds(p).every((k) => k === "review"));
   const q = plan(items, { fx: buildFxBands({ "CLP/EUR": { min: 1000, max: 1300 } }) });
   assert.deepEqual(kinds(q).sort(), ["create", "transfer"]);
+});
+
+// --- BS-8 (#49): counterAmount ---
+const CA_MOTIVE = "monto exacto entre monedas (informado por Wise)";
+const reasonsOf = (p: ReturnType<typeof plan>) => p.actions.map((a) => [a.kind, a.reason]);
+
+test("BS-8: counterAmount exacto gana sobre otra candidata en banda (lote)", () => {
+  const items = [...pick("cc-5", "cc-6"), SANT_IN_CA];
+  const p = plan(items, { providerLabel: "Wise" });
+  assert.deepEqual(kinds(p).sort(), ["create", "transfer"]);
+  assert.equal(p.counts.review, 0);
+  const t = p.actions.find((a) => a.kind === "transfer");
+  assert.ok(t && t.kind === "transfer");
+  assert.equal(t.out.movement.externalId, "cc-5");
+  assert.equal(t.in.movement.externalId, "TRANSFER:7000001:target");
+  assert.ok(t.reason.includes(CA_MOTIVE));
+  assert.ok(!t.reason.includes("tasa"));
+  assert.equal(p.transfers[0].out.amountMinor, 1200000);
+  assert.equal(p.transfers[0].in.amountMinor, 100000);
+  assert.equal(p.creates[0].externalId, "cc-6");
+  const q = plan([...items].reverse(), { providerLabel: "Wise" });
+  assert.deepEqual(reasonsOf(q).sort(), reasonsOf(p).sort());
+});
+
+test("BS-8: sin providerLabel el detalle dice «informado por el proveedor»", () => {
+  const p = plan([...pick("cc-5", "cc-6"), SANT_IN_CA]);
+  const t = p.actions.find((a) => a.kind === "transfer");
+  assert.ok(t && t.reason.includes("informado por el proveedor"));
+});
+
+test("BS-8: counterAmount en el movimiento de salida también cuenta", () => {
+  const cc5 = pick("cc-5")[0];
+  const out = {
+    account: cc5.account,
+    movement: { ...cc5.movement, counterAmount: { amountMinor: BigInt(100000), currency: "EUR" } },
+  };
+  const p = plan([out, ...pick("cc-6"), SANT_IN], { providerLabel: "Wise" });
+  assert.deepEqual(kinds(p).sort(), ["create", "transfer"]);
+  const t = p.actions.find((a) => a.kind === "transfer");
+  assert.ok(t && t.kind === "transfer" && t.out.movement.externalId === "cc-5");
+});
+
+test("BS-8: counterAmount con 1 unidad de diferencia no es evidencia fuerte", () => {
+  const p = plan([
+    santIn({ amountMinor: BigInt(1899178), currency: "CLP" }),
+    ...pick("cc-5", "cc-6"),
+  ]);
+  assert.ok(kinds(p).every((k) => k === "review"));
+});
+
+test("BS-8: counterAmount inválido se ignora sin romper", () => {
+  const cases = [
+    { amountMinor: BigInt(0), currency: "CLP" },
+    { amountMinor: BigInt(-1200000), currency: "CLP" },
+    { amountMinor: BigInt(Number.MAX_SAFE_INTEGER) + BigInt(1), currency: "CLP" },
+    { amountMinor: BigInt(1200000), currency: "clp" },
+    { amountMinor: BigInt(1200000), currency: "EUR" },
+  ];
+  for (const c of cases) {
+    const p = plan([santIn(c), ...pick("cc-5", "cc-6")]);
+    assert.ok(kinds(p).every((k) => k === "review"), JSON.stringify(c, (_, v) => (typeof v === "bigint" ? String(v) : v)));
+  }
+});
+
+test("BS-8: dos salidas con el mismo monto exacto → review (1 a 1)", () => {
+  const cc9 = real(BCH, "cc-9", "2025-09-01", "out", 1200000, "TRASPASO A:WISE CHILE SPA");
+  const p = plan([...pick("cc-5"), cc9, SANT_IN_CA]);
+  assert.deepEqual(kinds(p), ["review", "review", "review"]);
+});
+
+test("BS-8: sin glosa de transferencia en la contraparte no se empareja", () => {
+  const ccx = real(BCH, "cc-x", "2025-09-02", "out", 1200000, "COMPRA SUPERMERCADO");
+  const p = plan([ccx, SANT_IN_CA]);
+  assert.deepEqual(kinds(p), ["create", "create"]);
+});
+
+test("BS-8 D9: la pata CLP guardada se convierte por counterAmount aunque otra caiga en la banda", () => {
+  const windowTxs = [
+    bchExpense(1200000, { note: "TRASPASO A:WISE CHILE SPA" }),
+    bchExpense(1400000, { note: "TRASPASO A:TITULAR EJEMPLO" }),
+  ];
+  assert.deepEqual(kinds(plan([SANT_IN], { windowTxs })), ["review"]);
+  const p = plan([SANT_IN_CA], { windowTxs, providerLabel: "Wise" });
+  assert.deepEqual(kinds(p), ["convert:transfer"]);
+  assert.equal(p.conversions[0].existing.amountMinor, 1200000);
+  assert.equal(p.conversions[0].newLeg.amountMinor, 100000);
+  assert.equal(p.conversions[0].newDirection, "in");
+  assert.ok(p.actions[0].reason.includes(CA_MOTIVE));
+});
+
+test("BS-8 D9: pata guardada manual con counterAmount exacto → review (no se modifica)", () => {
+  const p = plan([SANT_IN_CA], {
+    windowTxs: [
+      bchExpense(1200000, { note: "TRASPASO A:WISE CHILE SPA", createdByBankSync: false }),
+    ],
+  });
+  assert.deepEqual(kinds(p), ["review"]);
+  assert.ok(p.actions[0].reason.includes("que no creó bank-sync"));
+});
+
+test("BS-8 D9: nota sin glosa no se convierte por counterAmount", () => {
+  const p = plan([SANT_IN_CA], { windowTxs: [bchExpense(1200000, { note: "COMPRA" })] });
+  assert.deepEqual(kinds(p), ["create"]);
 });
