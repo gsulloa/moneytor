@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { buildCategorizer, parseRules } from "./categorize.ts";
 import type { CategoryRef } from "./categorize.ts";
+import { fxPairKey } from "./fx.ts";
 
 const cats: CategoryRef[] = [
   { id: "co", name: "Comida", kind: "expense", archived: false },
@@ -33,4 +34,17 @@ test("rules.example.json parsea y categoriza glosas típicas", () => {
   const insta = c.categorize("expense", "COMPRA INSTAGRAM ADS");
   assert.equal(insta.via, "respaldo");
   assert.deepEqual(c.warnings, []);
+});
+
+test("rules.example.json trae las bandas fx por defecto", () => {
+  const parsed = parseRules(readFileSync("scripts/bank-sync/rules.example.json", "utf8"));
+  assert.ok(parsed.ok);
+  assert.equal(parsed.fx.size, 3);
+  assert.deepEqual(parsed.fx.get(fxPairKey("CLP", "USD")), {
+    pair: "CLP/USD",
+    numerator: "CLP",
+    denominator: "USD",
+    min: 700,
+    max: 1300,
+  });
 });

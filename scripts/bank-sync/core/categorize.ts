@@ -1,7 +1,10 @@
-// Categorización: historial del usuario → reglas locales (rules.json) → "Por categorizar". Puro.
+// Categorización: historial del usuario → reglas locales → "Por categorizar", y carga de rules.json
+// (reglas + bandas fx). Puro.
 import { z } from "zod";
 import { CATEGORY_NAME_MAX } from "../../../src/lib/categories.ts";
 import { nameKey } from "../../../src/lib/import.ts";
+import { buildFxBands, fxConfigSchema } from "./fx.ts";
+import type { FxBands } from "./fx.ts";
 import { merchantKey, normalizeDescription } from "./text.ts";
 
 export const UNCATEGORIZED_CATEGORY_NAME = "Por categorizar";
@@ -29,11 +32,12 @@ const rulesSchema = z.strictObject({
       kind: z.enum(["expense", "income"]).optional(),
     }),
   ),
+  fx: fxConfigSchema.optional(),
 });
 
 export function parseRules(
   text: string,
-): { ok: true; rules: SyncRule[] } | { ok: false; error: string } {
+): { ok: true; rules: SyncRule[]; fx: FxBands } | { ok: false; error: string } {
   let json: unknown;
   try {
     json = JSON.parse(text);
@@ -64,7 +68,7 @@ export function parseRules(
     }
     rules.push({ pattern: r.pattern, regex, category: r.category, kind: r.kind });
   }
-  return { ok: true, rules };
+  return { ok: true, rules, fx: buildFxBands(parsed.data.fx) };
 }
 
 export type Categorizer = {
