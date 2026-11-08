@@ -1,7 +1,10 @@
 // Detalle de actividades de wise.com: TODAS las rutas y nombres de campo supuestos viven aquí. Puro y tolerante: nunca lanza.
-// Las formas no están verificadas (ver fixtures/SOURCE.md).
+// La respuesta combinada de `activities/{id}/details` ({activityDetails, transfer, quotes, accounts}) quedó
+// verificada con la corrida del 2026-11-08 (fixture `detail-combined-bs11.json`). Los `transfers`, `quotes` y
+// `accounts` sueltos siguen siendo supuestos (ver fixtures/SOURCE.md).
+import { displayExponent } from "../../../../src/lib/money.ts";
+import { BankSyncError } from "../../core/errors.ts";
 import { normalizeDescription } from "../../core/text.ts";
-import { decimalToMinor } from "./parse.ts";
 
 export type DetailKind = "activityDetails" | "transfer" | "quote" | "account";
 export type DetailHit = { kind: DetailKind; id: string };
@@ -30,9 +33,11 @@ export const SOURCE_VALUE_KEYS = ["sourceValue", "sourceAmount"] as const;
 export const SOURCE_CURRENCY_KEYS = ["sourceCurrency"] as const;
 export const TARGET_VALUE_KEYS = ["targetValue", "targetAmount"] as const;
 export const TARGET_CURRENCY_KEYS = ["targetCurrency"] as const;
+export const PAID_VALUE_KEYS = ["invoiceAmount"] as const;
+export const FEE_VALUE_KEYS = ["feeAmount"] as const;
 export const FUNDING_KEYS = [
-  "payIn",
   "payInMethod",
+  "payIn",
   "payinMethod",
   "payInType",
   "fundingType",
@@ -91,9 +96,24 @@ export function addDetailResponse(
     case "transfer":
       if (hit.id === resourceId && b.transfer === null) b.transfer = json;
       break;
-    case "activityDetails":
-      if (b.activityDetails === null) b.activityDetails = json;
+    case "activityDetails": {
+      const o = obj(json);
+      const combined = o !== null && ("transfer" in o || "quotes" in o || "accounts" in o);
+      if (!combined) {
+        if (b.activityDetails === null) b.activityDetails = json;
+        break;
+      }
+      if (b.activityDetails === null) b.activityDetails = o.activityDetails ?? null;
+      const t = obj(o.transfer);
+      if (t && b.transfer === null && (t.id == null || String(t.id) === resourceId)) b.transfer = t;
+      if (Array.isArray(o.quotes)) {
+        for (const q of o.quotes) if (b.quotes.length < MAX_PER_KIND) b.quotes.push(q);
+      }
+      if (Array.isArray(o.accounts)) {
+        for (const a of o.accounts) if (b.accounts.length < MAX_PER_KIND) b.accounts.push(a);
+      }
       break;
+    }
     case "quote":
       if (b.quotes.length < MAX_PER_KIND) b.quotes.push(json);
       break;
@@ -135,6 +155,29 @@ function currencyOf(v: unknown): string | null {
 
 // Montos
 
+/**
+ * Decimal (number o string) → unidades menores, redondeando half away from zero al exponente de la moneda.
+ * Solo strings y BigInt (nunca float). Lanza BankSyncError("provider") si el valor es inválido.
+ */
+export function decimalToMinorRounded(value: number | string, currency: string): bigint {
+  let text: string;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) throw new BankSyncError("provider", "Monto no finito.");
+    text = String(value);
+  } else {
+    text = value.trim();
+  }
+  if (/e/i.test(text)) throw new BankSyncError("provider", "Monto en notación exponencial.");
+  const m = /^(-)?(\d+)(?:\.(\d+))?$/.exec(text);
+  if (!m) throw new BankSyncError("provider", "Monto inválido.");
+  const exp = displayExponent(currency);
+  const frac = m[3] ?? "";
+  const kept = frac.slice(0, exp).padEnd(exp, "0");
+  let abs = BigInt(m[2] + kept);
+  if (frac.length > exp && frac.charCodeAt(exp) >= 53) abs += BigInt(1);
+  return m[1] ? -abs : abs;
+}
+
 export function toMoney(value: unknown, currency: string | null): MoneyValue | null {
   let raw = value;
   let cur = currency;
@@ -145,7 +188,7 @@ export function toMoney(value: unknown, currency: string | null): MoneyValue | n
   }
   if ((typeof raw !== "number" && typeof raw !== "string") || cur === null) return null;
   try {
-    const minor = decimalToMinor(String(raw), cur);
+    const minor = decimalToMinorRounded(raw, cur);
     return minor <= BigInt(0) ? null : { minor, currency: cur };
   } catch {
     return null;
@@ -177,6 +220,39 @@ export function extractTransferAmounts(b: DetailBundle): {
     }
   }
   return { source, target };
+}
+
+/** Monto pagado (invoiceAmount, o sourceAmount + feeAmount) y comisión, ambos en la moneda de origen. */
+export function extractPaidAndFee(b: DetailBundle): { paid: MoneyValue | null; fee: MoneyValue | null } {
+  const t = obj(b.transfer);
+  const cur = currencyOf(pick(t, SOURCE_CURRENCY_KEYS));
+  if (!t || !cur) return { paid: null, fee: null };
+  const fee = toMoney(pick(t, FEE_VALUE_KEYS), cur);
+  const invoice = toMoney(pick(t, PAID_VALUE_KEYS), cur);
+  const src = toMoney(pick(t, SOURCE_VALUE_KEYS), cur);
+  const paid = invoice ?? (src && fee ? { minor: src.minor + fee.minor, currency: cur } : null);
+  return { paid, fee };
+}
+
+export function hasDetailData(b: DetailBundle): boolean {
+  return b.transfer !== null || b.quotes.length > 0 || b.accounts.length > 0 || b.activityDetails !== null;
+}
+
+/** ¿El id de la URL de `activities/{id}/details` corresponde a esta actividad? Nunca lanza. */
+export function detailIdMatches(urlId: string, t: { activityId: string; resourceId: string }): boolean {
+  let dec = urlId;
+  try {
+    dec = decodeURIComponent(urlId);
+  } catch {
+    dec = urlId;
+  }
+  if (dec === t.activityId || urlId === t.activityId || dec === t.resourceId) return true;
+  if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(dec)) return false;
+  try {
+    return Buffer.from(dec, "base64").toString("utf8").endsWith(`:${t.resourceId}`);
+  } catch {
+    return false;
+  }
 }
 
 // Financiamiento
@@ -219,6 +295,14 @@ export function extractFunding(b: DetailBundle): {
     explicit = fundingIn(o, FUNDING_KEYS, true);
     if (explicit) break;
   }
+  if (explicit === null) {
+    for (const q of b.quotes.map(obj)) {
+      if (q && typeof q.funding === "string" && q.funding.toUpperCase() === "POST") {
+        explicit = "external";
+        break;
+      }
+    }
+  }
   let preferred: Funding | null = null;
   for (const o of [obj(b.transfer), ...b.quotes.map(obj)]) {
     if (!o) continue;
@@ -231,13 +315,18 @@ export function extractFunding(b: DetailBundle): {
 // Destinatario
 
 export function selectRecipientAccount(b: DetailBundle): Record<string, unknown> | null {
-  const targetId = str(pick(obj(b.transfer), TARGET_ACCOUNT_KEYS));
-  if (targetId !== null) {
+  const ids: string[] = [];
+  const addId = (v: unknown) => {
+    const id = str(v);
+    if (id !== null && !ids.includes(id)) ids.push(id);
+  };
+  addId(pick(obj(b.transfer), TARGET_ACCOUNT_KEYS));
+  for (const q of b.quotes) addId(obj(q)?.targetAccount);
+  for (const id of ids) {
     for (const acc of b.accounts) {
       const a = obj(acc);
-      if (a && str(a.id) === targetId) return a;
+      if (a && str(a.id) === id) return a;
     }
-    return null;
   }
   if (b.accounts.length === 1) return obj(b.accounts[0]);
   return null;
@@ -288,18 +377,16 @@ export function extractRecipient(b: DetailBundle): RecipientInfo | null {
   );
 
   let last4: string | null = null;
-  if (number) {
+  for (const s of [a.accountSummary, a.longAccountSummary]) {
+    const m = typeof s === "string" ? /(\d{4})\D*$/.exec(s) : null;
+    if (m) {
+      last4 = m[1];
+      break;
+    }
+  }
+  if (!last4 && number) {
     const clean = number.replace(/[^A-Za-z0-9]/g, "");
     if (clean.length >= 4) last4 = clean.slice(-4);
-  }
-  if (!last4) {
-    for (const s of [a.accountSummary, a.longAccountSummary]) {
-      const m = typeof s === "string" ? /(\d{4})\D*$/.exec(s) : null;
-      if (m) {
-        last4 = m[1];
-        break;
-      }
-    }
   }
   if (!last4) return null;
 
@@ -335,7 +422,16 @@ export function extractRecipient(b: DetailBundle): RecipientInfo | null {
   for (const f of fieldMatch(NUMBER_FIELD_RE)) add(f.value);
 
   const owned = a[OWNED_KEY];
-  const ownedByCustomer = typeof owned === "boolean" ? owned : null;
+  let ownedByCustomer: boolean | null = typeof owned === "boolean" ? owned : null;
+  if (ownedByCustomer === null) {
+    const id = str(a.id);
+    const quotes = b.quotes.map(obj).filter((q): q is Record<string, unknown> => q !== null);
+    const q =
+      quotes.find((x) => id !== null && str(x.targetAccount) === id) ??
+      (quotes.length === 1 ? quotes[0] : undefined);
+    const qo = q?.targetAccountDetailsOwnedByProfile;
+    if (typeof qo === "boolean") ownedByCustomer = qo;
+  }
   const holderName = firstStr(
     obj(a.name)?.fullName,
     typeof a.name === "string" ? a.name : null,

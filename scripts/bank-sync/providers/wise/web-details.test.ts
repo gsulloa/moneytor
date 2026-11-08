@@ -4,10 +4,14 @@ import { test } from "node:test";
 import {
   addDetailResponse,
   classifyDetailUrl,
+  decimalToMinorRounded,
+  detailIdMatches,
   emptyDetailBundle,
   extractDepositBalanceId,
   extractFunding,
+  extractPaidAndFee,
   extractRecipient,
+  hasDetailData,
   extractTransferAmounts,
   extractHolderNames,
   fundingFromValue,
@@ -134,7 +138,7 @@ test("tolerancia de la extracción", () => {
     );
     assert.equal(amounts.target?.minor, BigInt(100000));
   }
-  assert.equal(toMoney("1000.001", "EUR"), null);
+  assert.deepEqual(toMoney("1000.001", "EUR"), { minor: BigInt(100000), currency: "EUR" });
 });
 
 test("fundingFromValue", () => {
@@ -193,4 +197,93 @@ test("isProfileUrl y extractHolderNames", () => {
     ["Titular Ficticio"],
   );
   assert.deepEqual(extractHolderNames([null, 5, "x"], null), []);
+});
+
+// --- BS-11 (#54) ---
+
+const combinedRaw = (): Record<string, unknown> =>
+  JSON.parse(
+    readFileSync("scripts/bank-sync/providers/wise/fixtures/web/detail-combined-bs11.json", "utf8"),
+  ) as Record<string, unknown>;
+
+test("decimalToMinorRounded", () => {
+  const cases: [number | string, string, bigint][] = [
+    [1200000, "CLP", BigInt(1200000)],
+    ["1200000.4", "CLP", BigInt(1200000)],
+    ["1200000.5", "CLP", BigInt(1200001)],
+    [1800.00, "EUR", BigInt(180000)],
+    ["1800.005", "EUR", BigInt(180001)],
+    [0.1 + 0.2, "EUR", BigInt(30)],
+    [1188000.0000000002, "CLP", BigInt(1188000)],
+    ["12000.00", "CLP", BigInt(12000)],
+    ["-12.345", "EUR", BigInt(-1235)],
+  ];
+  for (const [v, cur, want] of cases) assert.equal(decimalToMinorRounded(v, cur), want, `${v} ${cur}`);
+  assert.throws(() => decimalToMinorRounded(1e21, "CLP"));
+  assert.throws(() => decimalToMinorRounded("1,5", "CLP"));
+  assert.throws(() => decimalToMinorRounded(NaN, "CLP"));
+});
+
+test("BS-11 respuesta combinada real: vía addDetailResponse y como bundle", () => {
+  const b1 = emptyDetailBundle();
+  addDetailResponse(b1, { kind: "activityDetails", id: "VFJBTlNGRVI6NzAwMDAwMQ==" }, combinedRaw(), "7000001");
+  const b2 = combinedRaw() as unknown as DetailBundle;
+  for (const b of [b1, b2]) {
+    const amounts = extractTransferAmounts(b);
+    assert.deepEqual(amounts.source, { minor: BigInt(1188000), currency: "CLP" });
+    assert.deepEqual(amounts.target, { minor: BigInt(100000), currency: "EUR" });
+    const pf = extractPaidAndFee(b);
+    assert.deepEqual(pf.paid, { minor: BigInt(1200000), currency: "CLP" });
+    assert.deepEqual(pf.fee, { minor: BigInt(12000), currency: "CLP" });
+    assert.equal(extractFunding(b).explicit, "external");
+    const r = extractRecipient(b);
+    assert.equal(r?.last4, "4242");
+    assert.equal(r?.currency, "EUR");
+    assert.equal(r?.ownedByCustomer, true);
+  }
+  const inner = b1.activityDetails as { resource: { id: number } };
+  assert.equal(inner.resource.id, 7000001);
+  assert.equal((b1.transfer as { id: number }).id, 7000001);
+});
+
+test("BS-11 respaldos de monto pagado", () => {
+  const t = { sourceAmount: 1188000, sourceCurrency: "CLP", feeAmount: 12000 };
+  assert.deepEqual(extractPaidAndFee(bundle({ transfer: t })).paid, { minor: BigInt(1200000), currency: "CLP" });
+  assert.equal(extractPaidAndFee(bundle({ transfer: { sourceAmount: 1188000, sourceCurrency: "CLP" } })).paid, null);
+  assert.equal(extractPaidAndFee(bundle({ transfer: { ...t, feeAmount: 0 } })).fee, null);
+});
+
+test("BS-11 funding POST y propiedad por quote", () => {
+  assert.equal(extractFunding(bundle({ quotes: [{ funding: "post" }] })).explicit, "external");
+  const acc = (extra: object) => ({ id: 5, currency: "EUR", accountSummary: "****4242", ...extra });
+  const q = (v: boolean) => ({ targetAccount: 5, targetAccountDetailsOwnedByProfile: v });
+  assert.equal(extractRecipient(bundle({ accounts: [acc({})], quotes: [q(true)] }))?.ownedByCustomer, true);
+  assert.equal(extractRecipient(bundle({ accounts: [acc({})], quotes: [q(false)] }))?.ownedByCustomer, false);
+});
+
+test("BS-11 selección del destinatario", () => {
+  const a = { id: 5, currency: "EUR", accountSummary: "****4242" };
+  assert.equal(
+    extractRecipient(bundle({ transfer: { targetRecipientId: 99 }, accounts: [a] }))?.last4,
+    "4242",
+  );
+  const other = { id: 6, currency: "EUR", accountSummary: "****1111" };
+  assert.equal(
+    extractRecipient(bundle({ accounts: [other, a], quotes: [{ targetAccount: 5 }] }))?.last4,
+    "4242",
+  );
+});
+
+test("detailIdMatches", () => {
+  const t = { activityId: "VFJBTlNGRVI6NzAwMDAwMQ==", resourceId: "7000001" };
+  assert.equal(detailIdMatches("VFJBTlNGRVI6NzAwMDAwMQ%3D%3D", t), true);
+  assert.equal(detailIdMatches("7000001", t), true);
+  assert.equal(detailIdMatches("VFJBTlNGRVI6NzAwMDAwMQ==", { activityId: "otro", resourceId: "7000001" }), true);
+  assert.equal(detailIdMatches("VFJBTlNGRVI6NzAwMDAxMQ==", t), false);
+  assert.equal(detailIdMatches("%E0%A4%A", t), false);
+});
+
+test("hasDetailData", () => {
+  assert.equal(hasDetailData(emptyDetailBundle()), false);
+  assert.equal(hasDetailData(bundle({ quotes: [{}] })), true);
 });

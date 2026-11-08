@@ -81,6 +81,7 @@ Para cada movimiento decide la primera regla que aplica:
 | 1 | Pendiente y sin `--include-pending` | `skip:pending` |
 | 2 | Cuota `n > 1` | `skip:installment` |
 | 3 | `(cuenta, external_id)` ya existe | `skip:existing` (un id repetido en el mismo lote va a `review`) |
+| 3b | El proveedor marcó el movimiento para revisión (`reviewReason`, p. ej. Wise sin detalle). Se evalúa después de `skip:existing`, así que lo ya importado no reaparece | `review` |
 | 4 | Un movimiento **sin enlazar** de la misma cuenta, mismo monto, mismo tipo y ±3 días | `link:existing` (si hay varios candidatos, o varios movimientos reclaman el mismo, `review`) |
 | 5 | Otra pata de transferencia dentro del lote (ver abajo): explícita, monto exacto (misma moneda, o monto exacto entre monedas informado por el proveedor: `counterAmount`) o entre monedas con tasa en banda | `transfer` |
 | 6 | Glosa de transferencia y la contraparte ya existe suelta (ingreso o gasto) en otra cuenta, ±3 días: misma moneda y mismo monto, o `counterAmount` exacto contra la pata guardada (`amount_minor` en la moneda de su cuenta), o, si no hay ningún candidato con monto exacto, monedas distintas con glosa también en la nota existente y tasa dentro de la banda `fx` | `convert:transfer` si la creó bank-sync; `review` si es manual, de Excel o ambigua |
@@ -442,12 +443,16 @@ pnpm bank-sync wise --email tu@email.com
 ```
 
 Corre headless y reutiliza `.bank-sync/sessions/wise.json`. Si la sesión expiró, el script pide
-repetir con `--headful --save-session`. Después de revisar la tabla, agrega `--commit`.
+repetir con `--connect` (tu Chrome con la sesión de Wise abierta) o con `--headful --save-session`.
+Después de revisar la tabla, agrega `--commit`.
 
 **Cómo se leen los datos:**
 
-- Los balances se leen de `v4/balances` al abrir `wise.com/home`. Si no llegan, se usan las monedas de
-  los movimientos (con aviso) y no hay jars.
+- Los balances se leen de `v4/balances` al abrir `wise.com/home`; solo se aceptan respuestas que el
+  parser entiende. Si no llegan, se usan las monedas de los movimientos (con aviso) y los **jars
+  deducidos** de `shortTitle` de las actividades («A **EUR Bote**»), que se ofrecen en `--link`.
+  Con `--capture`, `gateway-paths.json` agrupa por fase (`byPhase.home`, `activities`, `details`) todas
+  las llamadas `xhr`/`fetch` a wise.com, para encontrar la ruta real de los balances.
 - Los movimientos: el script hace `page.goto` a `wise.com/all-transactions?from=…&to=…` por ventana
   mensual (si una ventana llega a 50 actividades se parte en semanas y luego en días) y captura la
   respuesta que la propia página recibe de `activities/list`, sin leer ni guardar tokens.
@@ -455,6 +460,8 @@ repetir con `--headful --save-session`. Después de revisar la tabla, agrega `--
   envíos salientes y las cargas del rango que no estén canceladas. La lectura es secuencial, con
   pausas, un tope de 40 páginas, una sola vez por recurso en cada corrida y sin leer tokens (se
   capturan las respuestas `activities/{id}/details`, `v3 transfers`, `v3 quotes` y `v2 accounts`).
+  Se espera la respuesta `activities/{id}/details` de cada envío (45 s, 1 reintento). Esa respuesta
+  combinada trae `transfer`, `quotes` y `accounts`. Un detalle vacío no cuenta como leído.
 
 **Qué se importa y decisiones:**
 
@@ -477,10 +484,13 @@ saldo de Wise. Lo que se importa es:
 
 Con el `TRASPASO A:WISE CHILE SPA −1.200.000` de Banco de Chile, el motor arma una transferencia
 CLP→EUR. El emparejamiento es **exacto**: Wise informa `1.200.000 CLP` como `counterAmount` del
-ingreso de `1.000 EUR`. La banda de tipo de cambio (1.200 CLP/EUR) queda como respaldo. Cómo se decide si fue puente o pago con saldo, en
+ingreso de `1.000 EUR`. El `counterAmount` es el **monto pagado** (`invoiceAmount`; si falta,
+`sourceAmount + feeAmount`; si falta, el monto secundario de la lista) y la glosa queda
+`TRANSFERENCIA WISE - 1.200.000 CLP - COMISION WISE 12.000 CLP` (la comisión no es un movimiento
+aparte: ya está dentro de lo pagado en tu banco). La banda de tipo de cambio (1.200 CLP/EUR) queda como respaldo. Cómo se decide si fue puente o pago con saldo, en
 orden:
 
-1. el medio de pago del detalle;
+1. el medio de pago del detalle (`payInMethod`; además `funding: "POST"` en el quote es puente);
 2. si no hay balance en la moneda de origen, es puente;
 3. el medio preferido del quote;
 4. si nada de lo anterior decide, saldo.
@@ -499,6 +509,13 @@ desde Wise (el gasto ya está en tu banco).
 
 #### Otros casos
 
+- **Envío sin detalle:** si no se pudo leer el detalle de un envío entre monedas y hay exactamente un
+  destinatario propio conocido en esa moneda (leído de otro envío) y no hay balance Wise en la moneda
+  pagada, se asigna a ese destinatario con el monto pagado como `counterAmount` (se avisa como
+  deducido). Si no, queda en `review` con el motivo «Sin detalle de Wise…» en la cuenta Wise, o, si no
+  hay cuenta, solo en la lista. Al final de la corrida aparece «Wise: actividades que no se importaron
+  automáticamente…» con fecha, montos y motivo (sin nombres; se omiten cancelados y fuera de rango).
+  Los envíos de la misma moneda sin detalle siguen siendo un egreso del balance.
 - **Envío pagado con saldo:** egreso en el balance de origen. Si el destinatario está enlazado, se
   importa también su ingreso y queda como transferencia; con comisión en la misma moneda, la comisión
   va aparte como gasto (`COMISION WISE TRANSFERENCIA`).
@@ -526,7 +543,8 @@ desde Wise (el gasto ya está en tu banco).
 - no guardan `note`, adjuntos ni direcciones;
 - los nombres e IBAN leídos del detalle se registran en el redactor, así que tampoco salen en logs ni
   en la tabla;
-- `gateway-paths.json` lista las rutas `/gateway/*` vistas, con los ids reemplazados;
+- `gateway-paths.json` lista las rutas `/gateway/*` vistas y, por fase, las llamadas `xhr`/`fetch` a
+  wise.com, con los ids reemplazados;
 - la sesión queda en un archivo con permisos 0600 dentro de `.bank-sync/`.
 
 **Primera corrida tras #47:**
@@ -540,9 +558,10 @@ solo `providers/wise/web-details.ts`.
 
 **Errores frecuentes:**
 
-- **"Wise necesita que inicies sesión a mano"**: falta `--headful`.
+- **"Wise necesita una sesión iniciada"**: corre con `--connect` o con `--headful`.
 - **Espera agotada** al iniciar sesión: vuelve a correr y completa el login antes de 5 minutos.
-- **Sesión expirada (401)**: repite con `--headful --save-session`.
+- **Sesión expirada (401)**: inicia sesión en tu Chrome y corre con `--connect` (o repite con
+  `--headful --save-session`).
 - **"no devolvió movimientos"**: puede haber cambiado la página; corre con `--headful --capture` y
   comparte la captura sanitizada.
 - **Aviso de tope de 50**: la ventana se parte sola; si un día solo ya llega a 50, pueden faltar

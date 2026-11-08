@@ -761,3 +761,23 @@ test("BS-8 D9: nota sin glosa no se convierte por counterAmount", () => {
   const p = plan([SANT_IN_CA], { windowTxs: [bchExpense(1200000, { note: "COMPRA" })] });
   assert.deepEqual(kinds(p), ["create"]);
 });
+
+test("BS-11: reviewReason manda a review con el motivo", () => {
+  const p = plan([{ account: A, movement: mv({ reviewReason: "Sin detalle de Wise: x" }) }]);
+  assert.deepEqual(kinds(p), ["review"]);
+  const a = p.actions[0];
+  assert.equal(a.kind === "review" ? a.reason : null, "Sin detalle de Wise: x");
+});
+
+test("BS-11: reviewReason no gana sobre skip:existing", () => {
+  const movement = mv({ reviewReason: "Sin detalle de Wise: x" });
+  const p = plan([{ account: A, movement }], {
+    existingExternalKeys: new Set([`${A.accountId}|${movement.externalId}`]),
+  });
+  assert.deepEqual(kinds(p), ["skip:existing"]);
+});
+
+test("BS-11: reviewReason vacío se ignora", () => {
+  const p = plan([{ account: A, movement: mv({ reviewReason: "  " }) }]);
+  assert.deepEqual(kinds(p), ["create"]);
+});

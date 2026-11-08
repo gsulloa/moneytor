@@ -1,0 +1,64 @@
+{
+  "activityDetails": {
+    "id": "VFJBTlNGRVI6NzAwMDAwMQ==",
+    "version": 1,
+    "resource": { "id": 7000001, "type": "TRANSFER" },
+    "allowedOptions": ["REPEAT"],
+    "senderName": "[redactado]"
+  },
+  "transfer": {
+    "id": 7000001,
+    "userId": 1000001,
+    "profileId": 123456789,
+    "actor": "SENDER",
+    "quoteId": "11111111-2222-3333-4444-555555555555",
+    "state": "OUTGOING_PAYMENT_SENT",
+    "stateHistory": [],
+    "sourceAmount": 1188000,
+    "invoiceAmount": 1200000,
+    "sourceCurrency": "CLP",
+    "targetAmount": 1000,
+    "targetCurrency": "EUR",
+    "feeAmount": 12000,
+    "discountAmount": 0,
+    "targetRecipientId": 8000001,
+    "fixedRate": 0.0008417508417508417,
+    "feeDetails": { "transferwise": 12000, "payIn": 0, "partner": 0 },
+    "paymentReference": ""
+  },
+  "quotes": [
+    {
+      "id": "11111111-2222-3333-4444-555555555555",
+      "payInMethod": "BANK_TRANSFER",
+      "preferredPayIn": "BANK_TRANSFER",
+      "payOut": "BANK_TRANSFER",
+      "sourceCurrency": "CLP",
+      "targetCurrency": "EUR",
+      "targetAmount": 1000,
+      "rate": 0.0008417508417508417,
+      "targetAccount": 8000001,
+      "targetAccountDetailsOwnedByProfile": true,
+      "funding": "POST",
+      "status": "FUNDED",
+      "paymentOptions": [
+        { "payIn": "BANK_TRANSFER", "payOut": "BANK_TRANSFER", "sourceAmount": 1200000, "targetAmount": 1000 },
+        { "payIn": "BALANCE", "payOut": "BANK_TRANSFER", "sourceAmount": 1200000, "targetAmount": 1000 }
+      ]
+    }
+  ],
+  "accounts": [
+    {
+      "id": 8000001,
+      "currency": "EUR",
+      "country": "ES",
+      "type": "Iban",
+      "ownedByCustomer": true,
+      "isInternal": false,
+      "accountSummary": "****4242",
+      "longAccountSummary": "Cuenta en EUR acabada en 4242",
+      "details": { "iban": "****4242", "bic": "[bic]" },
+      "name": "[redactado]",
+      "email": "[redactado]"
+    }
+  ]
+}

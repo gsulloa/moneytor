@@ -10,6 +10,7 @@ import type {
   ExternalMovement,
   Logger,
   ProviderContext,
+  ProviderNote,
 } from "../../core/provider.ts";
 import {
   ACTIVITY_PAGE_SIZE,
@@ -18,6 +19,8 @@ import {
   collectActivities,
   detailTargets,
   detailUrl,
+  diagPathTemplate,
+  discoverJars,
   gatewayPathTemplate,
   isLoggedInUrl,
   matchActivitiesUrl,
@@ -32,8 +35,10 @@ import type { DetailTarget, WebBalance, WiseActivity } from "./web-parse.ts";
 import {
   addDetailResponse,
   classifyDetailUrl,
+  detailIdMatches,
   emptyDetailBundle,
   extractHolderNames,
+  hasDetailData,
   isProfileUrl,
 } from "./web-details.ts";
 import type { DetailBundle } from "./web-details.ts";
@@ -49,11 +54,15 @@ const LOGIN_CHECK_MS = 20_000;
 const LOGIN_WAIT_MS = 300_000;
 const ACTIVITIES_TIMEOUT_MS = 45_000;
 const BALANCES_TIMEOUT_MS = 30_000;
-const DETAIL_TIMEOUT_MS = 30_000;
+const DETAIL_TIMEOUT_MS = 45_000;
+const DETAIL_RETRIES = 1;
 const DETAIL_SETTLE_MS = 10_000;
+const DIAG_MAX = 300;
 
-const SESSION_EXPIRED =
-  "La sesión de Wise expiró. Corre de nuevo con --headful --save-session.";
+export const WISE_SESSION_EXPIRED =
+  "La sesión de Wise expiró. Inicia sesión en Wise en tu Chrome y corre con --connect, o corre con --headful --save-session.";
+
+type Phase = "login" | "home" | "activities" | "details";
 
 export type BalancesPage = Pick<Page, "waitForResponse" | "goto" | "url">;
 
@@ -81,7 +90,7 @@ export async function readBalancesFromHome(
       ),
   ]);
   if (!navOk) {
-    if (p.url().includes("/login")) throw new BankSyncError("auth", SESSION_EXPIRED);
+    if (p.url().includes("/login")) throw new BankSyncError("auth", WISE_SESSION_EXPIRED);
     log.warn(
       "Wise: la página de inicio (/home) no cargó a tiempo; se siguen con los balances que alcanzaron a llegar o, si no, con las monedas de los movimientos.",
     );
@@ -97,7 +106,7 @@ export async function readBalancesFromHome(
 
 export function createWiseWebProvider(
   deps: WiseWebDeps = {},
-): Pick<BankProvider, "login" | "listAccounts" | "fetchMovements"> {
+): Pick<BankProvider, "login" | "listAccounts" | "fetchMovements" | "notes"> {
   const today = deps.today ?? (() => todayInTimeZone());
 
   let page: Page | null = null;
@@ -109,8 +118,25 @@ export function createWiseWebProvider(
   const gatewayPaths = new Set<string>();
   const detailCache = new Map<string, DetailBundle>();
   const profileJsons: unknown[] = [];
+  let notes: ProviderNote[] = [];
+  let phase: Phase = "login";
+  const diag = new Map<Phase, Set<string>>();
+  let diagCount = 0;
 
   function onResponse(r: Response): void {
+    const rt = r.request().resourceType();
+    if (rt === "xhr" || rt === "fetch") {
+      const tpl = diagPathTemplate(r.url());
+      if (tpl && diagCount < DIAG_MAX) {
+        const set = diag.get(phase) ?? new Set<string>();
+        const line = `${r.request().method()} ${r.status()} ${tpl}`;
+        if (!set.has(line)) {
+          set.add(line);
+          diagCount++;
+        }
+        diag.set(phase, set);
+      }
+    }
     const t = gatewayPathTemplate(r.url());
     if (t && gatewayPaths.size < 200) gatewayPaths.add(t);
     if (r.request().method() !== "GET") return;
@@ -126,6 +152,7 @@ export function createWiseWebProvider(
     if (id === null || !r.ok()) return;
     r.json()
       .then((j: unknown) => {
+        if (parseWebBalances(j) === null) return;
         balancesRaw = j;
         balancesProfileId = id;
       })
@@ -133,45 +160,74 @@ export function createWiseWebProvider(
   }
 
   async function readBalances(ctx: ProviderContext, p: Page): Promise<void> {
+    phase = "home";
     if (balancesRaw !== null) return;
     const r = await readBalancesFromHome(p, ctx.log);
-    if (r && balancesRaw === null) {
+    if (r && balancesRaw === null && parseWebBalances(r.raw) !== null) {
       balancesRaw = r.raw;
       balancesProfileId = r.profileId;
     }
   }
 
-  async function fetchDetail(p: Page, t: DetailTarget): Promise<DetailBundle> {
-    const bundle = emptyDetailBundle();
-    const reads: Promise<void>[] = [];
-    const handler = (r: Response): void => {
-      if (r.request().method() !== "GET" || !r.ok()) return;
-      const hit = classifyDetailUrl(r.url());
-      if (!hit) return;
-      reads.push(
-        r
-          .json()
-          .then((j: unknown) => addDetailResponse(bundle, hit, j, t.resourceId))
-          .catch(() => {}),
-      );
-    };
-    p.on("response", handler);
-    try {
-      await Promise.all([
-        p
-          .waitForResponse((r) => classifyDetailUrl(r.url())?.kind === "transfer", {
-            timeout: DETAIL_TIMEOUT_MS,
-          })
-          .catch(() => null),
-        p.goto(detailUrl(t), { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT_MS }),
-      ]);
-      await p.waitForLoadState("networkidle", { timeout: DETAIL_SETTLE_MS }).catch(() => {});
-      await Promise.allSettled(reads);
-    } finally {
-      p.off("response", handler);
+  async function fetchDetail(
+    ctx: ProviderContext,
+    p: Page,
+    t: DetailTarget,
+  ): Promise<DetailBundle | null> {
+    for (let attempt = 0; attempt <= DETAIL_RETRIES; attempt++) {
+      const bundle = emptyDetailBundle();
+      const reads: Promise<void>[] = [];
+      const handler = (r: Response): void => {
+        if (r.request().method() !== "GET" || !r.ok()) return;
+        const hit = classifyDetailUrl(r.url());
+        if (!hit) return;
+        if (hit.kind === "activityDetails" && !detailIdMatches(hit.id, t)) return;
+        reads.push(
+          r
+            .json()
+            .then((j: unknown) => addDetailResponse(bundle, hit, j, t.resourceId))
+            .catch(() => {}),
+        );
+      };
+      p.on("response", handler);
+      try {
+        await Promise.all([
+          p
+            .waitForResponse(
+              (r) => {
+                if (r.request().method() !== "GET" || !r.ok()) return false;
+                const h = classifyDetailUrl(r.url());
+                return h?.kind === "activityDetails" && detailIdMatches(h.id, t);
+              },
+              { timeout: DETAIL_TIMEOUT_MS },
+            )
+            .catch(() => null),
+          p
+            .goto(detailUrl(t), { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT_MS })
+            .catch(() => null),
+        ]);
+        await p.waitForLoadState("networkidle", { timeout: DETAIL_SETTLE_MS }).catch(() => {});
+        await Promise.allSettled(reads);
+      } finally {
+        p.off("response", handler);
+      }
+      if (p.url().includes("/login")) throw new BankSyncError("auth", WISE_SESSION_EXPIRED);
+      if (hasDetailData(bundle)) return bundle;
+      if (attempt < DETAIL_RETRIES) await ctx.humanPause(2000, 4000);
     }
-    if (p.url().includes("/login")) throw new BankSyncError("auth", SESSION_EXPIRED);
-    return bundle;
+    return null;
+  }
+
+  async function saveDiag(ctx: ProviderContext): Promise<void> {
+    if (!ctx.capture.enabled) return;
+    try {
+      await ctx.capture.save("gateway-paths", {
+        gateway: [...gatewayPaths].sort(),
+        byPhase: Object.fromEntries([...diag].map(([k, v]) => [k, [...v].sort()])),
+      });
+    } catch {
+      // el diagnóstico nunca debe romper la corrida
+    }
   }
 
   async function fetchWindow(
@@ -189,14 +245,14 @@ export function createWiseWebProvider(
       p.goto(allTransactionsUrl(w), { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT_MS }),
     ]);
     if (!resp) {
-      if (p.url().includes("/login")) throw new BankSyncError("auth", SESSION_EXPIRED);
+      if (p.url().includes("/login")) throw new BankSyncError("auth", WISE_SESSION_EXPIRED);
       throw new BankSyncError(
         "provider",
         `Wise no devolvió movimientos para ${w.from}..${w.to} (¿cambió la página?). Corre con --headful --capture .bank-sync/captures.`,
       );
     }
     const status = resp.status();
-    if (status === 401 || status === 403) throw new BankSyncError("auth", SESSION_EXPIRED);
+    if (status === 401 || status === 403) throw new BankSyncError("auth", WISE_SESSION_EXPIRED);
     if (!resp.ok()) {
       throw new BankSyncError("provider", `Wise respondió ${status} al pedir movimientos.`);
     }
@@ -250,7 +306,7 @@ export function createWiseWebProvider(
       if (!ctx.headful) {
         throw new BankSyncError(
           "auth",
-          "Wise necesita que inicies sesión a mano. Corre de nuevo con --headful --save-session: inicias sesión en la ventana del navegador y la sesión queda guardada para las próximas corridas.",
+          "Wise necesita una sesión iniciada. Corre con --connect (tu Chrome con la sesión de Wise abierta) o con --headful --save-session para iniciar sesión en la ventana del navegador.",
         );
       }
       await ctx.waitForHuman({
@@ -266,6 +322,7 @@ export function createWiseWebProvider(
     async listAccounts(ctx: ProviderContext): Promise<ExternalAccount[]> {
       const p = page;
       if (!p) throw new BankSyncError("provider", "El proveedor wise no inició sesión.");
+      try {
       await readBalances(ctx, p);
       if (balancesRaw !== null) {
         await ctx.capture.save("balances", scrubWebCapture(balancesRaw));
@@ -277,6 +334,7 @@ export function createWiseWebProvider(
       );
       currentKeepNames = jarNames;
 
+      phase = "activities";
       const acts = await collectActivities({
         range: ctx.range,
         today: today(),
@@ -300,15 +358,22 @@ export function createWiseWebProvider(
             // se ignora: el normalizador reportará el formato si hace falta
           }
         }
-        balances = [...found].map((currency) => ({
+        const standards: WebBalance[] = [...found].map((currency) => ({
           id: null,
           currency,
           type: "STANDARD" as const,
           name: null,
         }));
+        const jars = discoverJars(acts, { holderNames: extractHolderNames(profileJsons, profileId) });
+        balances = [...standards, ...jars];
         ctx.log.warn(
-          "Wise: no se pudieron leer los balances; se usan las monedas de los movimientos. Corre con --capture para revisarlo.",
+          "Wise: no se pudieron leer los balances de la página de inicio; se usan las monedas de los movimientos y los jars vistos en las actividades. Corre con --capture y comparte gateway-paths.json para ajustarlo.",
         );
+        if (jars.length > 0) {
+          ctx.log.info(
+            `Wise: jars deducidos de las actividades: ${jars.map((j) => j.name).join(", ")} (se ofrecen en --link).`,
+          );
+        }
       }
       const accounts = webAccounts(profileId, balances);
       const keepNames = accounts.flatMap((a) =>
@@ -322,17 +387,21 @@ export function createWiseWebProvider(
           `Wise: solo se abrió el detalle de ${targets.length} actividades; ${truncated} se clasificaron sin detalle.`,
         );
       }
-      let failed = 0;
+      phase = "details";
+      const missing: DetailTarget[] = [];
       for (let i = 0; i < targets.length; i++) {
         const t = targets[i];
         if (i > 0) await ctx.humanPause(1500, 3500);
         if (detailCache.has(t.resourceId)) continue;
-        let bundle: DetailBundle;
+        let bundle: DetailBundle | null;
         try {
-          bundle = await fetchDetail(p, t);
+          bundle = await fetchDetail(ctx, p, t);
         } catch (e) {
           if (e instanceof BankSyncError && e.code === "auth") throw e;
-          failed++;
+          bundle = null;
+        }
+        if (bundle === null) {
+          missing.push(t);
           continue;
         }
         detailCache.set(t.resourceId, bundle);
@@ -341,9 +410,9 @@ export function createWiseWebProvider(
           scrubWebCapture(bundle, { keepNames }),
         );
       }
-      if (failed > 0) {
+      if (missing.length > 0) {
         ctx.log.warn(
-          `Wise: no se pudo abrir el detalle de ${failed} actividades; se clasificaron con los montos de la lista.`,
+          `Wise: no se pudo leer el detalle de ${missing.length} actividades (se reintentó una vez); se clasificaron con la lista o quedaron en revisión. Revisa el listado al final.`,
         );
       }
       if (targets.length > 0) {
@@ -364,9 +433,7 @@ export function createWiseWebProvider(
       ctx.log.debug(
         `Wise: ${result.stats.bridge} envíos puente, ${result.stats.balance} pagados con saldo.`,
       );
-      if (ctx.capture.enabled) {
-        await ctx.capture.save("gateway-paths", [...gatewayPaths].sort());
-      }
+      notes = result.notes;
       items = result.items;
       ctx.log.info(`Wise: ${acts.length} actividades leídas.`);
       return [...accounts, ...result.recipients].map(({ ref, name, kind, currency }) => ({
@@ -375,6 +442,13 @@ export function createWiseWebProvider(
         kind,
         currency,
       }));
+      } finally {
+        await saveDiag(ctx);
+      }
+    },
+
+    notes(): readonly ProviderNote[] {
+      return notes;
     },
 
     async fetchMovements(

@@ -6,6 +6,9 @@ import type { DateRange } from "../../core/provider.ts";
 import { createRedactor } from "../../core/sanitize.ts";
 import {
   activityDirection,
+  activitySummary,
+  diagPathTemplate,
+  discoverJars,
   activityStatus,
   activityWindows,
   allTransactionsUrl,
@@ -244,13 +247,13 @@ test("detailTargets y detailUrl", () => {
   const R = { from: "2025-08-25", to: "2025-09-08" };
   const all = parseActivities(fx("activities-bs7.json"));
   assert.deepEqual(detailTargets(all, R).targets, [
-    { resourceType: "TRANSFER", resourceId: "7000001" },
-    { resourceType: "TRANSFER", resourceId: "7000003" },
+    { resourceType: "TRANSFER", resourceId: "7000001", activityId: "QlM3LUE=" },
+    { resourceType: "TRANSFER", resourceId: "7000003", activityId: "QlM3LUM=" },
   ]);
   assert.equal(detailTargets([...all, all[0]], R).targets.length, 2);
   assert.equal(detailTargets(all, R, undefined, 1).truncated, 1);
   assert.equal(
-    detailUrl({ resourceType: "TRANSFER", resourceId: "7000001" }),
+    detailUrl({ resourceType: "TRANSFER", resourceId: "7000001", activityId: "x" }),
     "https://wise.com/transactions/activities/by-resource/TRANSFER/7000001",
   );
 });
@@ -309,4 +312,35 @@ test("parseWiseMode", () => {
   assert.equal(parseWiseMode(""), "browser");
   assert.equal(parseWiseMode("API"), "api");
   assert.throws(() => parseWiseMode("x"), BankSyncError);
+});
+
+// --- BS-11 (#54) ---
+
+test("discoverJars", () => {
+  assert.deepEqual(discoverJars(parseActivities(fx("activities-bs7.json"))), [
+    { id: null, currency: "EUR", type: "SAVINGS", name: "EUR Bote" },
+  ]);
+  assert.deepEqual(discoverJars(parseActivities(fx("activities-2026-10.json"))), []);
+  const deposit: WiseActivity = {
+    id: "x",
+    type: "BALANCE_DEPOSIT",
+    shortTitle: "A <strong>Titular Ficticio</strong>",
+    primaryAmount: "<sensitive>10</sensitive> EUR",
+  };
+  assert.deepEqual(discoverJars([deposit], { holderNames: ["Titular Ficticio"] }), []);
+});
+
+test("diagPathTemplate", () => {
+  assert.equal(
+    diagPathTemplate("https://wise.com/gateway/v4/profiles/123/balances"),
+    "/gateway/v4/profiles/{id}/balances",
+  );
+  assert.equal(diagPathTemplate("https://api.wise.com/v1/x/123"), "api.wise.com/v1/x/{id}");
+  assert.equal(diagPathTemplate("https://wise.com/static/app.js"), null);
+  assert.equal(diagPathTemplate("https://otro.com/x"), null);
+});
+
+test("activitySummary", () => {
+  const acts = parseActivities(fx("activities-bs11.json"));
+  assert.equal(activitySummary(acts[1]), "1.800,00 EUR (2.160.000 CLP) · TRANSFER");
 });

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BankSyncError } from "../../core/errors.ts";
-import { readBalancesFromHome } from "./web.ts";
+import { WISE_SESSION_EXPIRED, readBalancesFromHome } from "./web.ts";
 import type { BalancesPage } from "./web.ts";
 
 function fakePage(o: {
@@ -59,4 +59,8 @@ test("navegación correcta: sin aviso", async () => {
   const r = await readBalancesFromHome(fakePage({ goto: async () => null, resp: fakeResp }), log);
   assert.deepEqual(r, { raw: [{ id: 1, currency: "EUR", type: "STANDARD" }], profileId: "123" });
   assert.equal(warns.length, 0);
+});
+
+test("mensaje de sesión expirada menciona --connect", () => {
+  assert.ok(WISE_SESSION_EXPIRED.includes("--connect"));
 });
