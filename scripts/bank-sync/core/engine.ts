@@ -2,14 +2,17 @@
 // Precedencia por movimiento (la primera regla que aplica decide):
 //   0 validación → review · 1 pendiente → skip:pending · 2 cuota > 1 → skip:installment ·
 //   3 ya existe → skip:existing · 4 calza con uno sin enlazar → link:existing ·
-//   5 transferencia dentro del lote → transfer ·
-//   6 contraparte suelta en la base → convert:transfer (si la creó bank-sync) o review ·
+//   5 transferencia dentro del lote (explícita → monto exacto → entre monedas con tasa en banda; 1 a 1) → transfer ·
+//   6 contraparte suelta en la base (monto exacto, luego entre monedas con tasa en banda)
+//     → convert:transfer (si la creó bank-sync) o review ·
 //   7 resto → create.
 import { formatIsoDmy } from "../../../src/lib/import.ts";
 import { rangeDays } from "../../../src/lib/periods.ts";
 import { TRANSACTION_NOTE_MAX, isValidIsoDate } from "../../../src/lib/transactions.ts";
 import type { CategoryDecision } from "./categorize.ts";
 import type { DateRange, ExternalAccount, ExternalMovement } from "./provider.ts";
+import { DEFAULT_FX_BANDS, formatRate, impliedRate } from "./fx.ts";
+import type { FxBands } from "./fx.ts";
 import { hasTransferHint } from "./text.ts";
 
 export const MATCH_WINDOW_DAYS = 3;
@@ -116,6 +119,8 @@ export type PlanInput = {
   /** TODAS las cuentas del usuario, occurred_at en [from-3, to+3]. */
   windowTxs: ExistingTx[];
   categorize: (type: "income" | "expense", description: string) => CategoryDecision;
+  /** Bandas de tipo de cambio para pares entre monedas (default DEFAULT_FX_BANDS). */
+  fx?: FxBands;
 };
 
 const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
@@ -161,6 +166,7 @@ function cmp(a: string, b: string): number {
 
 export function planSync(input: PlanInput): SyncPlan {
   const { range } = input;
+  const fx = input.fx ?? DEFAULT_FX_BANDS;
   const decided = new Map<Entry, SyncAction>();
 
   const entries: Entry[] = input.items
@@ -297,142 +303,212 @@ export function planSync(input: PlanInput): SyncPlan {
   const baseOk = (a: Entry, b: Entry) =>
     a.item.account.accountId !== b.item.account.accountId &&
     daysApart(a.item.movement.date, b.item.movement.date) <= MATCH_WINDOW_DAYS;
-  const strong = (a: Entry, b: Entry) =>
-    baseOk(a, b) &&
-    (a.item.movement.externalId === b.item.movement.externalId ||
-      a.item.movement.counterparty?.accountRef === b.item.account.externalRef ||
-      b.item.movement.counterparty?.accountRef === a.item.account.externalRef) &&
-    (!sameCurrency(a, b) || a.item.amountMinor === b.item.amountMinor);
-  const normal = (a: Entry, b: Entry) =>
-    baseOk(a, b) &&
-    (sameCurrency(a, b)
-      ? a.item.amountMinor === b.item.amountMinor && (hint(a) || hint(b))
-      : hint(a) && hint(b));
 
-  const transferPairs: { out: Entry; in: Entry }[] = [];
-  const matchPass = (pred: (a: Entry, b: Entry) => boolean) => {
-    const outs = pending.filter((e) => e.item.movement.direction === "out");
-    const ins = pending.filter((e) => e.item.movement.direction === "in");
-    const bOf = new Map<Entry, Entry[]>(outs.map((a) => [a, ins.filter((b) => pred(a, b))]));
-    const aOf = new Map<Entry, Entry[]>(ins.map((b) => [b, outs.filter((a) => pred(a, b))]));
-    const taken = new Set<Entry>();
-    for (const a of outs) {
-      const bs = bOf.get(a)!;
-      if (bs.length !== 1) continue;
-      const b = bs[0];
-      if (aOf.get(b)!.length === 1 && aOf.get(b)![0] === a) {
-        transferPairs.push({ out: a, in: b });
-        taken.add(a);
-        taken.add(b);
+  type Tier = 0 | 1 | 2; // 0 explícita · 1 monto exacto · 2 entre monedas
+  type Edge = { out: Entry; in: Entry; tier: Tier; motive: string; days: number };
+  const explicitLink = (a: Entry, b: Entry) =>
+    a.item.movement.externalId === b.item.movement.externalId ||
+    a.item.movement.counterparty?.accountRef === b.item.account.externalRef ||
+    b.item.movement.counterparty?.accountRef === a.item.account.externalRef;
+  function edgeOf(a: Entry, b: Entry): { tier: Tier; motive: string } | null {
+    if (!baseOk(a, b)) return null;
+    if (explicitLink(a, b) && (!sameCurrency(a, b) || a.item.amountMinor === b.item.amountMinor)) {
+      return { tier: 0, motive: "referencia del banco" };
+    }
+    if (sameCurrency(a, b)) {
+      return a.item.amountMinor === b.item.amountMinor && (hint(a) || hint(b))
+        ? { tier: 1, motive: "monto exacto" }
+        : null;
+    }
+    if (!(hint(a) && hint(b))) return null;
+    const r = impliedRate(
+      fx,
+      { amountMinor: a.item.amountMinor, currency: a.item.account.currency },
+      { amountMinor: b.item.amountMinor, currency: b.item.account.currency },
+    );
+    return r?.inBand ? { tier: 2, motive: `entre monedas, tasa ${formatRate(r)}` } : null;
+  }
+
+  const outs = pending.filter((e) => e.item.movement.direction === "out");
+  const ins = pending.filter((e) => e.item.movement.direction === "in");
+  const edges: Edge[] = [];
+  for (const o of outs) {
+    for (const i of ins) {
+      const e = edgeOf(o, i);
+      if (e) {
+        edges.push({
+          out: o,
+          in: i,
+          ...e,
+          days: daysApart(o.item.movement.date, i.item.movement.date),
+        });
       }
     }
-    pending = pending.filter((e) => !taken.has(e));
-  };
-  matchPass(strong);
-  matchPass(normal);
-  {
-    const pred = (a: Entry, b: Entry) => strong(a, b) || normal(a, b);
-    const outs = pending.filter((e) => e.item.movement.direction === "out");
-    const ins = pending.filter((e) => e.item.movement.direction === "in");
-    const partners = new Map<Entry, Entry[]>();
-    for (const a of outs) partners.set(a, ins.filter((b) => pred(a, b)));
-    for (const b of ins) partners.set(b, outs.filter((a) => pred(a, b)));
-    const ambiguous = new Map<Entry, Entry[]>();
-    for (const [entry, list] of partners) {
-      if (list.length <= 1) continue;
-      ambiguous.set(entry, list);
-      for (const other of list) if (!ambiguous.has(other)) ambiguous.set(other, partners.get(other)!);
+  }
+  const assigned = new Set<Entry>();
+  // Aristas con lo que queda libre; un movimiento solo usa su nivel más alto disponible.
+  const effective = (): Edge[] => {
+    const live = edges.filter((e) => !assigned.has(e.out) && !assigned.has(e.in));
+    const best = new Map<Entry, Tier>();
+    for (const e of live) {
+      for (const x of [e.out, e.in]) {
+        const cur = best.get(x);
+        if (cur === undefined || e.tier < cur) best.set(x, e.tier);
+      }
     }
-    for (const [entry, others] of ambiguous) {
+    return live.filter((e) => best.get(e.out) === e.tier && best.get(e.in) === e.tier);
+  };
+
+  const transferPairs: Edge[] = [];
+  for (const t of [0, 1, 2] as const) {
+    const eff = effective().filter((e) => e.tier === t);
+    const count = new Map<Entry, number>();
+    for (const e of eff) {
+      count.set(e.out, (count.get(e.out) ?? 0) + 1);
+      count.set(e.in, (count.get(e.in) ?? 0) + 1);
+    }
+    const unique = eff.filter((e) => count.get(e.out) === 1 && count.get(e.in) === 1);
+    unique.sort((x, y) => x.days - y.days || cmp(x.out.order, y.out.order) || cmp(x.in.order, y.in.order));
+    for (const e of unique) {
+      transferPairs.push(e);
+      assigned.add(e.out);
+      assigned.add(e.in);
+    }
+  }
+  {
+    const partnersOf = new Map<Entry, Entry[]>();
+    for (const e of effective()) {
+      partnersOf.set(e.out, [...(partnersOf.get(e.out) ?? []), e.in]);
+      partnersOf.set(e.in, [...(partnersOf.get(e.in) ?? []), e.out]);
+    }
+    const ambiguous = new Set<Entry>();
+    for (const [entry, list] of partnersOf) {
+      list.sort((x, y) => cmp(x.order, y.order));
+      if (list.length >= 2) {
+        ambiguous.add(entry);
+        for (const o of list) ambiguous.add(o);
+      }
+    }
+    for (const entry of ambiguous) {
       decided.set(entry, {
         kind: "review",
         item: entry.item,
-        reason: `Varias posibles contrapartes de transferencia: ${others
+        reason: `Varias posibles contrapartes de transferencia: ${partnersOf
+          .get(entry)!
           .map((o) => `«${o.item.account.accountName}» ${formatIsoDmy(o.item.movement.date)}`)
           .join(", ")}`,
       });
     }
-    pending = pending.filter((e) => !ambiguous.has(e));
+    pending = pending.filter((e) => !assigned.has(e) && !ambiguous.has(e));
   }
-  for (const pair of transferPairs) {
-    decided.set(pair.out, {
+  for (const e of transferPairs) {
+    decided.set(e.out, {
       kind: "transfer",
-      out: pair.out.item,
-      in: pair.in.item,
-      reason: `Pago o traspaso entre tus cuentas «${pair.out.item.account.accountName}» → «${pair.in.item.account.accountName}»`,
+      out: e.out.item,
+      in: e.in.item,
+      reason: `Pago o traspaso entre tus cuentas «${e.out.item.account.accountName}» → «${e.in.item.account.accountName}» · ${e.motive}`,
     });
   }
 
   // Paso 6: contraparte suelta ya existente en otra cuenta (D9).
   const afterLoose: Entry[] = [];
-  const convClaims = new Map<string, Entry[]>();
-  const convTx = new Map<string, ExistingTx>();
-  for (const entry of pending) {
-    if (!hint(entry)) {
-      afterLoose.push(entry);
-      continue;
-    }
-    const { item } = entry;
-    const wantedType = item.movement.direction === "out" ? "income" : "expense";
-    // Nunca propone patas de transferencias (`type` es income/expense).
-    const cands = txSorted.filter(
-      (tx) =>
-        tx.type === wantedType &&
-        tx.accountId !== item.account.accountId &&
-        daysApart(tx.occurredAt, item.movement.date) <= MATCH_WINDOW_DAYS &&
-        !linkedIds.has(tx.id) &&
-        (tx.accountCurrency === item.account.currency
-          ? tx.amountMinor === item.amountMinor
-          : hasTransferHint(tx.note ?? "")),
-    );
-    if (cands.length === 0) {
-      afterLoose.push(entry);
-    } else if (cands.length > 1) {
-      decided.set(entry, {
-        kind: "review",
-        item,
-        reason: `Varias posibles contrapartes ya guardadas: ${cands
-          .map((c) => `${typeLabel(c.type)} del ${formatIsoDmy(c.occurredAt)} en «${c.accountName}»`)
-          .join(", ")}; revísalo en la app (no se modificó).`,
-      });
-    } else if (!cands[0].createdByBankSync) {
-      const c = cands[0];
-      decided.set(entry, {
-        kind: "review",
-        item,
-        reason: `La otra pata parece ser el ${typeLabel(c.type)} del ${formatIsoDmy(c.occurredAt)} en «${c.accountName}», que no creó bank-sync (manual o Excel); conviértelo en transferencia en la app (no se modificó).`,
-      });
-    } else {
-      const c = cands[0];
-      convTx.set(c.id, c);
-      convClaims.set(c.id, [...(convClaims.get(c.id) ?? []), entry]);
-    }
-  }
-  for (const [txId, claimants] of convClaims) {
-    const tx = convTx.get(txId)!;
-    if (claimants.length === 1) {
-      const entry = claimants[0];
+  const convTaken = new Set<string>(); // tx reclamadas en una fase anterior
+  type ConvLevel = "exact" | "fx";
+  function convPhase(level: ConvLevel, entries: Entry[]): Entry[] {
+    const rest: Entry[] = [];
+    const convClaims = new Map<string, Entry[]>();
+    const convTx = new Map<string, ExistingTx>();
+    const motiveOf = new Map<string, string>();
+    for (const entry of entries) {
       const { item } = entry;
-      const [outName, inName] =
-        item.movement.direction === "in"
-          ? [tx.accountName, item.account.accountName]
-          : [item.account.accountName, tx.accountName];
-      decided.set(entry, {
-        kind: "convert:transfer",
-        item,
-        existing: tx,
-        reason: `Convierte el ${typeLabel(tx.type)} del ${formatIsoDmy(tx.occurredAt)} en «${tx.accountName}» (creado por bank-sync) en transferencia «${outName}» → «${inName}»`,
+      const wantedType = item.movement.direction === "out" ? "income" : "expense";
+      const motives = new Map<string, string>();
+      // Nunca propone patas de transferencias (`type` es income/expense).
+      const cands = txSorted.filter((tx) => {
+        if (
+          tx.type !== wantedType ||
+          tx.accountId === item.account.accountId ||
+          daysApart(tx.occurredAt, item.movement.date) > MATCH_WINDOW_DAYS ||
+          linkedIds.has(tx.id) ||
+          convTaken.has(tx.id)
+        ) {
+          return false;
+        }
+        if (level === "exact") {
+          if (tx.accountCurrency !== item.account.currency || tx.amountMinor !== item.amountMinor) {
+            return false;
+          }
+          motives.set(tx.id, "monto exacto");
+          return true;
+        }
+        if (tx.accountCurrency === item.account.currency || !hasTransferHint(tx.note ?? "")) {
+          return false;
+        }
+        const r = impliedRate(
+          fx,
+          { amountMinor: item.amountMinor, currency: item.account.currency },
+          { amountMinor: tx.amountMinor, currency: tx.accountCurrency },
+        );
+        if (!r?.inBand) return false;
+        motives.set(tx.id, `entre monedas, tasa ${formatRate(r)}`);
+        return true;
       });
-    } else {
-      for (const entry of claimants) {
+      if (cands.length === 0) {
+        rest.push(entry);
+      } else if (cands.length > 1) {
         decided.set(entry, {
           kind: "review",
-          item: entry.item,
-          reason: `Varios movimientos del banco calzan con el mismo ${typeLabel(tx.type)} del ${formatIsoDmy(tx.occurredAt)} en «${tx.accountName}»; revísalo en la app (no se modificó).`,
+          item,
+          reason: `Varias posibles contrapartes ya guardadas: ${cands
+            .map((c) => `${typeLabel(c.type)} del ${formatIsoDmy(c.occurredAt)} en «${c.accountName}»`)
+            .join(", ")}; revísalo en la app (no se modificó).`,
         });
+      } else if (!cands[0].createdByBankSync) {
+        const c = cands[0];
+        convTaken.add(c.id);
+        decided.set(entry, {
+          kind: "review",
+          item,
+          reason: `La otra pata parece ser el ${typeLabel(c.type)} del ${formatIsoDmy(c.occurredAt)} en «${c.accountName}», que no creó bank-sync (manual o Excel); conviértelo en transferencia en la app (no se modificó).`,
+        });
+      } else {
+        const c = cands[0];
+        convTx.set(c.id, c);
+        motiveOf.set(c.id, motives.get(c.id)!);
+        convClaims.set(c.id, [...(convClaims.get(c.id) ?? []), entry]);
       }
     }
+    for (const [txId, claimants] of convClaims) {
+      const tx = convTx.get(txId)!;
+      convTaken.add(txId);
+      if (claimants.length === 1) {
+        const entry = claimants[0];
+        const { item } = entry;
+        const [outName, inName] =
+          item.movement.direction === "in"
+            ? [tx.accountName, item.account.accountName]
+            : [item.account.accountName, tx.accountName];
+        decided.set(entry, {
+          kind: "convert:transfer",
+          item,
+          existing: tx,
+          reason: `Convierte el ${typeLabel(tx.type)} del ${formatIsoDmy(tx.occurredAt)} en «${tx.accountName}» (creado por bank-sync) en transferencia «${outName}» → «${inName}» · ${motiveOf.get(txId)}`,
+        });
+      } else {
+        for (const entry of claimants) {
+          decided.set(entry, {
+            kind: "review",
+            item: entry.item,
+            reason: `Varios movimientos del banco calzan con el mismo ${typeLabel(tx.type)} del ${formatIsoDmy(tx.occurredAt)} en «${tx.accountName}»; revísalo en la app (no se modificó).`,
+          });
+        }
+      }
+    }
+    return rest;
   }
+  afterLoose.push(...pending.filter((e) => !hint(e)));
+  const afterExact = convPhase("exact", pending.filter(hint));
+  afterLoose.push(...convPhase("fx", afterExact));
 
   // Paso 7: crear.
   for (const entry of afterLoose) {

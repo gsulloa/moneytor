@@ -130,3 +130,17 @@ test("parseRules rechaza regex inválido, JSON roto y claves extra", () => {
   const extra = parseRules(JSON.stringify({ rules: [{ pattern: "a", category: "b", foo: 1 }] }));
   assert.equal(extra.ok, false);
 });
+
+test("parseRules: fx opcional, mezclado con los defaults y validado", () => {
+  const base = parseRules(JSON.stringify({ rules: [] }));
+  assert.equal(base.ok, true);
+  if (base.ok) assert.equal(base.fx.size, 3);
+  const extra = parseRules(
+    JSON.stringify({ rules: [], fx: { "CLP/GBP": { min: 900, max: 1500 } } }),
+  );
+  assert.equal(extra.ok, true);
+  if (extra.ok) assert.equal(extra.fx.size, 4);
+  const bad = parseRules(JSON.stringify({ rules: [], fx: { "CLP/USD": { min: 1300, max: 700 } } }));
+  assert.equal(bad.ok, false);
+  if (!bad.ok) assert.match(bad.error, /fx/);
+});

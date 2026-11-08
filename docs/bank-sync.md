@@ -81,21 +81,42 @@ Para cada movimiento decide la primera regla que aplica:
 | 2 | Cuota `n > 1` | `skip:installment` |
 | 3 | `(cuenta, external_id)` ya existe | `skip:existing` (un id repetido en el mismo lote va a `review`) |
 | 4 | Un movimiento **sin enlazar** de la misma cuenta, mismo monto, mismo tipo y ±3 días | `link:existing` (si hay varios candidatos, o varios movimientos reclaman el mismo, `review`) |
-| 5 | Otra pata de transferencia dentro del lote (ver abajo) | `transfer` |
-| 6 | Glosa de transferencia y la contraparte ya existe suelta (ingreso o gasto) en otra cuenta, ±3 días: misma moneda y mismo monto, o monedas distintas con glosa de transferencia también en la nota existente | `convert:transfer` si la creó bank-sync; `review` si es manual, de Excel o ambigua |
+| 5 | Otra pata de transferencia dentro del lote (ver abajo): explícita, monto exacto o entre monedas con tasa en banda | `transfer` |
+| 6 | Glosa de transferencia y la contraparte ya existe suelta (ingreso o gasto) en otra cuenta, ±3 días: misma moneda y mismo monto, o, si no hay ningún candidato con monto exacto, monedas distintas con glosa también en la nota existente y tasa dentro de la banda `fx` | `convert:transfer` si la creó bank-sync; `review` si es manual, de Excel o ambigua |
 | 7 | Nada de lo anterior | `create` (`out` → gasto, `in` → ingreso) |
 
 **Mismo tipo** en el enlace: una salida calza con un gasto o con una pata `out` de transferencia; una entrada, con un ingreso o una pata `in`. Así también se enlazan transferencias registradas a mano.
 
 **Transferencias dentro del lote** (una salida `a` y una entrada `b` en cuentas distintas, a ±3 días). Se empareja solo si la pareja es única en ambos sentidos:
 
-- *Fuerte* (primera pasada): mismo `external_id`, o el `counterparty.accountRef` de uno es la cuenta del otro. Si la moneda es la misma, los montos deben ser iguales.
-- *Normal* (segunda pasada): misma moneda, mismo monto y glosa de transferencia en alguno; monedas distintas, glosa de transferencia en ambos.
-- Si hay varias contrapartes posibles, todos van a `review`.
+- Niveles, de mayor a menor: **explícita** (mismo `external_id` o `counterparty.accountRef`; sin banda), **monto exacto** (misma moneda, mismo monto, glosa en alguno) y **entre monedas** (glosa en ambos y tasa implícita dentro de la banda `fx`; un par no listado nunca se empareja solo).
+- Se procesa nivel por nivel, 1 a 1 en todo el lote: un par se registra si es único en ambos sentidos. Un movimiento con candidatos de un nivel superior no se considera en los inferiores, así que un monto exacto único gana aunque existan candidatos entre monedas.
+- `review` solo si quedan dos o más candidatos del mismo nivel. Sin candidatos válidos → `create`.
+- El detalle dice el motivo: `monto exacto`, `entre monedas, tasa 1.000 CLP/USD` o `referencia del banco`.
+- Regresión sintética: nueve movimientos cubren tres transferencias y tres altas; ver `engine.test.ts`.
 - Pares sintéticos de regresión, verificados por test (`engine.test.ts`): `CARGO POR PAGO TC` (cuenta corriente) con `PAGO PESOS TEF PAGO NORMAL` (tarjeta) y `PAGO TARJETA DE CREDITO` con `PAGO TARJETA CMR` se emparejan como `transfer` (mismo lote) o `convert:transfer` (corrida anterior), siempre que estén en cuentas de moneytor distintas.
 - Glosa de transferencia (`TRANSFER_HINT_RE` en `scripts/bank-sync/core/text.ts`): pago de tarjeta, pago recibido, traspaso, transferencia, TEF, Wise, carga de saldo, abono de pago.
 
 Una transferencia se escribe como las dos patas con la **fecha de la pata de salida**, la glosa de la salida como nota y el `external_id` de cada pata.
+
+### Banda de tipo de cambio (`fx`)
+
+Entre monedas distintas solo se empareja si la tasa implícita cae dentro de una banda. La clave `"A/B"` significa unidades de A por 1 B (p. ej. `CLP/USD` ≈ 1.000) y los límites son inclusivos.
+
+| Par | Mínimo | Máximo |
+|---|---|---|
+| `CLP/USD` | 700 | 1300 |
+| `CLP/EUR` | 750 | 1450 |
+| `EUR/USD` | 0,80 | 1,30 |
+
+`fx` es opcional en `scripts/bank-sync/rules.json` y se mezcla por par con los defaults: una clave tuya reemplaza el default del mismo par sin importar la orientación (`USD/CLP` reemplaza a `CLP/USD`). Se valida que `min < max`, que no haya `A/A` ni `A/B` junto a `B/A`. No se puede desactivar un par default.
+
+```json
+{
+  "rules": [],
+  "fx": { "CLP/GBP": { "min": 900, "max": 1500 } }
+}
+```
 
 ## Categorización
 
@@ -129,7 +150,7 @@ Si la otra pata ya existe como gasto o ingreso suelto **creado por bank-sync** (
 - **Creado por bank-sync** significa `source = 'bank-sync:<proveedor>'` **y** que la fila cuelgue de una importación de bank-sync. Un movimiento cargado a mano o por Excel que se enlazó con `link:existing` tiene `source` de bank-sync pero no importación de bank-sync: queda en `review` aunque esté enlazado.
 - La pata existente conserva cuenta, monto, fecha, nota, `external_id` e importación; pasa a `transfer` con la dirección opuesta a la del movimiento del banco y con la categoría vacía.
 - La pata nueva toma la fecha y la nota de la existente (las dos patas de una transferencia comparten ambas), su propio monto y `external_id`, y cuelga de la importación de la corrida actual.
-- Entre monedas distintas se exige además glosa de transferencia en la nota de la pata existente.
+- Entre monedas, solo si no hay candidato con monto exacto: glosa de transferencia en la nota existente y tasa dentro de la banda `fx`.
 - Varias contrapartes posibles, o varios movimientos del banco que reclaman la misma, van a `review`.
 
 Ejemplo con las fixtures de prueba:
@@ -210,7 +231,7 @@ tabla; si algo se ve mal, comparte las capturas sanitizadas de `.bank-sync/captu
 
 Banco Falabella muestra popups de marketing (`<app-marketing>` con `#background-shadow`) que tapan los clics.
 El proveedor los cierra solo antes de cada paso: botón de cerrar, clic afuera (en el fondo) y Escape, esperando hasta
-~5 s. Si el popup sigue ahí, avisa y continúa; si algo falla, corre con `--headful` y ciérralo a mano.
+~5 s. Si el popup sigue ahí, avisa (una sola vez por corrida) y continúa; si algo falla, corre con `--headful` y ciérralo a mano.
 «Mostrar otros productos» es opcional: si no se puede abrir, se avisa y se sigue con los productos visibles.
 Los selectores y tiempos están en `providers/falabella/selectors.ts` (`overlay`). Prueba opcional con navegador
 (no la corre `pnpm test`): `pnpm exec tsx scripts/bank-sync/providers/falabella/overlay.playwright.ts`.

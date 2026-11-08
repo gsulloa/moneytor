@@ -5,5 +5,10 @@
     { "pattern": "NETFLIX|SPOTIFY|YOUTUBE|GOOGLE PLAY|APPLE\\.COM|ITUNES|CINE|HOYTS", "category": "Ocio" },
     { "pattern": "FARMACIA|CRUZ VERDE|SALCOBRAND|AHUMADA|CLINICA", "category": "Salud" },
     { "pattern": "REMUNERACION|SUELDO", "category": "Sueldo", "kind": "income" }
-  ]
+  ],
+  "fx": {
+    "CLP/USD": { "min": 700, "max": 1300 },
+    "CLP/EUR": { "min": 750, "max": 1450 },
+    "EUR/USD": { "min": 0.8, "max": 1.3 }
+  }
 }

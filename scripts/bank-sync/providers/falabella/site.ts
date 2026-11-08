@@ -4,7 +4,7 @@
 import type { Frame, Page } from "playwright";
 import { z } from "zod";
 import { BankSyncError } from "../../core/errors.ts";
-import type { ProviderContext } from "../../core/provider.ts";
+import type { Logger, ProviderContext } from "../../core/provider.ts";
 import {
   BODY_TEXT,
   CC_PERIOD_OPTIONS,
@@ -113,8 +113,21 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
 
   const getPage = async (): Promise<Page> => (await ctx.browser()).page;
 
+  // El aviso de "el popup sigue ahí" se muestra una sola vez por corrida.
+  let overlayWarned = false;
+  const overlayLog: Logger = {
+    info: (m) => ctx.log.info(m),
+    error: (m) => ctx.log.error(m),
+    debug: (m) => ctx.log.debug(m),
+    warn: (m) => {
+      if (overlayWarned) return ctx.log.debug(m);
+      overlayWarned = true;
+      ctx.log.warn(m);
+    },
+  };
+
   async function dismissOverlays(): Promise<void> {
-    await dismissOverlaysWith(createOverlayPage(await getPage()), { log: ctx.log });
+    await dismissOverlaysWith(createOverlayPage(await getPage()), { log: overlayLog });
   }
 
   async function isLoggedIn(): Promise<boolean> {
