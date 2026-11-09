@@ -83,9 +83,12 @@ Para cada movimiento decide la primera regla que aplica:
 | 3 | `(cuenta, external_id)` ya existe | `skip:existing` (un id repetido en el mismo lote va a `review`) |
 | 3b | El proveedor marcó el movimiento para revisión (`reviewReason`, p. ej. Wise sin detalle). Se evalúa después de `skip:existing`, así que lo ya importado no reaparece | `review` |
 | 4 | Un movimiento **sin enlazar** de la misma cuenta, mismo monto, mismo tipo y ±3 días | `link:existing` (si hay varios candidatos, o varios movimientos reclaman el mismo, `review`) |
+| 4b | Entrada que coincide, en la misma cuenta de moneytor, con monto exacto y ±3 días, con un movimiento ya guardado por otro proveedor en el caso del envío puente de Wise (Santander contra la pata `:target` de Wise, o Wise en un destinatario contra lo guardado por el banco) | `link:existing` **adoptado**: no se escribe nada y se cuenta como «adoptados». Si hay varios candidatos, `review` |
 | 5 | Otra pata de transferencia dentro del lote (ver abajo): explícita, monto exacto (misma moneda, o monto exacto entre monedas informado por el proveedor: `counterAmount`) o entre monedas con tasa en banda | `transfer` |
 | 6 | Glosa de transferencia y la contraparte ya existe suelta (ingreso o gasto) en otra cuenta, ±3 días: misma moneda y mismo monto, o `counterAmount` exacto contra la pata guardada (`amount_minor` en la moneda de su cuenta), o, si no hay ningún candidato con monto exacto, monedas distintas con glosa también en la nota existente y tasa dentro de la banda `fx` | `convert:transfer` si la creó bank-sync; `review` si es manual, de Excel o ambigua |
 | 7 | Nada de lo anterior | `create` (`out` → gasto, `in` → ingreso) |
+
+**Adopción (4b) y por qué no se guarda otro id.** Un movimiento de moneytor tiene un solo `external_id`. Reemplazar el de Wise por el del banco rompería la siguiente corrida de Wise (no encontraría `<id>:target` y duplicaría), y guardar ambos exigiría una columna nueva. Por eso la adopción no escribe: se recalcula igual en cada corrida (determinista) y la transferencia Banco de Chile → Santander sigue siendo una sola. Costo aceptado: si hay dos envíos del mismo monto a ±3 días, el par queda en `review` en cada corrida (seguro: nunca duplica).
 
 **Mismo tipo** en el enlace: una salida calza con un gasto o con una pata `out` de transferencia; una entrada, con un ingreso o una pata `in`. Así también se enlazan transferencias registradas a mano.
 
@@ -208,6 +211,7 @@ aplican (error de uso si se combinan).
   pestaña.
 - Banco Falabella: igual (la verificación de la sesión abierta aún está por validar en la primera
   corrida real).
+- Santander España: obligatorio. No espera el login; si no hay sesión, falla con «Inicia sesión en Santander (y confirma la SCA)…».
 - Captcha o segundo factor: el script espera a que los completes en esa pestaña.
 - RUT y clave se piden igual, por si la sesión no está abierta.
 
@@ -650,3 +654,76 @@ parser. Recién después usa `--commit`.
 
 Para pruebas locales existe `WISE_API_BASE_URL` (solo `http://127.0.0.1` o `http://localhost`) junto
 con `providers/wise/mock-server.ts`; ver `providers/wise/fixtures/SOURCE.md`.
+
+## Santander España
+
+Proveedor `santander-es` (BS-10, #53) para la banca online de particulares
+(`particulares.bancosantander.es/oneweb`). Solo funciona con `--connect`: el login está en web
+components con shadow DOM y exige SCA (PSD2), así que lo haces tú en tu Chrome.
+
+### Primera corrida
+
+1. `pnpm bank-sync chrome`; en esa ventana inicia sesión en Santander y confirma la SCA.
+2. `pnpm bank-sync santander-es --email tu@email.com --connect --link --capture .bank-sync/captures`.
+   Enlaza `santander-es:cc:4242` a «Santander EUR» (la misma cuenta que enlazaste al destinatario de
+   Wise).
+3. Revisa el dry-run y repite con `--commit`.
+
+### SCA y sesión
+
+La SCA la confirmas siempre tú. Si la API pide una SCA adicional (`scaInfo` no nulo), el script se
+detiene con un aviso y no escribe nada. La sesión expira: hay que iniciarla de nuevo.
+
+### Qué se sincroniza
+
+La cuenta corriente en EUR y los cargos de la tarjeta de débito (vienen dentro de la cuenta). No se
+sincronizan tarjetas de crédito (solo un aviso), retenciones, inversiones, préstamos ni Bizum como
+producto. Todo lo listado es `posted`.
+
+### Cómo se leen los datos
+
+El token de la API vive en memoria y **no se lee**. El script navega a «Cuentas» y captura las
+respuestas `gp`, `retail_accounts/{IBAN}` y `…/transactions` con `page.on("response")`. Para paginar
+hace clic en «Ver más movimientos» (con ritmo humano) hasta pasar `--from`, hasta que no haya
+siguiente página o hasta 40 páginas. No hay `fetch` desde la página, ni lectura de storage, cookies o
+headers. Nunca se hace clic en: Transferir, Bizum, Pagar, «Financia tu recibo», Apagar, Bloquear,
+Cancelar, «Modificar límites» ni cerrar sesión.
+
+### Identificadores, fechas y montos
+
+- `external_id` = `transactionId` (hex de 50 caracteres, igual a `hash`). Si falta, un hash estable
+  `san:…` de fecha, monto, glosa, saldo posterior e índice entre iguales.
+- La fecha es `accountingDate` cortada a `YYYY-MM-DD` según la zona del propio string (sin pasar por
+  UTC).
+- Los montos vienen como `number` con signo; se convierten a unidades menores desde el string
+  `toFixed(2)`, sin aritmética float. Negativo = gasto, positivo = ingreso.
+
+### Wise y Santander
+
+El abono de un envío puente de Wise (CLP desde Banco de Chile → EUR a esta cuenta) se adopta en
+ambos órdenes (paso 4b):
+
+- **Wise primero:** Wise ya dejó el ingreso `<id>:target` en «Santander EUR»; el abono de Santander
+  (mismo monto, ±3 días) sale como `link:existing` adoptado y no se crea otro.
+- **Santander primero:** Santander guardó el ingreso; en la corrida de Wise, su pata `:target` en el
+  destinatario `wise:recipient:4242:EUR` se adopta. Si ese ingreso coincide con el traspaso de Banco
+  de Chile, el paso 6 lo convierte en transferencia.
+
+### Privacidad
+
+IBAN, titular y nombres de contrapartes se enmascaran en logs y en `--capture` (se guarda `****4242`
+y `[redactado]` en `holder`, `destName`, `sourceIBAN` y `destIBAN`).
+
+### Respaldo con Excel/CSV (MT-11)
+
+Descarga los movimientos desde la web y cárgalos en `/movimientos/importar` con las columnas `Fecha`
+(dd/mm/aaaa), `Tipo` (Gasto/Ingreso según el signo), `Cuenta` («Santander EUR»), `Monto` (valor
+absoluto, coma decimal) y `Nota` (concepto). Esas filas no traen `external_id`, así que una corrida
+posterior de bank-sync las enlaza (paso 4) en vez de duplicarlas.
+
+### Errores frecuentes
+
+- «Santander España requiere --connect»: falta `--connect` (no se abre ningún navegador).
+- «Inicia sesión en Santander (y confirma la SCA)…»: no hay sesión en tu Chrome.
+- «Santander pide una confirmación adicional (SCA)…»: confírmala en la app o por SMS y repite.
+- «Santander no devolvió las cuentas a tiempo»: abre «Cuentas» en tu Chrome, comprueba que carga y repite.
