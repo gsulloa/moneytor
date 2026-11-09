@@ -2,6 +2,7 @@
 // Precedencia por movimiento (la primera regla que aplica decide):
 //   0 validación → review · 1 pendiente → skip:pending · 2 cuota > 1 → skip:installment ·
 //   3 ya existe → skip:existing · 3b marcado por el proveedor (reviewReason) → review · 4 calza con uno sin enlazar → link:existing ·
+//   4b adopción entre proveedores (abono de envío Wise ↔ banco destinatario) → link:existing (adoptado, sin escritura) ·
 //   5 transferencia dentro del lote (explícita → monto exacto o monto exacto entre monedas informado
 //     (counterAmount) → entre monedas con tasa en banda; 1 a 1) → transfer ·
 //   6 contraparte suelta en la base (monto exacto o counterAmount exacto, luego entre monedas con tasa en banda)
@@ -15,8 +16,14 @@ import type { DateRange, ExternalAccount, ExternalMovement } from "./provider.ts
 import { DEFAULT_FX_BANDS, formatRate, impliedRate } from "./fx.ts";
 import type { FxBands } from "./fx.ts";
 import { hasTransferHint } from "./text.ts";
+import type { ProviderId } from "./provider.ts";
+import { BANK_SYNC_SOURCE_PREFIX, sourceLabel } from "../../../src/lib/transaction-source.ts";
 
 export const MATCH_WINDOW_DAYS = 3;
+export const WISE_SOURCE = "bank-sync:wise";
+/** Sufijo del externalId de la pata `in` de Wise en una cuenta destinataria (web-classify.ts → recipientLeg). */
+export const WISE_RECIPIENT_LEG_SUFFIX = ":target";
+export const WISE_RECIPIENT_REF_PREFIX = "wise:recipient:";
 
 export type LinkedAccount = {
   externalRef: string;
@@ -35,6 +42,8 @@ export type ExistingTx = {
   amountMinor: number;
   occurredAt: string;
   externalId: string | null;
+  /** `source` del movimiento (null = manual). */
+  source: string | null;
   note: string | null;
   /** source de bank-sync Y cuelga de una importación de bank-sync (no un manual/Excel enlazado). */
   createdByBankSync: boolean;
@@ -47,7 +56,7 @@ export type SyncItem = {
 };
 export type SyncAction =
   | { kind: "skip:existing" | "skip:pending" | "skip:installment"; item: SyncItem; reason: string }
-  | { kind: "link:existing"; item: SyncItem; existing: ExistingTx; reason: string }
+  | { kind: "link:existing"; item: SyncItem; existing: ExistingTx; reason: string; adopted?: true }
   | { kind: "convert:transfer"; item: SyncItem; existing: ExistingTx; reason: string }
   | { kind: "transfer"; out: SyncItem; in: SyncItem; reason: string }
   | {
@@ -62,6 +71,8 @@ export type SyncAction =
 export type SyncCounts = {
   create: number;
   link: number;
+  /** Entradas adoptadas (paso 4b): ya guardadas por otro proveedor; no se escribe. */
+  adopted: number;
   transfer: number;
   convert: number;
   skipExisting: number;
@@ -124,6 +135,8 @@ export type PlanInput = {
   fx?: FxBands;
   /** Nombre del proveedor para el detalle «informado por …» (p. ej. "Wise"). */
   providerLabel?: string;
+  /** Para la adopción entre proveedores (paso 4b); sin él no se adopta. */
+  providerId?: ProviderId;
 };
 
 const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
@@ -188,6 +201,37 @@ function sortKey(item: SyncItem): string {
 
 function cmp(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
+ * Paso 4b: ¿el movimiento ya guardado por otro proveedor es el mismo abono que `item`?
+ * (A) Santander (u otro banco) contra la pata `:target` que dejó Wise; (B) Wise en una cuenta destinataria
+ * contra lo que guardó el banco. Misma cuenta de moneytor, monto exacto, ±3 días y tipo compatible.
+ */
+export function isBridgeAdoption(
+  providerId: ProviderId | undefined,
+  item: SyncItem,
+  tx: ExistingTx,
+): boolean {
+  if (providerId === undefined || item.movement.direction !== "in") return false;
+  if (
+    tx.accountId !== item.account.accountId ||
+    tx.externalId === null ||
+    tx.amountMinor !== item.amountMinor ||
+    daysApart(tx.occurredAt, item.movement.date) > MATCH_WINDOW_DAYS ||
+    !compatible(item, tx)
+  ) {
+    return false;
+  }
+  if (providerId !== "wise") {
+    return tx.source === WISE_SOURCE && tx.externalId.endsWith(WISE_RECIPIENT_LEG_SUFFIX);
+  }
+  return (
+    item.account.externalRef.startsWith(WISE_RECIPIENT_REF_PREFIX) &&
+    tx.source !== null &&
+    tx.source.startsWith(BANK_SYNC_SOURCE_PREFIX) &&
+    tx.source !== WISE_SOURCE
+  );
 }
 
 export function planSync(input: PlanInput): SyncPlan {
@@ -327,6 +371,51 @@ export function planSync(input: PlanInput): SyncPlan {
     }
   }
   pending = afterLink;
+
+  // Paso 4b: adopción entre proveedores (no escribe; no marca el tx como enlazado).
+  {
+    const adoptClaims = new Map<string, Entry[]>();
+    const adoptTx = new Map<string, ExistingTx>();
+    const afterAdopt: Entry[] = [];
+    for (const entry of pending) {
+      const cands = txSorted.filter((tx) => isBridgeAdoption(input.providerId, entry.item, tx));
+      if (cands.length === 0) {
+        afterAdopt.push(entry);
+      } else if (cands.length > 1) {
+        decided.set(entry, {
+          kind: "review",
+          item: entry.item,
+          reason: `Hay ${cands.length} movimientos ya guardados por otro proveedor que calzan (fechas ${cands
+            .map((c) => formatIsoDmy(c.occurredAt))
+            .join(", ")}); revísalo en la app (no se modificó)`,
+        });
+      } else {
+        adoptTx.set(cands[0].id, cands[0]);
+        adoptClaims.set(cands[0].id, [...(adoptClaims.get(cands[0].id) ?? []), entry]);
+      }
+    }
+    for (const [txId, claimants] of adoptClaims) {
+      const tx = adoptTx.get(txId)!;
+      if (claimants.length === 1) {
+        decided.set(claimants[0], {
+          kind: "link:existing",
+          adopted: true,
+          item: claimants[0].item,
+          existing: tx,
+          reason: `Adoptado: ya está en moneytor como el ${typeLabel(tx.type)} del ${formatIsoDmy(tx.occurredAt)} (lo guardó ${sourceLabel(tx.source) ?? "otro proveedor"}); no se crea otro ni se escribe nada`,
+        });
+      } else {
+        for (const c of claimants) {
+          decided.set(c, {
+            kind: "review",
+            item: c.item,
+            reason: `Varios movimientos del banco calzan con el mismo movimiento ya guardado del ${formatIsoDmy(tx.occurredAt)}`,
+          });
+        }
+      }
+    }
+    pending = afterAdopt;
+  }
 
   // Paso 5: transferencias dentro del lote.
   const hint = (e: Entry) => hasTransferHint(e.item.movement.description);
@@ -581,6 +670,7 @@ export function planSync(input: PlanInput): SyncPlan {
   const counts: SyncCounts = {
     create: 0,
     link: 0,
+    adopted: 0,
     transfer: 0,
     convert: 0,
     skipExisting: 0,
@@ -608,6 +698,10 @@ export function planSync(input: PlanInput): SyncPlan {
         });
         break;
       case "link:existing":
+        if (a.adopted) {
+          counts.adopted++;
+          break;
+        }
         counts.link++;
         links.push({
           transactionId: a.existing.id,

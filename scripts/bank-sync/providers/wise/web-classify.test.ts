@@ -599,6 +599,7 @@ test("BS-11: convert:transfer contra Banco de Chile guardado (creado por bank-sy
         amountMinor: 1200000,
         occurredAt: "2025-08-30",
         externalId: "cc-5",
+        source: "bank-sync:bancochile",
         note: "TRASPASO A:WISE CHILE SPA",
         createdByBankSync: true,
       },

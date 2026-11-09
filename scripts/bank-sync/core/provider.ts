@@ -10,7 +10,7 @@
 import type { BrowserContext, Page } from "playwright";
 import type { BankSyncProviderId } from "../../../src/lib/transaction-source.ts";
 
-export type ProviderId = BankSyncProviderId; // "fake" | "falabella" | "bancochile" | "wise"
+export type ProviderId = BankSyncProviderId; // "fake" | "falabella" | "bancochile" | "wise" | "santander-es"
 export type DateRange = { from: string; to: string }; // inclusivo, YYYY-MM-DD
 export type ExternalAccountKind = "checking" | "savings" | "credit_card" | "wallet";
 export type ExternalAccount = {

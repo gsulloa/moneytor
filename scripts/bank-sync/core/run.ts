@@ -294,6 +294,7 @@ export async function runSync(
       windowTxs,
       fx,
       providerLabel: provider.label,
+      providerId: opts.providerId,
       categorize: (type, description) => categorizer.categorize(type, description),
     });
     for (const w of categorizer.warnings) log.warn(w);

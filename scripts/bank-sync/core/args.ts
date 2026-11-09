@@ -199,7 +199,7 @@ export function buildHelp(
     "Baja movimientos de tu banco y los agrega a moneytor solo si corresponde.",
     "Sin --commit es un ensayo (dry-run): muestra el plan y no escribe nada.",
     "",
-    `Proveedores: fake (Prueba con un JSON local), falabella${tag("falabella")}, bancochile${tag("bancochile")}, wise${tag("wise")}`,
+    `Proveedores: fake (Prueba con un JSON local), falabella${tag("falabella")}, bancochile${tag("bancochile")}, wise${tag("wise")}, santander-es${tag("santander-es")}`,
     "",
     "Opciones comunes:",
     "  --email <email>        Obligatorio. Email de tu usuario de moneytor.",

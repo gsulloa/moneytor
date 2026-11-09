@@ -1,0 +1,180 @@
+{
+  "displayNumber": null,
+  "accountId": "ES0000000000000000004242",
+  "alias": null,
+  "transactionsDataList": [
+    {
+      "transactionDetails": {
+        "transactionId": "01010101010101010101010101010101010101010101010101",
+        "creationDate": "2026-10-30T00:00:00+01:00",
+        "processedDate": "2026-10-30T00:00:00+01:00",
+        "accountingDate": "2026-10-30T00:00:00+01:00",
+        "description": "TRANSFERENCIA INMEDIATA A FAVOR DE Juan Ejemplo CONCEPTO alquiler",
+        "transactionType": "C",
+        "transactionCategory": null,
+        "amount": {
+          "amount": -1800.00,
+          "currencyCode": "EUR"
+        },
+        "balanceResult": {
+          "amount": 100.5,
+          "currencyCode": "EUR"
+        },
+        "operation": null,
+        "references": null,
+        "sourceIBAN": null,
+        "destIBAN": null,
+        "destName": null,
+        "statementDesc": null,
+        "aditionalInfo": null,
+        "reference": null,
+        "description2": null,
+        "pdfIndicator": 1,
+        "hash": "01010101010101010101010101010101010101010101010101",
+        "statementDay": 1,
+        "product": "CLDDC"
+      },
+      "transactionDetailsLink": null
+    },
+    {
+      "transactionDetails": {
+        "transactionId": "02020202020202020202020202020202020202020202020202",
+        "creationDate": "2026-10-30T00:00:00+01:00",
+        "processedDate": "2026-10-30T00:00:00+01:00",
+        "accountingDate": "2026-10-30T00:00:00+01:00",
+        "description": "TRANSFERENCIA INMEDIATA DE WISE EUROPE SA, CONCEPTO X",
+        "transactionType": "C",
+        "transactionCategory": null,
+        "amount": {
+          "amount": 1800.00,
+          "currencyCode": "EUR"
+        },
+        "balanceResult": {
+          "amount": 2373.66,
+          "currencyCode": "EUR"
+        },
+        "operation": null,
+        "references": null,
+        "sourceIBAN": null,
+        "destIBAN": null,
+        "destName": null,
+        "statementDesc": null,
+        "aditionalInfo": null,
+        "reference": null,
+        "description2": null,
+        "pdfIndicator": 1,
+        "hash": "02020202020202020202020202020202020202020202020202",
+        "statementDay": 1,
+        "product": "CLDDC"
+      },
+      "transactionDetailsLink": null
+    },
+    {
+      "transactionDetails": {
+        "transactionId": "03030303030303030303030303030303030303030303030303",
+        "creationDate": "2026-10-28T00:00:00+01:00",
+        "processedDate": "2026-10-28T00:00:00+01:00",
+        "accountingDate": "2026-10-28T00:00:00+01:00",
+        "description": "TRANSACCION CONTACTLESS EN WORKCAFE, VALENCIA",
+        "transactionType": "C",
+        "transactionCategory": null,
+        "amount": {
+          "amount": -24.95,
+          "currencyCode": "EUR"
+        },
+        "balanceResult": {
+          "amount": 100.5,
+          "currencyCode": "EUR"
+        },
+        "operation": null,
+        "references": null,
+        "sourceIBAN": null,
+        "destIBAN": null,
+        "destName": null,
+        "statementDesc": null,
+        "aditionalInfo": null,
+        "reference": null,
+        "description2": null,
+        "pdfIndicator": 1,
+        "hash": "03030303030303030303030303030303030303030303030303",
+        "statementDay": 1,
+        "product": "CLDDC"
+      },
+      "transactionDetailsLink": null
+    },
+    {
+      "transactionDetails": {
+        "transactionId": "04040404040404040404040404040404040404040404040404",
+        "creationDate": "2026-10-27T00:00:00+01:00",
+        "processedDate": "2026-10-27T00:00:00+01:00",
+        "accountingDate": "2026-10-27T00:00:00+01:00",
+        "description": "RECIBO ORANGE ESPAGNE S.A., concepto: x",
+        "transactionType": "C",
+        "transactionCategory": null,
+        "amount": {
+          "amount": -0.01,
+          "currencyCode": "EUR"
+        },
+        "balanceResult": {
+          "amount": 125.45,
+          "currencyCode": "EUR"
+        },
+        "operation": null,
+        "references": null,
+        "sourceIBAN": null,
+        "destIBAN": null,
+        "destName": null,
+        "statementDesc": null,
+        "aditionalInfo": null,
+        "reference": null,
+        "description2": null,
+        "pdfIndicator": 1,
+        "hash": "04040404040404040404040404040404040404040404040404",
+        "statementDay": 1,
+        "product": "CLDDC"
+      },
+      "transactionDetailsLink": null
+    },
+    {
+      "transactionDetails": {
+        "transactionId": "05050505050505050505050505050505050505050505050505",
+        "creationDate": "2026-10-26T00:00:00+01:00",
+        "processedDate": "2026-10-26T00:00:00+01:00",
+        "accountingDate": "2026-10-26T00:00:00+01:00",
+        "description": "Anul. Reint. Cajero Servired",
+        "transactionType": "C",
+        "transactionCategory": null,
+        "amount": {
+          "amount": 60,
+          "currencyCode": "EUR"
+        },
+        "balanceResult": {
+          "amount": 125.46,
+          "currencyCode": "EUR"
+        },
+        "operation": null,
+        "references": null,
+        "sourceIBAN": null,
+        "destIBAN": null,
+        "destName": null,
+        "statementDesc": null,
+        "aditionalInfo": null,
+        "reference": null,
+        "description2": null,
+        "pdfIndicator": 1,
+        "hash": "05050505050505050505050505050505050505050505050505",
+        "statementDay": 1,
+        "product": "CLDDC"
+      },
+      "transactionDetailsLink": null
+    }
+  ],
+  "_links": {
+    "accountDetailsLink": null,
+    "_first": null,
+    "_prev": null,
+    "_next": "/api/v1/retail_accounts/ES0000000000000000004242/transactions?_offset=abc123",
+    "_last": null
+  },
+  "scaInfo": null
+}
