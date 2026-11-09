@@ -11,6 +11,8 @@ export const PROVIDERS: Record<ProviderId, ProviderLoader | null> = {
   bancochile: async () => (await import("../providers/bancochile/index.ts")).createBancoChileProvider,
   // BS-4 (#32): reemplazar null por el loader de ../providers/wise/index.ts
   wise: async () => (await import("../providers/wise/index.ts")).createWiseProvider,
+  // BS-10 (#53): Santander España (--connect + captura de respuestas)
+  "santander-es": async () => (await import("../providers/santander-es/index.ts")).createSantanderEsProvider,
 };
 
 export const PENDING_UNIT: Record<ProviderId, string | null> = {
@@ -18,4 +20,5 @@ export const PENDING_UNIT: Record<ProviderId, string | null> = {
   falabella: null,
   bancochile: null,
   wise: null,
+  "santander-es": null,
 };

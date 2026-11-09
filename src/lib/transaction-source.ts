@@ -5,6 +5,7 @@ export const BANK_SYNC_PROVIDER_LABELS = {
   falabella: "Falabella",
   bancochile: "Banco de Chile",
   wise: "Wise",
+  "santander-es": "Santander España",
 } as const;
 export type BankSyncProviderId = keyof typeof BANK_SYNC_PROVIDER_LABELS;
 export const BANK_SYNC_PROVIDER_IDS = Object.keys(

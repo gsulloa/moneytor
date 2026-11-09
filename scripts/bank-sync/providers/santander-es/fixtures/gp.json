@@ -1,0 +1,39 @@
+{
+  "accounts": {
+    "list": [
+      {
+        "account": {
+          "accountId": "000000000000004242",
+          "accountIdentification": {
+            "internationalIdentification": "ES0000000000000000004242",
+            "nationalIdentification": "000000000000004242"
+          },
+          "typeCode": "current",
+          "typeDescription": "Cuenta",
+          "channelAccessAgreementInformation": {
+            "alias": "CUENTA COLECTIVOS",
+            "isMainItem": false,
+            "presentationOrder": 1,
+            "isVisible": true
+          },
+          "balances": [
+            {
+              "amount": {
+                "amount": 100.5,
+                "currency": "EUR"
+              },
+              "typeCode": "Available",
+              "typeDescription": "Disponible"
+            }
+          ]
+        },
+        "bank": {
+          "bankId": "0000"
+        }
+      }
+    ]
+  },
+  "creditAccounts": {
+    "list": []
+  }
+}

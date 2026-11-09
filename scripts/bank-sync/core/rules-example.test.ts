@@ -12,6 +12,8 @@ const cats: CategoryRef[] = [
   { id: "sa", name: "Salud", kind: "expense", archived: false },
   { id: "pc", name: "Por categorizar", kind: "expense", archived: false },
   { id: "su", name: "Sueldo", kind: "income", archived: false },
+  { id: "vi", name: "Vivienda", kind: "expense", archived: false },
+  { id: "ic", name: "Impuestos y cotizaciones", kind: "expense", archived: false },
 ];
 
 function categorizer() {
@@ -30,6 +32,13 @@ test("rules.example.json parsea y categoriza glosas típicas", () => {
   assert.equal(name("expense", "APPLE.COM/BILL"), "Ocio");
   assert.equal(name("expense", "FARMACIA CRUZ VERDE 221"), "Salud");
   assert.equal(name("income", "ABONO REMUNERACION ACME"), "Sueldo");
+  // Reglas de España (Santander).
+  assert.equal(name("expense", "COMPRA MERCADONA VALENCIA"), "Comida");
+  assert.equal(name("expense", "RENFE VIAJEROS"), "Transporte");
+  assert.equal(name("expense", "RECIBO ORANGE ESPAGNE S.A."), "Vivienda");
+  assert.equal(name("expense", "RECIBO TGSS. COTIZACION R.E.AUTONOMOS"), "Impuestos y cotizaciones");
+  assert.equal(name("expense", "DOMICILIACION IMPUESTO: IRPF"), "Impuestos y cotizaciones");
+  assert.equal(c.categorize("expense", "COMPRA MEDIA MARKT").via, "respaldo");
   // \b evita que TAG calce dentro de INSTAGRAM.
   const insta = c.categorize("expense", "COMPRA INSTAGRAM ADS");
   assert.equal(insta.via, "respaldo");

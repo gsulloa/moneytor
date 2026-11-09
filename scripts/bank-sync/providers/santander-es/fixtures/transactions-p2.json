@@ -1,0 +1,81 @@
+{
+  "displayNumber": null,
+  "accountId": "ES0000000000000000004242",
+  "alias": null,
+  "transactionsDataList": [
+    {
+      "transactionDetails": {
+        "transactionId": "06060606060606060606060606060606060606060606060606",
+        "creationDate": "2026-09-30T00:00:00+02:00",
+        "processedDate": "2026-09-30T00:00:00+02:00",
+        "accountingDate": "2026-09-30T00:00:00+02:00",
+        "description": "RECIBO TGSS. COTIZACION R.E.AUTONOMOS",
+        "transactionType": "C",
+        "transactionCategory": null,
+        "amount": {
+          "amount": -294,
+          "currencyCode": "EUR"
+        },
+        "balanceResult": {
+          "amount": 65.46,
+          "currencyCode": "EUR"
+        },
+        "operation": null,
+        "references": null,
+        "sourceIBAN": null,
+        "destIBAN": null,
+        "destName": null,
+        "statementDesc": null,
+        "aditionalInfo": null,
+        "reference": null,
+        "description2": null,
+        "pdfIndicator": 1,
+        "hash": "06060606060606060606060606060606060606060606060606",
+        "statementDay": 1,
+        "product": "CLDDC"
+      },
+      "transactionDetailsLink": null
+    },
+    {
+      "transactionDetails": {
+        "transactionId": "07070707070707070707070707070707070707070707070707",
+        "creationDate": "2026-09-20T00:00:00+02:00",
+        "processedDate": "2026-09-20T00:00:00+02:00",
+        "accountingDate": "2026-09-20T00:00:00+02:00",
+        "description": "DOMICILIACION IMPUESTO: IRPF. PAGO FRACCIONADO",
+        "transactionType": "C",
+        "transactionCategory": null,
+        "amount": {
+          "amount": -150.5,
+          "currencyCode": "EUR"
+        },
+        "balanceResult": {
+          "amount": 359.46,
+          "currencyCode": "EUR"
+        },
+        "operation": null,
+        "references": null,
+        "sourceIBAN": null,
+        "destIBAN": null,
+        "destName": null,
+        "statementDesc": null,
+        "aditionalInfo": null,
+        "reference": null,
+        "description2": null,
+        "pdfIndicator": 1,
+        "hash": "07070707070707070707070707070707070707070707070707",
+        "statementDay": 1,
+        "product": "CLDDC"
+      },
+      "transactionDetailsLink": null
+    }
+  ],
+  "_links": {
+    "accountDetailsLink": null,
+    "_first": null,
+    "_prev": null,
+    "_next": null,
+    "_last": null
+  },
+  "scaInfo": null
+}

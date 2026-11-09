@@ -4,7 +4,13 @@
     { "pattern": "UBER TRIP|CABIFY|\\bDIDI\\b|COSTANERA|AUTOPISTA|\\bTAG\\b|COPEC|SHELL|PETROBRAS|RED MOVILIDAD", "category": "Transporte" },
     { "pattern": "NETFLIX|SPOTIFY|YOUTUBE|GOOGLE PLAY|APPLE\\.COM|ITUNES|CINE|HOYTS", "category": "Ocio" },
     { "pattern": "FARMACIA|CRUZ VERDE|SALCOBRAND|AHUMADA|CLINICA", "category": "Salud" },
-    { "pattern": "REMUNERACION|SUELDO", "category": "Sueldo", "kind": "income" }
+    { "pattern": "REMUNERACION|SUELDO", "category": "Sueldo", "kind": "income" },
+    { "pattern": "MERCADONA|CARREFOUR|LIDL|\\bDIA\\b|CONSUM|ALCAMPO", "category": "Comida" },
+    { "pattern": "RENFE|\\bMETRO\\b|\\bEMT\\b|\\bFGV\\b|CABIFY|\\bUBER\\b|\\bBOLT\\b|REPSOL|CEPSA", "category": "Transporte" },
+    { "pattern": "IBERDROLA|ENDESA|NATURGY|VODAFONE|MOVISTAR|ORANGE|\\bDIGI\\b", "category": "Vivienda" },
+    { "pattern": "\\bTGSS\\b|SEGURIDAD SOCIAL|AUTONOMOS|\\bIRPF\\b|\\bAEAT\\b|HACIENDA|IMPUESTO", "category": "Impuestos y cotizaciones" },
+    { "pattern": "FARMACIA", "category": "Salud" },
+    { "pattern": "NETFLIX|SPOTIFY|\\bHBO\\b|DISNEY", "category": "Ocio" }
   ],
   "fx": {
     "CLP/USD": { "min": 700, "max": 1300 },
