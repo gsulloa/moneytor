@@ -173,6 +173,7 @@ test("flujo completo y planificación", async () => {
     skipExisting: 0,
     skipPending: 0,
     skipInstallment: 1,
+    adopted: 0,
     review: 0,
   });
   const t = result.transfers[0];

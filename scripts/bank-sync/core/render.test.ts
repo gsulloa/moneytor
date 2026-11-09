@@ -57,6 +57,7 @@ test("el resumen menciona las conversiones en transferencia", () => {
     skipExisting: 0,
     skipPending: 0,
     skipInstallment: 0,
+    adopted: 0,
     review: 0,
   };
   assert.match(renderSummary(counts, true), /1 convertidos en transferencia/);
@@ -98,4 +99,13 @@ test("renderProviderNotes lista fecha, resumen y motivo con el mask", () => {
   assert.ok(out.includes("10-07-2025"));
   assert.ok(out.includes("sin fecha · algo [x]: monto cero"));
   assert.equal(renderProviderNotes("Wise", []), "");
+});
+
+test("renderSummary agrega adoptados solo si hay", () => {
+  const base = {
+    create: 0, link: 0, adopted: 0, transfer: 0, convert: 0,
+    skipExisting: 0, skipPending: 0, skipInstallment: 0, review: 0,
+  };
+  assert.ok(!renderSummary(base, false).includes("adoptados"));
+  assert.ok(renderSummary({ ...base, adopted: 2 }, true).endsWith("2 adoptados (ya guardados por otro proveedor; no se escribe)"));
 });

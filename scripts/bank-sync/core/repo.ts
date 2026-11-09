@@ -212,6 +212,7 @@ export async function listWindowTransactions(
       amountMinor: transactions.amountMinor,
       occurredAt: transactions.occurredAt,
       externalId: transactions.externalId,
+      source: transactions.source,
       note: transactions.note,
       // Creado por bank-sync = source de bank-sync Y cuelga de una importación de bank-sync
       // (`link:existing` también escribe source en movimientos manuales/Excel).

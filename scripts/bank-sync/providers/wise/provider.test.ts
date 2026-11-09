@@ -170,6 +170,7 @@ test("flujo completo con SCA y planificación", async () => {
     skipExisting: 0,
     skipPending: 0,
     skipInstallment: 0,
+    adopted: 0,
     review: 0,
   });
   const conv = result.transfers.find((t) => t.out.accountId === "wise-eur");

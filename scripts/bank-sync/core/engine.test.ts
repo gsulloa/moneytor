@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { planSync } from "./engine.ts";
+import { isBridgeAdoption, planSync } from "./engine.ts";
 import type { ExistingTx, LinkedAccount, PlanInput } from "./engine.ts";
 import { buildFxBands } from "./fx.ts";
 import type { ExternalMovement } from "./provider.ts";
@@ -44,6 +44,7 @@ function tx(over: Partial<ExistingTx> = {}): ExistingTx {
     amountMinor: 10000,
     occurredAt: "2025-08-20",
     externalId: null,
+    source: null,
     note: null,
     createdByBankSync: false,
     ...over,
@@ -519,6 +520,7 @@ test("regresión sintética: 9 movimientos → 3 transferencias, 3 create, 0 rev
   assert.deepEqual(p.counts, {
     create: 3,
     link: 0,
+    adopted: 0,
     transfer: 3,
     convert: 0,
     skipExisting: 0,
@@ -780,4 +782,147 @@ test("BS-11: reviewReason no gana sobre skip:existing", () => {
 test("BS-11: reviewReason vacío se ignora", () => {
   const p = plan([{ account: A, movement: mv({ reviewReason: "  " }) }]);
   assert.deepEqual(kinds(p), ["create"]);
+});
+
+// ---- Paso 4b: adopción entre proveedores (#53) ----
+const SAN: LinkedAccount = {
+  ...acc("S", "EUR", "Santander EUR"),
+  externalRef: "santander-es:cc:4242",
+  external: { ref: "santander-es:cc:4242", name: "Santander", kind: "checking", currency: "EUR" },
+};
+const REC: LinkedAccount = {
+  ...acc("S", "EUR", "Santander EUR"),
+  externalRef: "wise:recipient:4242:EUR",
+  external: { ref: "wise:recipient:4242:EUR", name: "Destinatario", kind: "checking", currency: "EUR" },
+};
+const wiseLeg = (over: Partial<ExistingTx> = {}) =>
+  tx({
+    accountId: "S",
+    accountName: "Santander EUR",
+    accountCurrency: "EUR",
+    type: "transfer",
+    transferDirection: "in",
+    amountMinor: 180000,
+    occurredAt: "2025-08-29",
+    externalId: "w1:target",
+    source: "bank-sync:wise",
+    createdByBankSync: true,
+    ...over,
+  });
+const sanItem = (over: Partial<ExternalMovement> = {}) => ({
+  account: SAN,
+  movement: mv({
+    externalId: "san1",
+    date: "2025-08-30",
+    amountMinor: BigInt(180000),
+    direction: "in",
+    description: "TRANSFERENCIA INMEDIATA DE WISE EUROPE SA, CONCEPTO X",
+    ...over,
+  }),
+});
+const sanTx = (over: Partial<ExistingTx> = {}) =>
+  tx({
+    accountId: "S",
+    accountName: "Santander EUR",
+    accountCurrency: "EUR",
+    type: "income",
+    amountMinor: 180000,
+    occurredAt: "2025-08-30",
+    externalId: "san1",
+    source: "bank-sync:santander-es",
+    createdByBankSync: true,
+    ...over,
+  });
+const wiseItem = (over: Partial<ExternalMovement> = {}) => ({
+  account: REC,
+  movement: mv({
+    externalId: "w1:target",
+    date: "2025-08-29",
+    amountMinor: BigInt(180000),
+    direction: "in",
+    description: "ENVIO WISE",
+    counterAmount: { amountMinor: BigInt(2160000), currency: "CLP" },
+    ...over,
+  }),
+});
+const adoptedKinds = (p: ReturnType<typeof plan>) => p.actions.map((a) => a.kind);
+
+test("4b orden A: Santander adopta la pata :target de Wise, sin escribir (idempotente)", () => {
+  const input = { windowTxs: [wiseLeg()], providerId: "santander-es" as const };
+  for (let run = 0; run < 2; run++) {
+    const p = plan([sanItem()], input);
+    assert.deepEqual(adoptedKinds(p), ["link:existing"]);
+    const a = p.actions[0];
+    assert.ok(a.kind === "link:existing" && a.adopted === true);
+    assert.equal(p.links.length, 0);
+    assert.equal(p.creates.length, 0);
+    assert.equal(p.transfers.length, 0);
+    assert.equal(p.counts.adopted, 1);
+    assert.equal(p.counts.link, 0);
+  }
+});
+
+test("4b orden B: Wise adopta lo que guardó el banco", () => {
+  const p = plan([wiseItem()], { windowTxs: [sanTx()], providerId: "wise" });
+  assert.deepEqual(adoptedKinds(p), ["link:existing"]);
+  assert.equal(p.creates.length, 0);
+  assert.equal(p.conversions.length, 0);
+  assert.equal(p.counts.adopted, 1);
+});
+
+test("4b orden B con la entrada del banco ya convertida en transferencia", () => {
+  const p = plan([wiseItem()], {
+    windowTxs: [sanTx({ type: "transfer", transferDirection: "in" })],
+    providerId: "wise",
+  });
+  assert.deepEqual(adoptedKinds(p), ["link:existing"]);
+  assert.equal(p.counts.adopted, 1);
+});
+
+test("4b rerun de Wise en orden A: skip:existing", () => {
+  const p = plan([wiseItem()], {
+    windowTxs: [wiseLeg()],
+    existingExternalKeys: new Set(["S|w1:target"]),
+    providerId: "wise",
+  });
+  assert.deepEqual(adoptedKinds(p), ["skip:existing"]);
+});
+
+test("4b negativos → create", () => {
+  const cases: { name: string; items: ReturnType<typeof sanItem>[]; over: Partial<PlanInput> }[] = [
+    { name: "sin sufijo :target", items: [sanItem()], over: { windowTxs: [wiseLeg({ externalId: "w1" })], providerId: "santander-es" } },
+    { name: "monto difiere 1 centavo", items: [sanItem({ amountMinor: BigInt(180001) })], over: { windowTxs: [wiseLeg()], providerId: "santander-es" } },
+    { name: "fecha a 4 días", items: [sanItem({ date: "2025-09-02" })], over: { windowTxs: [wiseLeg()], providerId: "santander-es" } },
+    { name: "item out", items: [sanItem({ direction: "out" })], over: { windowTxs: [wiseLeg({ type: "expense", transferDirection: null })], providerId: "santander-es" } },
+    { name: "sin providerId", items: [sanItem()], over: { windowTxs: [wiseLeg()] } },
+    { name: "mismo proveedor", items: [sanItem()], over: { windowTxs: [wiseLeg({ source: "bank-sync:santander-es" })], providerId: "santander-es" } },
+  ];
+  for (const c of cases) {
+    const p = plan(c.items, c.over);
+    assert.deepEqual(adoptedKinds(p), ["create"], c.name);
+    assert.equal(p.counts.adopted, 0, c.name);
+  }
+  // Orden B: cuenta Wise que no es destinatario, y tx manual.
+  const notRec = { account: { ...REC, externalRef: "wise:balance:EUR" }, movement: wiseItem().movement };
+  assert.deepEqual(adoptedKinds(plan([notRec], { windowTxs: [sanTx()], providerId: "wise" })), ["create"]);
+  assert.deepEqual(
+    adoptedKinds(plan([wiseItem()], { windowTxs: [sanTx({ source: null, createdByBankSync: false })], providerId: "wise" })),
+    ["create"],
+  );
+});
+
+test("4b ambigüedad → review", () => {
+  const two = plan([sanItem()], {
+    windowTxs: [wiseLeg(), wiseLeg({ externalId: "w2:target", occurredAt: "2025-08-31" })],
+    providerId: "santander-es",
+  });
+  assert.deepEqual(adoptedKinds(two), ["review"]);
+  const items = [sanItem(), sanItem({ externalId: "san2", date: "2025-08-31" })];
+  const shared = plan(items, { windowTxs: [wiseLeg()], providerId: "santander-es" });
+  assert.deepEqual(adoptedKinds(shared), ["review", "review"]);
+  assert.equal(shared.counts.adopted, 0);
+});
+
+test("isBridgeAdoption exige providerId", () => {
+  assert.equal(isBridgeAdoption(undefined, { ...sanItem(), amountMinor: 180000 }, wiseLeg()), false);
 });

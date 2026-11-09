@@ -97,10 +97,14 @@ export function renderPlanTable(plan: SyncPlan, mask: Mask = identity): string {
 
 export function renderSummary(counts: SyncCounts, committed: boolean): string {
   const skipped = `omitidos: ${counts.skipExisting} existentes, ${counts.skipPending} pendientes, ${counts.skipInstallment} cuotas`;
+  const adopted =
+    counts.adopted > 0
+      ? ` · ${counts.adopted} adoptados (ya guardados por otro proveedor; no se escribe)`
+      : "";
   if (committed) {
-    return `Escrito: ${counts.create} creados · ${counts.link} enlazados · ${counts.transfer} transferencias · ${counts.convert} convertidos en transferencia · ${skipped} · ${counts.review} en revisión`;
+    return `Escrito: ${counts.create} creados · ${counts.link} enlazados · ${counts.transfer} transferencias · ${counts.convert} convertidos en transferencia · ${skipped} · ${counts.review} en revisión${adopted}`;
   }
-  return `Plan: ${counts.create} por crear · ${counts.link} por enlazar · ${counts.transfer} transferencias · ${counts.convert} por convertir en transferencia · ${skipped} · ${counts.review} en revisión`;
+  return `Plan: ${counts.create} por crear · ${counts.link} por enlazar · ${counts.transfer} transferencias · ${counts.convert} por convertir en transferencia · ${skipped} · ${counts.review} en revisión${adopted}`;
 }
 
 export function renderReviews(plan: SyncPlan, mask: Mask = identity): string {
