@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
+import { createCapture } from "../../core/capture.ts";
+import { createRedactor } from "../../core/sanitize.ts";
 import { BankSyncError } from "../../core/errors.ts";
 import type { ProviderContext } from "../../core/provider.ts";
 import { SAN_ACCOUNTS_URL, SAN_MORE_LINK_NAME, SAN_MSG, SAN_NEVER_CLICK, SAN_ORIGIN } from "./config.ts";
@@ -24,7 +29,7 @@ function fakeResponse(path: string, body: unknown) {
   };
 }
 
-function setup(opts: { connected?: boolean; p1?: unknown; gp?: unknown } = {}) {
+function setup(opts: { connected?: boolean; p1?: unknown; gp?: unknown; realDir?: string } = {}) {
   const handlers: Handler[] = [];
   const waiters: Waiter[] = [];
   const clicked: string[] = [];
@@ -93,6 +98,17 @@ function setup(opts: { connected?: boolean; p1?: unknown; gp?: unknown } = {}) {
       return { page };
     },
   } as unknown as ProviderContext;
+  if (opts.realDir) {
+    const redactor = createRedactor();
+    const c = ctx as unknown as { redact: unknown; capture: unknown };
+    c.redact = (...v: string[]) => redactor.addPii(...v);
+    c.capture = createCapture({
+      dir: opts.realDir,
+      providerId: "santander-es" as never,
+      redactor,
+      log: { info() {}, warn() {}, error() {}, debug() {} } as never,
+    });
+  }
   const provider = createSantanderEsProvider({ pause: async () => {} });
   return { provider, ctx, clicked, redacted, captured, logs, browserCalls: () => browserCalls };
 }
@@ -164,4 +180,20 @@ test("solo se clica el link permitido", async () => {
   await run(s, { from: "2026-09-01", to: "2026-10-31" });
   assert.ok(s.clicked.every((n) => n === SAN_MORE_LINK_NAME));
   assert.ok(s.clicked.every((n) => !(SAN_NEVER_CLICK as readonly string[]).includes(n)));
+});
+
+test("con redactor y captura reales, los nombres de contraparte no llegan a disco", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "san-cap-"));
+  const s = setup({ realDir: dir });
+  await run(s, { from: "2026-09-01", to: "2026-10-31" });
+  const { readFileSync } = await import("node:fs");
+  const runDirs = readdirSync(dir);
+  assert.equal(runDirs.length, 1);
+  const files = readdirSync(join(dir, runDirs[0]));
+  assert.ok(files.some((f) => f.includes("transactions-1")));
+  for (const f of files) {
+    const body = readFileSync(join(dir, runDirs[0], f), "utf8");
+    assert.ok(!/juan ejemplo/i.test(body), f);
+    assert.ok(!body.includes(IBAN), f);
+  }
 });

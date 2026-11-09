@@ -185,6 +185,8 @@ export function createSantanderEsProvider(deps: SantanderEsDeps = {}): BankProvi
           if (parsed.scaRequired) throw new BankSyncError("second_factor", SAN_MSG.sca);
           rows.push(...parsed.rows);
           if (ctx.capture.enabled) {
+            // Los nombres de contraparte viven en `description`: registrarlos antes de guardar.
+            ctx.redact(...normalizeMovements(parsed.rows, account.currency).pii);
             await ctx.capture.save(`transactions-${n}`, scrubCapture(pages.get(key), activeIban), "json");
           }
           if (!parsed.next) break;
