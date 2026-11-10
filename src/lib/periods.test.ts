@@ -5,6 +5,8 @@ import {
   budgetStartsOn,
   customRange,
   dayRange,
+  lastMonthKeys,
+  monthsBackStart,
   periodFor,
   rangeDays,
   rangeFor,
@@ -104,4 +106,19 @@ test("shiftPeriod por tipo", () => {
   const r = { start: "2026-11-01", end: "2026-11-10" };
   assert.deepEqual(shiftPeriod(r, "range", 1), { start: "2026-11-11", end: "2026-11-20" });
   assert.deepEqual(shiftPeriod(r, "range", -1), { start: "2026-10-22", end: "2026-10-31" });
+});
+
+test("monthsBackStart: día 1 del mes N-1 meses atrás", () => {
+  assert.equal(monthsBackStart("2026-11-10", 12), "2025-12-01");
+  assert.equal(monthsBackStart("2026-01-31", 12), "2025-02-01");
+  assert.equal(monthsBackStart("2026-03-15", 1), "2026-03-01");
+});
+
+test("lastMonthKeys: del más nuevo al más viejo, con borde de año", () => {
+  const keys = lastMonthKeys("2026-01-15", 12);
+  assert.equal(keys.length, 12);
+  assert.equal(keys[0], "2026-01");
+  assert.equal(keys[1], "2025-12");
+  assert.equal(keys[11], "2025-02");
+  assert.equal(lastMonthKeys("2026-11-10", 12)[11], monthsBackStart("2026-11-10", 12).slice(0, 7));
 });

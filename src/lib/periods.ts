@@ -109,6 +109,20 @@ export function customRange(start: string, end: string): PeriodRange | null {
   return range;
 }
 
+/** Día 1 del mes que está `months - 1` meses antes del mes de `today`. ("2026-11-10", 12) → "2025-12-01". */
+export function monthsBackStart(today: string, months: number): string {
+  const [y, m] = today.split("-").map(Number);
+  return toIso(new Date(Date.UTC(y, m - 1 - (months - 1), 1)));
+}
+
+/** Claves "YYYY-MM" de los últimos `months` meses, del más nuevo al más viejo. ("2026-11-10", 3) → ["2026-11","2026-10","2026-09"]. */
+export function lastMonthKeys(today: string, months: number): string[] {
+  const [y, m] = today.split("-").map(Number);
+  return Array.from({ length: months }, (_, k) =>
+    toIso(new Date(Date.UTC(y, m - 1 - k, 1))).slice(0, 7),
+  );
+}
+
 /** Periodo anterior (-1) o siguiente (+1) del mismo tipo. */
 export function shiftPeriod(range: PeriodRange, kind: PeriodKind, step: 1 | -1): PeriodRange {
   const [y, m] = range.start.split("-").map(Number);
