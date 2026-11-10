@@ -4,10 +4,11 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import { BankSyncError } from "../core/errors.ts";
 import { isLockStale, isPidAlive, readLock } from "../core/lock.ts";
-import { readConfig, writeConfig } from "./config.ts";
+import { modeFor, readConfig, writeConfig } from "./config.ts";
 import type { ScheduleConfig } from "./config.ts";
 import {
   DEFAULT_KEEP_DAYS,
+  DEFAULT_MODES,
   DEFAULT_TIMES,
   LAUNCHD_LABEL,
   SCHEDULABLE_PROVIDERS,
@@ -41,6 +42,9 @@ export type InstallOptions = {
   at: string | null;
   providers: SchedulableProviderId[] | null;
   keepDays: number | null;
+  /** Bancos que se fuerzan a headful / headless en este install (el resto conserva lo previo o el default). */
+  headful: SchedulableProviderId[];
+  headless: SchedulableProviderId[];
   dryRun: boolean;
 };
 
@@ -82,6 +86,10 @@ export async function install(o: InstallOptions, d: CommandDeps): Promise<number
   if (!times.ok) throw usage(times.error);
   const providers = o.providers ?? existing?.providers ?? [...SCHEDULABLE_PROVIDERS];
   const keepDays = o.keepDays ?? existing?.keepDays ?? DEFAULT_KEEP_DAYS;
+
+  const modes = { ...DEFAULT_MODES, ...existing?.modes };
+  for (const p of o.headful) modes[p] = "headful";
+  for (const p of o.headless) modes[p] = "headless";
 
   // Credenciales en el Llavero.
   const updated: SchedulableProviderId[] = [];
@@ -134,6 +142,7 @@ export async function install(o: InstallOptions, d: CommandDeps): Promise<number
     email,
     providers,
     times: times.times.map(formatTime),
+    modes,
     keepDays,
     nodePath: d.nodePath,
     tsxCli: tsxCliPath(repoRoot),
@@ -150,7 +159,10 @@ export async function install(o: InstallOptions, d: CommandDeps): Promise<number
     stderrPath: paths.launchdErr,
   });
 
+  const modesLine = `Modo del navegador: ${providers.map((p) => `${SCHEDULE_LABELS[p]}: ${modes[p] === "headful" ? "con ventana" : "sin ventana"}`).join(", ")}.`;
+
   if (o.dryRun) {
+    out(modesLine);
     out(`--- ${paths.plist} ---`);
     out(plist.replace(/\n$/, ""));
     out(`--- ${paths.config} ---`);
@@ -185,6 +197,12 @@ export async function install(o: InstallOptions, d: CommandDeps): Promise<number
   out(
     `Agenda instalada: ${providers.map((p) => SCHEDULE_LABELS[p]).join(", ")}. Horarios: ${config.times.join(", ")}. Próxima corrida: ${describeNextRun(times.times, { hour: now.getHours(), minute: now.getMinutes() })}.`,
   );
+  out(modesLine);
+  if (providers.some((p) => modes[p] === "headful")) {
+    out(
+      "Aviso: los bancos con ventana abren Chromium unos 60 s en cada horario; tu sesión de macOS debe estar activa (con la pantalla desbloqueada).",
+    );
+  }
   out(
     "Logs: .bank-sync/logs/. Estado: pnpm bank-sync:schedule status. Probar ahora: pnpm bank-sync:schedule run-now.",
   );
@@ -269,6 +287,7 @@ export async function status(d: CommandDeps): Promise<number> {
     const label = SCHEDULE_LABELS[p];
     const ps = providerState(state, p);
     d.out(`${label}:`);
+    d.out(`  Navegador: ${modeFor(config, p) === "headful" ? "con ventana (headful)" : "sin ventana (headless)"}`);
     if (ps.lastRun) {
       const at = new Date(ps.lastRun.at);
       d.out(

@@ -8,6 +8,7 @@ import {
   dedupeMovements,
   filterRange,
   holderNamesFromGlosas,
+  isAntibotBlock,
   isMaintenanceText,
   normalizeCcRows,
   normalizeCmrRows,
@@ -333,4 +334,19 @@ test("classifyLoginText e isMaintenanceText", () => {
   assert.equal(classifyLoginText("Confirma que no soy un robot"), "captcha");
   assert.equal(classifyLoginText("¿Olvidaste tu clave?"), null);
   assert.equal(isMaintenanceText("Sitio en mantención"), true);
+});
+
+test("isAntibotBlock: 403 o texto de la página de error", () => {
+  assert.equal(isAntibotBlock({ status: 403, text: "" }), true);
+  assert.equal(
+    isAntibotBlock({
+      status: 200,
+      text: "¡Oops, tuvimos un problema! No pudimos conectarnos a nuestro sitio",
+    }),
+    true,
+  );
+  assert.equal(isAntibotBlock({ status: 200, text: "No pudimos conectarnos a nuestro sitio" }), true);
+  assert.equal(isAntibotBlock({ status: 200, text: "Mi Cuenta  Hazte cliente" }), false);
+  assert.equal(isAntibotBlock({ status: null, text: "Sitio en mantención" }), false);
+  assert.equal(isAntibotBlock({ status: 503, text: "" }), false);
 });

@@ -7,6 +7,7 @@ export type BankSyncErrorCode =
   | "second_factor"
   | "captcha"
   | "maintenance"
+  | "antibot"
   | "provider"
   | "conflict"
   | "db"
@@ -22,6 +23,7 @@ export const EXIT_CODES: Readonly<Record<BankSyncErrorCode, number>> = {
   second_factor: 12,
   captcha: 13,
   maintenance: 14,
+  antibot: 15,
   provider: 20,
   conflict: 21,
   db: 22,

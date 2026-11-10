@@ -5,6 +5,7 @@ import { parseEventLine } from "../core/events.ts";
 import type { RunSummary } from "../core/events.ts";
 import { createRedactor } from "../core/sanitize.ts";
 import { todayInTimeZone } from "../../../src/lib/periods.ts";
+import { modeFor } from "./config.ts";
 import type { ScheduleConfig } from "./config.ts";
 import { CHILD_TIMEOUT_MS, schedulePaths, SYNC_ENTRY } from "./constants.ts";
 import { readCredentials } from "./keychain.ts";
@@ -13,6 +14,7 @@ import type { Notification } from "./notify.ts";
 import { decideOutcome, preflightNotification, waitingNotification } from "./outcome.ts";
 import { providerState, readState, writeState } from "./state.ts";
 import type { ScheduleState } from "./state.ts";
+import type { SchedulableProviderId } from "./constants.ts";
 import type { SpawnChild, SystemRunner } from "./system.ts";
 
 export type ScheduledRunDeps = {
@@ -33,6 +35,13 @@ export type ScheduledRunDeps = {
   /** HH:MM:SS para el log (tests fijos) */
   clock?: () => string;
 };
+
+/** Argumentos del hijo `pnpm bank-sync <p>`; `--headful` solo si el banco está configurado con ventana. */
+export function childArgs(config: ScheduleConfig, p: SchedulableProviderId): string[] {
+  const args = [config.tsxCli, SYNC_ENTRY, p, "--email", config.email, "--commit", "--save-session", "--json-events"];
+  if (modeFor(config, p) === "headful") args.push("--headful");
+  return args;
+}
 
 const CREDENTIAL_ENV_RE = /^(BANCOCHILE|FALABELLA)_/;
 
@@ -143,7 +152,7 @@ export async function runScheduled(
       const pending: Promise<void>[] = [];
       const child = await deps.spawnChild({
         command: config.nodePath,
-        args: [config.tsxCli, SYNC_ENTRY, p, "--email", config.email, "--commit", "--save-session", "--json-events"],
+        args: childArgs(config, p),
         cwd: repoRoot,
         env,
         timeoutMs: CHILD_TIMEOUT_MS,

@@ -45,6 +45,8 @@ const opts = (o: Partial<InstallOptions> = {}): InstallOptions => ({
   at: null,
   providers: null,
   keepDays: null,
+  headful: [],
+  headless: [],
   dryRun: false,
   ...o,
 });
@@ -178,4 +180,34 @@ test("resume limpia la pausa", async () => {
   assert.ok(lines.at(-1)?.includes("reanudado"));
   await resume("bancochile", deps);
   assert.equal(lines.at(-1), "No estaba pausado.");
+});
+
+test("install: modos por defecto, overrides y persistencia", async () => {
+  const a = setup();
+  await install(opts(), a.deps);
+  assert.deepEqual(readConfig(a.paths.config)?.modes, { bancochile: "headless", falabella: "headful" });
+  await install(opts({ headful: ["bancochile"], headless: ["falabella"] }), a.deps);
+  assert.deepEqual(readConfig(a.paths.config)?.modes, { bancochile: "headful", falabella: "headless" });
+  // se conservan al reinstalar sin flags
+  await install(opts({ email: null }), a.deps);
+  assert.deepEqual(readConfig(a.paths.config)?.modes, { bancochile: "headful", falabella: "headless" });
+});
+
+test("install --dry-run imprime los modos efectivos y no escribe", async () => {
+  const { deps, lines, paths } = setup();
+  await install(opts({ dryRun: true }), deps);
+  const text = lines.join("\n");
+  assert.ok(text.includes("Banco Falabella: con ventana"));
+  assert.ok(text.includes("Banco de Chile: sin ventana"));
+  assert.equal(existsSync(paths.config), false);
+});
+
+test("status muestra el modo de cada banco", async () => {
+  const { deps, lines } = setup();
+  await install(opts(), deps);
+  lines.length = 0;
+  await status(deps);
+  const text = lines.join("\n");
+  assert.ok(text.includes("Navegador: con ventana (headful)"));
+  assert.ok(text.includes("Navegador: sin ventana (headless)"));
 });

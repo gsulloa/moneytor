@@ -24,6 +24,8 @@ test("exitCodeFor y codeForExitCode", () => {
   assert.equal(exitCodeFor(new Error("x")), 1);
   assert.equal(codeForExitCode(11), "blocked");
   assert.equal(codeForExitCode(23), "locked");
+  assert.equal(codeForExitCode(15), "antibot");
+  assert.equal(exitCodeFor(new BankSyncError("antibot", "x")), 15);
   assert.equal(codeForExitCode(0), "ok");
   assert.equal(codeForExitCode(130), "interrupted");
   assert.equal(codeForExitCode(99), "unexpected");

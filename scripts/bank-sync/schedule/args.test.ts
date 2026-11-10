@@ -48,6 +48,8 @@ test("install: opciones", () => {
         at: "07:00",
         providers: ["falabella"],
         keepDays: 7,
+        headful: [],
+        headless: [],
         dryRun: true,
       },
     },
@@ -70,4 +72,21 @@ test("la ayuda lista los 5 subcomandos y omite run", () => {
   const h = buildScheduleHelp();
   for (const s of ["install", "uninstall", "status", "run-now", "resume"]) assert.ok(h.includes(s));
   assert.ok(!/^\s+run\s/m.test(h));
+});
+
+test("install: --headful / --headless", () => {
+  const r = parseScheduleArgs(["install", "--headful", "bancochile, falabella"]);
+  assert.equal(r.kind, "install");
+  if (r.kind === "install") {
+    assert.deepEqual(r.options.headful, ["bancochile", "falabella"]);
+    assert.deepEqual(r.options.headless, []);
+  }
+  const h = parseScheduleArgs(["install", "--headless", "falabella"]);
+  if (h.kind === "install") assert.deepEqual(h.options.headless, ["falabella"]);
+  assert.throws(() => parseScheduleArgs(["install", "--headful", "wise"]), usageErr);
+  assert.throws(() => parseScheduleArgs(["install", "--headless", ""]), usageErr);
+  assert.throws(
+    () => parseScheduleArgs(["install", "--headful", "falabella", "--headless", "falabella"]),
+    usageErr,
+  );
 });

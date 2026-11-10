@@ -169,3 +169,13 @@ test("waiting y preflight", () => {
     "No se pudo leer el Llavero (¿está bloqueado?). Se reintenta en la próxima corrida.",
   );
 });
+
+test("antibot: notifica sin sonido y no pausa (distinto de blocked)", () => {
+  const d = decideOutcome(outcome({ provider: "falabella", exitCode: 15 }), [], ctx);
+  assert.equal(d.code, "antibot");
+  assert.equal(d.pause, null);
+  assert.equal(d.notifications.length, 1);
+  assert.equal(d.notifications[0].sound, false);
+  const b = decideOutcome(outcome({ provider: "falabella", exitCode: 11 }), [], ctx);
+  assert.notEqual(b.pause, null);
+});

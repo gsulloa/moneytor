@@ -137,6 +137,18 @@ export function decideOutcome(
         pause: { since, code: "blocked" },
         summary: "Clave bloqueada; pausado",
       };
+    case "antibot":
+      return {
+        ...base,
+        notifications: [
+          note(
+            p,
+            "El sitio bloqueó el navegador (anti-bot). No se pausa: se reintenta en la próxima corrida. Revisa que el banco corra con ventana (status).",
+            false,
+          ),
+        ],
+        summary: "Bloqueo anti-bot del sitio",
+      };
     case "second_factor":
       return {
         ...base,

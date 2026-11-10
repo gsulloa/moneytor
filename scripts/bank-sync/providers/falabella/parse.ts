@@ -445,6 +445,11 @@ export function classifyLoginText(
   return null;
 }
 
+/** El home responde 403 o muestra la página de error del anti-bot (típico con Chromium sin ventana). */
+export function isAntibotBlock(input: { status: number | null; text: string }): boolean {
+  return input.status === 403 || FALABELLA.loginErrors.antibot.test(input.text);
+}
+
 export function isMaintenanceText(text: string): boolean {
   return FALABELLA.loginErrors.maintenance.test(text);
 }

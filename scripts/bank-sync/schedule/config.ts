@@ -2,8 +2,8 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { BankSyncError } from "../core/errors.ts";
-import { SCHEDULABLE_PROVIDERS } from "./constants.ts";
-import type { SchedulableProviderId } from "./constants.ts";
+import { DEFAULT_MODES, SCHEDULABLE_PROVIDERS } from "./constants.ts";
+import type { BrowserMode, SchedulableProviderId } from "./constants.ts";
 import { writeJsonAtomic } from "./state.ts";
 import { parseTimes } from "./times.ts";
 
@@ -12,6 +12,8 @@ export type ScheduleConfig = {
   email: string;
   providers: SchedulableProviderId[];
   times: string[]; // "HH:MM"
+  /** Modo del navegador por banco; si falta (configs antiguas) se usa DEFAULT_MODES. */
+  modes?: Partial<Record<SchedulableProviderId, BrowserMode>>;
   keepDays: number;
   nodePath: string;
   tsxCli: string;
@@ -26,11 +28,25 @@ export const scheduleConfigSchema = z.object({
     .min(1)
     .refine((l) => new Set(l).size === l.length),
   times: z.array(z.string()).min(1).refine((l) => parseTimes(l.join(",")).ok),
+  modes: z
+    .object({
+      bancochile: z.enum(["headless", "headful"]).optional(),
+      falabella: z.enum(["headless", "headful"]).optional(),
+    })
+    .strict()
+    .optional(),
   keepDays: z.number().int().min(1).max(90),
   nodePath: z.string().min(1),
   tsxCli: z.string().min(1),
   installedAt: z.string(),
 });
+
+export function modeFor(
+  config: Pick<ScheduleConfig, "modes">,
+  p: SchedulableProviderId,
+): BrowserMode {
+  return config.modes?.[p] ?? DEFAULT_MODES[p];
+}
 
 export function readConfig(path: string): ScheduleConfig | null {
   let raw: string;
