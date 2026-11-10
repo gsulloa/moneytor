@@ -33,8 +33,29 @@ pnpm bank-sync <proveedor> --help   # incluye los parámetros del proveedor
 | `--save-session` | Guarda la sesión del navegador en `.bank-sync/sessions/<proveedor>.json` (permisos 0600). |
 | `--connect [url]` | Usa tu propio Chrome abierto con `pnpm bank-sync chrome` (por defecto `http://127.0.0.1:9222`; acepta un puerto o una URL local). Abre una pestaña propia y la cierra al terminar. No se combina con `--headful` ni `--save-session`. Ver «Conectarse a tu Chrome». |
 | `--capture <carpeta>` | Guarda respuestas crudas **sanitizadas**. |
+| `--json-events` | Emite líneas `BANK_SYNC_EVENT {json}` por **stderr** (`waiting_human`, `result`, `error`; sin glosas ni mensajes libres). Lo usa `pnpm bank-sync:schedule`; la salida normal por stdout no cambia. |
 
-**Credenciales:** cada proveedor declara sus parámetros (por ejemplo `--rut`, `--password`). El orden de resolución es argumento → variable de entorno → prompt (oculto si es secreto, solo con terminal). **No pases contraseñas como argumento**: quedan en el historial del shell. Usa la variable de entorno o deja que el script la pida. Las credenciales nunca se guardan.
+**Credenciales:** cada proveedor declara sus parámetros (por ejemplo `--rut`, `--password`). El orden de resolución es argumento → variable de entorno → prompt (oculto si es secreto, solo con terminal). **No pases contraseñas como argumento**: quedan en el historial del shell. Usa la variable de entorno o deja que el script la pida. Las credenciales no se guardan en archivos del repo (la excepción es el Llavero de macOS si usas corridas programadas; ver más abajo).
+
+### Códigos de salida
+
+| Código | Tipo | Significado |
+|---|---|---|
+| 0 | ok | Terminó bien (también un dry-run). |
+| 1 | unexpected | Error inesperado. |
+| 2 | `usage` | Opciones inválidas o no estás en la raíz del repo. |
+| 3 | `config` | Falta configuración (credenciales sin terminal, `rules.json` inválido, etc.). |
+| 4 | `user_not_found` | No existe un usuario con ese `--email`. |
+| 10 | `auth` | Clave o RUT rechazados. |
+| 11 | `blocked` | Clave bloqueada en el banco. |
+| 12 | `second_factor` | No se completó el segundo factor a tiempo (o falta `--headful`). |
+| 13 | `captcha` | El banco pidió captcha. |
+| 14 | `maintenance` | Sitio del banco en mantención. |
+| 20 | `provider` | Error del proveedor (la página cambió, datos inválidos). |
+| 21 | `conflict` | Conflicto al escribir. |
+| 22 | `db` | Error de base de datos. |
+| 23 | `locked` | Hay otra corrida de bank-sync en curso (`.bank-sync/run.lock`). |
+| 130 | interrupted | Ctrl-C en un prompt. |
 
 ## Flujo recomendado
 
@@ -237,8 +258,149 @@ aplican (error de uso si se combinan).
 - Un login fallido repetido puede **bloquear tu clave**: el script hace como máximo **1 intento de login por corrida** y no reintenta.
 - Sin bypass de segundo factor ni de captcha: si el banco lo pide, completa el paso a mano con `--headful` o en tu Chrome con `--connect` (`ctx.waitForHuman`).
 - Ritmo humano: pausas aleatorias entre cuentas.
-- Las credenciales no se persisten. Corre siempre un dry-run antes de `--commit`.
+- Las credenciales no se persisten, salvo en el Llavero de macOS si usas corridas programadas (ver abajo). Corre siempre un dry-run antes de `--commit`.
 - Los scripts corren como administrador local: el `userId` sale solo de `--email`, y toda consulta filtra por él.
+
+## Corridas programadas (macOS)
+
+### Qué hace
+
+`pnpm bank-sync:schedule install` instala un LaunchAgent de usuario (`cl.moneytor.bank-sync`) que,
+a ciertas horas, corre **Banco de Chile y después Banco Falabella** con
+`--commit --save-session --json-events`, sin terminal. Si uno falla, el otro sigue. No hay cron ni
+polling en Vercel o Neon: todo corre en tu Mac. Wise y Santander España no se agendan (necesitan
+`--connect` o captcha).
+
+### Decisiones
+
+| Tema | Decisión |
+|---|---|
+| Modo | `--commit` directo. Es idempotente (índice único por `external_id`) y cada importación se puede deshacer. |
+| Horarios | Por defecto **09:30 y 21:00** (hora local del Mac). `install --at 09:30,21:00`, máximo 4 al día (cada corrida inicia sesión en el banco). |
+| Mac dormido | launchd corre al despertar los horarios perdidos (los junta en una sola corrida). Si el Mac estaba **apagado**, no corre. |
+| Mi Pass | Al empezar a esperar la aprobación llega una notificación con sonido, antes de que corran los 180 s. |
+| Pausa | `auth` y `blocked` pausan ese banco: las corridas siguientes lo saltan sin reintentar (no se bloquea la clave). `second_factor`, `captcha` y `maintenance` no pausan. |
+| Ítems en revisión | Se notifican solo los que no se habían visto (huella `sha256(proveedor\|cuenta\|id)` truncada; no se guardan glosas). |
+| Timeout | 15 min por banco; al vencer se corta el proceso y se notifica. |
+| Desinstalar | Quita el agente, `schedule.json`, `state.json` y el lock. Conserva logs, sesiones y, salvo `--forget-credentials`, el Llavero. |
+
+### Antes de instalar
+
+1. `.env.local` con `DATABASE_URL` (las corridas leen el mismo archivo que la CLI).
+2. `pnpm exec playwright install chromium`.
+3. Las cuentas del banco enlazadas (`--link`) y **una corrida manual por banco** para dejar la sesión guardada:
+   `pnpm bank-sync bancochile --email tu@email.com --headful --save-session` (y lo mismo con `falabella`).
+4. Instala desde tu checkout principal, no desde un worktree ni desde carpetas protegidas por macOS
+   (Escritorio, Documentos, iCloud): launchd puede no tener permiso para leerlas.
+
+### Instalar
+
+```bash
+pnpm bank-sync:schedule install --email tu@email.com [--at 09:30,21:00] [--providers bancochile,falabella] [--keep-days 14] [--dry-run]
+```
+
+`--dry-run` imprime el plist y los comandos de `launchctl` sin escribir nada. Para guardar las
+credenciales, `install` llama a `security add-generic-password` con `-w` **al final y sin valor**:
+`security` pide el valor con su propio prompt oculto («password data for new item», dos veces). Así el
+RUT y la clave **no pasan por argv**, no salen en `ps` ni en el historial. El trade-off es que
+escribes cada valor dos veces. El plist no usa pnpm: ejecuta `node` (ruta absoluta de la versión con
+que instalaste) más `node_modules/tsx/dist/cli.mjs`, con `PATH` y `HOME` explícitos.
+
+### Credenciales en el Llavero
+
+Servicios `moneytor.bank-sync.bancochile` y `moneytor.bank-sync.falabella`, cuentas `rut` y
+`password` (el RUT también es dato personal, por eso no queda en archivos). Se leen justo antes de
+cada banco y se inyectan solo al entorno de ese proceso. Revisar (sin `-w`, no imprime el valor):
+
+```bash
+security find-generic-password -s moneytor.bank-sync.bancochile -a rut
+```
+
+Borrar: `security delete-generic-password -s moneytor.bank-sync.bancochile -a password` (o
+`pnpm bank-sync:schedule uninstall --forget-credentials`). La primera vez macOS puede pedir permiso
+para leer el Llavero sin terminal: elige «Permitir siempre».
+
+### Notificaciones
+
+La primera vez, permite las notificaciones de «Editor de Scripts» en Ajustes → Notificaciones.
+Título: `moneytor · <banco>`.
+
+| Situación | Mensaje | Sonido |
+|---|---|---|
+| Mi Pass (segundo factor) | Aprueba el ingreso en Mi Pass en tu celular (tienes 3 min). | sí |
+| Paso manual | El banco pide un paso manual (tienes N min). | sí |
+| Se escribió algo | Sincronizado: N nuevos · N transferencias · … Deshacer en Movimientos → Importar. | no |
+| Ítems nuevos en revisión | N movimientos nuevos en revisión. Detalle en `.bank-sync/logs/…`. | no |
+| Clave rechazada (`auth`) | Agenda pausada para este banco. | sí |
+| Clave bloqueada (`blocked`) | Agenda pausada: desbloquéala y corre a mano. | sí |
+| Segundo factor sin completar | Se reintenta en la próxima corrida. | no |
+| Captcha | Corre a mano con `--headful --save-session`. | no |
+| Mantención | Se reintenta en la próxima corrida. | no |
+| Timeout | La corrida superó 15 min y se cortó. | no |
+| Otro error | Falló (código). Revisa el log. | no |
+| Sin credenciales / Llavero bloqueado | Corre `install` / se reintenta en la próxima corrida. | no |
+
+Una corrida sin cambios no notifica.
+
+### Mi Pass
+
+Llega la notificación con sonido y tienes 3 minutos. Si no apruebas, la corrida termina con
+`second_factor` y se reintenta en la próxima (sin pausa: no hubo clave rechazada).
+
+### Pausa y reanudación
+
+`auth` o `blocked` pausan el banco (en `.bank-sync/state.json`). Se reanuda con
+`pnpm bank-sync:schedule resume <proveedor>`, con una corrida manual exitosa
+(`pnpm bank-sync bancochile --email …` con salida 0, también en dry-run) o con `install` al guardar
+credenciales nuevas de ese banco. `run-now` respeta la pausa. Nota: `auth` también cubre «No se pudo
+confirmar el ingreso», así que la pausa es conservadora a propósito.
+
+### Estado y logs
+
+- `pnpm bank-sync:schedule status`: si está cargado en launchd, próxima corrida, última corrida por banco, pausas y si hay credenciales en el Llavero.
+- `.bank-sync/logs/AAAA-MM-DD.log` (fecha `America/Santiago`, permisos 0600, 14 días; `--keep-days`). Cada línea pasa por el redactor con la clave y el RUT registrados.
+- `launchd.out.log` y `launchd.err.log` se truncan si pasan de 1 MB.
+
+### Probar
+
+- `pnpm bank-sync:schedule run-now [--no-notify]`: corre el mismo wrapper que launchd, mostrando el log en la terminal.
+- `pnpm bank-sync:schedule run-now --dry-run`: no lanza nada; muestra qué correría.
+- `launchctl kickstart -k gui/$(id -u)/cl.moneytor.bank-sync`: corre exactamente como launchd, sin terminal.
+
+### Lock
+
+`.bank-sync/run.lock` (creado de forma atómica) lo toman el wrapper y también `pnpm bank-sync …`
+manual, así que no se solapan. Un lock abandonado (PID muerto, más de 2 h o archivo corrupto) se
+libera solo. Una corrida manual con el lock tomado sale con código 23.
+
+### Mac dormido o apagado
+
+Dormido: launchd corre al despertar. Apagado: no corre. Opcional, para que el Mac despierte antes
+(paso manual, pide sudo; `pmset` admite **un solo** evento repetido de encendido):
+
+```bash
+sudo pmset repeat wakeorpoweron MTWRFSU 09:25:00   # activar
+sudo pmset repeat cancel                           # quitar
+```
+
+### Cambio de versión de Node
+
+El plist guarda la ruta absoluta de `node`. Si cambias de versión (nvm, fnm, volta), `status` avisa
+con «ATENCIÓN: node no existe…» y hay que volver a correr `install`.
+
+### Desinstalar
+
+`pnpm bank-sync:schedule uninstall [--forget-credentials]`. Quita el agente, el plist,
+`.bank-sync/schedule.json`, `state.json` y el lock. Se conservan `.bank-sync/logs/` y
+`.bank-sync/sessions/` (también las usan las corridas manuales) y, sin `--forget-credentials`, el
+Llavero. Al terminar imprime qué quedó.
+
+### Errores frecuentes
+
+- «Faltan credenciales en el Llavero»: corre `pnpm bank-sync:schedule install` en una terminal.
+- «No se pudo leer el Llavero (¿está bloqueado?)»: el Mac tenía el Llavero cerrado (sesión bloqueada); se reintenta en la próxima corrida.
+- «Hay otra corrida de bank-sync en curso»: espera a que termine; si no hay ninguna, borra `.bank-sync/run.lock`.
+- «launchctl bootstrap falló»: revisa que el repo no esté en una carpeta protegida y que `status` no muestre un servicio ya cargado.
 
 ## Agregar un proveedor
 
@@ -300,6 +462,9 @@ Los selectores y tiempos están en `providers/falabella/selectors.ts` (`overlay`
   `--headful`. Con `--headful` espera hasta 3 minutos a que lo completes en el navegador.
 - RUT o clave inválidos, o clave bloqueada: mensaje claro y **sin reintentos** (máximo 1 intento de
   login por corrida, para no bloquear la clave).
+- Con `--save-session`, Falabella intenta reutilizar la sesión guardada también en headless
+  (**NO VERIFICADO** con el sitio real): navega a la página de sesión iniciada y, si el banco la
+  reconoce, no ingresa la clave; si no, hace el login normal (1 intento).
 
 ### Cómo se leen los movimientos
 
