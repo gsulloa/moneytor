@@ -319,3 +319,71 @@ test("descripción que termina en número decimal con Cnt. = 1", () => {
     assert.equal(r.items[0].quantity, 1);
   }
 });
+
+test("ticket en catalán válido", () => {
+  for (const layout of LAYOUTS) {
+    const r = okParse(mercadonaRows({ lang: "ca", layout }));
+    assert.equal(r.totalMinor, 539);
+    assert.equal(r.paymentMethod, "card");
+    assert.equal(r.items.length, 3);
+    assert.equal(r.externalId, "0000-000-000000");
+    assert.equal(r.purchasedOn, "2026-01-02");
+  }
+});
+
+test("catalán: la cabecera de IVA con QUOTA se reconoce", () => {
+  const rows = mercadonaRows({ lang: "ca" });
+  assert.ok(rows.some((r) => r.text.startsWith("IVA BASE IMP. (€) QUOTA")));
+  okParse(rows);
+});
+
+test("catalán: EFECTIU ⇒ cash", () => {
+  const r = okParse(mercadonaRows({ lang: "ca", paymentLabel: "EFECTIU" }));
+  assert.equal(r.paymentMethod, "cash");
+});
+
+test("catalán: TARGETA BANCÀRIA ⇒ card y la fila Import: no es el pago", () => {
+  const r = okParse(mercadonaRows({ lang: "ca", paymentLabel: "TARGETA BANCÀRIA" }));
+  assert.equal(r.paymentMethod, "card");
+});
+
+test("catalán: columna Import por coordenadas", () => {
+  const r = okParse(
+    mercadonaRows({
+      ...single(
+        [{ qty: "1", desc: "AIGUA 1,20", amount: "1,20" }],
+        "1,20",
+        ["10", "1,09", "0,11", "1,20"],
+        "columns",
+      ),
+      lang: "ca",
+    }),
+  );
+  assert.equal(r.items[0].description, "AIGUA 1,20");
+});
+
+test("catalán: varias unidades con P. Unit", () => {
+  const r = okParse(
+    mercadonaRows({
+      ...single(
+        [{ qty: "2", desc: "IOGURT NATURAL", unit: "1,23", amount: "2,46" }],
+        "2,46",
+        ["10", "2,24", "0,22", "2,46"],
+        "columns",
+      ),
+      lang: "ca",
+    }),
+  );
+  assert.equal(r.items[0].quantity, 2);
+  assert.equal(r.items[0].unitPriceMinor, 123);
+});
+
+test("catalán: errores sin datos sensibles", () => {
+  const errors = errParse(mercadonaRows({ lang: "ca", omit: ["total"] }));
+  noSecrets(errors);
+});
+
+test("cabecera desconocida sigue fallando", () => {
+  const errors = errParse(mercadonaRows({ lang: "ca", omit: ["header"] }));
+  assert.ok(errors.join(" ").includes("Falta la cabecera de productos"));
+});

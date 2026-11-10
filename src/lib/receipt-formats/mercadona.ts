@@ -1,4 +1,5 @@
 // Parser del ticket digital de Mercadona (filas de texto del PDF). Puro y síncrono.
+// Acepta la plantilla en castellano y en catalán/valenciano (docs/receipts.md §2).
 // Lee NIF, dirección, teléfono, OP, tarjeta, AUT, AID y marca solo para ubicarse: nunca los devuelve.
 import { parseMoneyInput } from "../money.ts";
 import { normalizeDescription } from "../sync-engine/text.ts";
@@ -19,10 +20,12 @@ const EUR = String.raw`\s?€?`; // € pegado, separado o ausente
 const AMOUNT_RE = new RegExp(`^(${AMT})${EUR}$`);
 const DATE_RE = /^(\d{2})\/(\d{2})\/(\d{4}) (\d{2}):(\d{2})\s+OP:\s*(\d+)$/;
 const FACTURA_RE = /^FACTURA SIMPLIFICADA:\s*(\d{4})-(\d{3})-(\d+)$/;
-const PRODUCTS_HEADER_RE = /^Cnt\.\s+Descripción/;
+const PRODUCTS_HEADER_RE = /^Cnt\.\s+Descripci(?:ón|ó)(?:\s|$)/u;
 const TOTAL_START_RE = /^TOTAL \(€\)/;
 const TOTAL_RE = new RegExp(`^TOTAL \\(€\\)\\s+(${AMT})${EUR}$`);
-const PAYMENT_RE = new RegExp(`^([A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ. ]*?)\\s+(${AMT})${EUR}$`);
+const PAYMENT_RE = new RegExp(`^(\\p{Lu}[\\p{Lu}.· ]*?)\\s+(${AMT})${EUR}$`, "u");
+const CARD_LABELS = new Set(["TARJETA BANCARIA", "TARGETA BANCARIA"]);
+const CASH_LABELS = new Set(["EFECTIVO", "EFECTIU"]);
 const VAT_HEADER_RE = /^IVA\s+BASE IMP/;
 const VAT_ROW_RE = new RegExp(
   `^(\\d{1,2})%\\s+(${AMT})${EUR}\\s+(${AMT})${EUR}\\s+(${AMT})${EUR}$`,
@@ -82,7 +85,7 @@ function parseProducts(
   const cntX = headerCells.find((c) => c.text.startsWith("Cnt"))?.x;
   const descX = headerCells.find((c) => c.text.startsWith("Descrip"))?.x;
   const unitX = headerCells.find((c) => c.text.includes("Unit"))?.x;
-  const importeX = headerCells.find((c) => c.text.startsWith("Importe"))?.x;
+  const importeX = headerCells.find((c) => c.text.startsWith("Import"))?.x;
   const columns =
     cntX !== undefined && descX !== undefined && importeX !== undefined && cntX < descX;
   const numMinX = columns ? (descX + (unitX ?? importeX)) / 2 : 0;
@@ -264,7 +267,7 @@ function parse(rows: ReceiptRow[], today: string): ReceiptParseResult {
   const texts = rows.map((r) => cleanText(r.text));
 
   const h = texts.findIndex((t) => PRODUCTS_HEADER_RE.test(t));
-  if (h < 0) return fail(["Falta la cabecera de productos (Cnt. Descripción)."]);
+  if (h < 0) return fail(["Falta la cabecera de productos (Cnt. Descripción / Descripció)."]);
 
   const before = texts.slice(0, h);
   let dateMatch: RegExpExecArray | null = null;
@@ -302,7 +305,7 @@ function parse(rows: ReceiptRow[], today: string): ReceiptParseResult {
   if (!payMatch || paidMinor === null) return fail(["Bloque de pago no reconocido."]);
   const medio = normalizeDescription(payMatch[1]);
   const paymentMethod: ReceiptPaymentMethod =
-    medio === "TARJETA BANCARIA" ? "card" : medio === "EFECTIVO" ? "cash" : "other";
+    CARD_LABELS.has(medio) ? "card" : CASH_LABELS.has(medio) ? "cash" : "other";
 
   const rates = new Set<number>();
   let k = v + 1;

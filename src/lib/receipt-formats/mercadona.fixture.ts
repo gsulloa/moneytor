@@ -10,6 +10,7 @@ export type FixtureProductRow =
 
 export type FixtureOptions = {
   layout?: "columns" | "text";
+  lang?: "es" | "ca";
   products?: FixtureProductRow[];
   total?: string;
   paid?: string;
@@ -47,6 +48,29 @@ export const FIXTURE_SECRETS: string[] = [
   "MASTERCARD",
 ];
 
+const LABELS = {
+  es: {
+    phone: "TELÉFONO:",
+    desc: "Descripción",
+    importe: "Importe",
+    payment: "TARJETA BANCARIA",
+    vatHeader: "IVA BASE IMP. (€) CUOTA (€) TOTAL (€)",
+    cardLine: "TARJ. BANCARIA: **** **** **** 0000",
+    importLine: "Importe:",
+    footer: "SE ADMITEN DEVOLUCIONES CON TICKET",
+  },
+  ca: {
+    phone: "TELÈFON:",
+    desc: "Descripció",
+    importe: "Import",
+    payment: "TARGETA BANCÀRIA",
+    vatHeader: "IVA BASE IMP. (€) QUOTA (€) TOTAL (€)",
+    cardLine: "TARG BANCÀRIA: **** **** **** 0000",
+    importLine: "Import:",
+    footer: "S'ADMETEN DEVOLUCIONS AMB TIQUET",
+  },
+} as const;
+
 type Row = { cells: { x: number; text: string }[] };
 
 function single(text: string, x = 10): Row {
@@ -55,10 +79,11 @@ function single(text: string, x = 10): Row {
 
 export function mercadonaRows(opts: FixtureOptions = {}): ReceiptRow[] {
   const layout = opts.layout ?? "columns";
+  const L = LABELS[opts.lang ?? "es"];
   const products = opts.products ?? SAMPLE_PRODUCTS;
   const total = opts.total ?? "5,39";
   const paid = opts.paid ?? total;
-  const paymentLabel = opts.paymentLabel ?? "TARJETA BANCARIA";
+  const paymentLabel = opts.paymentLabel ?? L.payment;
   const vatRows = opts.vatRows ?? SAMPLE_VAT_ROWS;
   const vatTotal = opts.vatTotal ?? ["5,03", "0,36", "5,39"];
   const date = opts.date ?? "02/01/2026 18:30";
@@ -70,10 +95,10 @@ export function mercadonaRows(opts: FixtureOptions = {}): ReceiptRow[] {
   out.push(single("CALLE FALSA, 1"));
   out.push(single("46000 VALÈNCIA"));
   if (opts.phoneSplit) {
-    out.push(single("TELÉFONO:"));
+    out.push(single(L.phone));
     out.push(single("900000000"));
   } else {
-    out.push(single("TELÉFONO: 900000000"));
+    out.push(single(`${L.phone} 900000000`));
   }
   if (!omit.includes("date")) out.push(single(`${date} OP: 111111`));
   if (!omit.includes("factura")) out.push(single("FACTURA SIMPLIFICADA: 0000-000-000000"));
@@ -84,12 +109,12 @@ export function mercadonaRows(opts: FixtureOptions = {}): ReceiptRow[] {
         ? {
             cells: [
               { x: 10, text: "Cnt." },
-              { x: 40, text: "Descripción" },
+              { x: 40, text: L.desc },
               { x: 200, text: "P. Unit" },
-              { x: 260, text: "Importe" },
+              { x: 260, text: L.importe },
             ],
           }
-        : single("Cnt. Descripción P. Unit Importe"),
+        : single(`Cnt. ${L.desc} P. Unit ${L.importe}`),
     );
   }
 
@@ -119,16 +144,16 @@ export function mercadonaRows(opts: FixtureOptions = {}): ReceiptRow[] {
     out.push(single(`${paymentLabel} ${paid}`));
   }
   if (!omit.includes("vat")) {
-    out.push(single("IVA BASE IMP. (€) CUOTA (€) TOTAL (€)"));
+    out.push(single(L.vatHeader));
     for (const [rate, base, cuota, tot] of vatRows) {
       out.push(single(`${rate}% ${base} ${cuota} ${tot}`));
     }
     out.push(single(`TOTAL ${vatTotal[0]} ${vatTotal[1]} ${vatTotal[2]}`));
   }
-  out.push(single("TARJ. BANCARIA: **** **** **** 0000"));
+  out.push(single(L.cardLine));
   out.push(single("AUT: 222222 ARC: 00 AID: A0000000000000"));
-  out.push(single(`Importe: ${total} € MASTERCARD`));
-  out.push(single("SE ADMITEN DEVOLUCIONES CON TICKET"));
+  out.push(single(`${L.importLine} ${total} € MASTERCARD`));
+  out.push(single(L.footer));
 
   return out.map((r, i) => ({
     y: 800 - 12 * i,
