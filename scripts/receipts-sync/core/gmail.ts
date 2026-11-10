@@ -20,11 +20,11 @@ export type ReceiptAttachment = {
   bytes: Uint8Array;
 };
 export interface ReceiptSource {
-  listReceipts(q: {
-    merchant: ReceiptMerchantId;
-    since: string;
-    until: string;
-  }): Promise<{ attachments: ReceiptAttachment[]; messages: number; skipped: number }>;
+  /** Entrega los adjuntos de a uno: la fuente no acumula PDFs en memoria. */
+  listReceipts(
+    q: { merchant: ReceiptMerchantId; since: string; until: string },
+    onAttachment: (a: ReceiptAttachment) => Promise<void>,
+  ): Promise<{ messages: number; skipped: number }>;
 }
 
 /** Instante UTC (en segundos) de las 00:00 de `date` en la zona. */
@@ -166,7 +166,7 @@ export function createGmailSource(deps: {
   }
 
   return {
-    async listReceipts({ merchant, since, until }) {
+    async listReceipts({ merchant, since, until }, onAttachment) {
       const q = buildGmailQuery({ ...GMAIL_SEARCH[merchant], since, until });
       const ids: string[] = [];
       let pageToken: string | null = null;
@@ -186,7 +186,6 @@ export function createGmailSource(deps: {
       } while (pageToken);
 
       const nameRe = getReceiptFormat(merchant).attachmentNameRe;
-      const attachments: ReceiptAttachment[] = [];
       let skipped = 0;
       for (const id of ids) {
         const msg = await getJson(`${GMAIL_API}/messages/${encodeURIComponent(id)}?format=full`);
@@ -208,7 +207,8 @@ export function createGmailSource(deps: {
             skipped++;
             continue;
           }
-          attachments.push({
+          // De a un adjunto: se descarga, se procesa y se suelta (máx. 2 MB en memoria a la vez).
+          await onAttachment({
             sourceId: `gmail:${id}:${part.attachmentId ?? part.partId ?? "inline"}`,
             filename: part.filename,
             receivedAt,
@@ -217,7 +217,7 @@ export function createGmailSource(deps: {
         }
       }
       deps.log?.(`Correos encontrados: ${ids.length}`);
-      return { attachments, messages: ids.length, skipped };
+      return { messages: ids.length, skipped };
     },
   };
 }

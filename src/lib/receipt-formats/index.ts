@@ -14,6 +14,20 @@ export type {
 } from "./types.ts";
 export { groupTextItems } from "./rows.ts";
 export { productKey } from "./product-key.ts";
+export {
+  RECEIPT_LINK_ACCOUNT_TYPES,
+  RECEIPT_MATCH_WINDOW_DAYS,
+  RECEIPT_RELINK_LOOKBACK_DAYS,
+  isLinkCandidate,
+  linkCounts,
+  planReceiptLinks,
+} from "./match.ts";
+export type {
+  LinkCandidate,
+  LinkCounts,
+  LinkableReceipt,
+  ReceiptLinkDecision,
+} from "./match.ts";
 
 export const RECEIPT_FORMATS: Record<ReceiptMerchantId, ReceiptFormat> = { mercadona };
 

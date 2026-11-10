@@ -7,6 +7,7 @@ export type ReceiptOutcome =
 export type ReceiptAction = "create" | "skip:existing" | "skip:duplicado" | "review";
 export type PlanRow = {
   action: ReceiptAction;
+  externalId: string | null; // null en review
   date: string; // ISO
   storeCode: string | null;
   totalMinor: number | null;
@@ -35,6 +36,7 @@ export function planReceipts(
       counts.review++;
       rows.push({
         action: "review",
+        externalId: null,
         date: madridDate(o.receivedAt),
         storeCode: null,
         totalMinor: null,
@@ -59,6 +61,7 @@ export function planReceipts(
     seen.add(r.externalId);
     rows.push({
       action,
+      externalId: r.externalId,
       date: r.purchasedOn,
       storeCode: r.storeCode,
       totalMinor: r.totalMinor,
@@ -69,4 +72,21 @@ export function planReceipts(
   }
   rows.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)); // Array.sort es estable
   return { rows, counts };
+}
+
+/** Primera aparición de cada ticket parseado que no existe aún (misma regla que `create` en planReceipts). */
+export function receiptsToCreate(
+  outcomes: ReceiptOutcome[],
+  existing: ReadonlySet<string>,
+): ParsedReceipt[] {
+  const seen = new Set<string>();
+  const out: ParsedReceipt[] = [];
+  for (const o of outcomes) {
+    if (o.kind !== "parsed") continue;
+    const id = o.receipt.externalId;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    if (!existing.has(id)) out.push(o.receipt);
+  }
+  return out;
 }

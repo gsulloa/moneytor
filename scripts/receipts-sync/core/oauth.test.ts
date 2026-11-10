@@ -55,8 +55,12 @@ test("parseCallback", () => {
   assert.deepEqual(parseCallback("/?error=access_denied&state=s1", "s1"), {
     ok: false,
     error: "Google respondió: access_denied",
+    fatal: true,
   });
-  assert.equal(parseCallback("/?state=s1", "s1").ok, false);
+  const other = parseCallback("/?code=abc&state=otro", "s1");
+  assert.ok(!other.ok && other.fatal === false);
+  const noCode = parseCallback("/?state=s1", "s1");
+  assert.ok(!noCode.ok && noCode.fatal === false);
 });
 
 test("tokenError", () => {

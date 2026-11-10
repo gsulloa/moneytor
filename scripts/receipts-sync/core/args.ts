@@ -21,7 +21,7 @@ export const SINCE_OVERLAP_DAYS = 7;
 export type ReceiptsCli =
   | { kind: "help" }
   | { kind: "auth" }
-  | { kind: "run"; merchant: ReceiptMerchantId; email: string; since: string | null; until: string };
+  | { kind: "run"; merchant: ReceiptMerchantId; email: string; since: string | null; until: string; commit: boolean };
 
 function usage(msg: string): BankSyncError {
   return new BankSyncError("usage", msg);
@@ -51,9 +51,6 @@ export function parseCli(argv: string[], today: string): ReceiptsCli {
     throw usage(`Comando desconocido: ${command}. Usa auth o mercadona`);
   }
   const merchant = command as ReceiptMerchantId;
-  if (values.commit) {
-    throw usage("--commit aún no está disponible (llega con #74). Corre sin --commit.");
-  }
   if (values.email === undefined) throw usage("Falta --email (email de tu usuario de moneytor)");
   if (!z.email().safeParse(values.email).success) throw usage("--email no es un email válido");
   for (const name of ["since", "until"] as const) {
@@ -71,7 +68,7 @@ export function parseCli(argv: string[], today: string): ReceiptsCli {
       throw usage(`El rango supera ${MAX_RANGE_DAYS} días`);
     }
   }
-  return { kind: "run", merchant, email: values.email, since, until };
+  return { kind: "run", merchant, email: values.email, since, until, commit: values.commit === true };
 }
 
 export function resolveSince(input: {
@@ -100,17 +97,19 @@ export function buildHelp(): string {
     "      Autoriza Gmail (una vez) y guarda el refresh token en el Llavero de macOS.",
     "  pnpm receipts-sync mercadona --email <email> [--since AAAA-MM-DD] [--until AAAA-MM-DD]",
     "      Lee los tickets de Mercadona de Gmail y muestra qué se importaría.",
+    "  pnpm receipts-sync mercadona --email <email> --commit",
+    "      Guarda los tickets nuevos y los enlaza con sus movimientos (una transacción).",
     "  pnpm receipts-sync --help",
     "",
     "Opciones:",
     "  --email <email>     Email de tu usuario de moneytor (obligatorio en mercadona).",
     "  --since AAAA-MM-DD  Inicio del rango. Por defecto: último ticket - 7 días (o hoy - 30 días).",
     "  --until AAAA-MM-DD  Fin del rango (por defecto, hoy).",
-    "  --commit            (próximamente, #74) Escribir en la base de datos.",
+    "  --commit            Escribe en la base de datos (sin él, dry-run).",
     "  --help, -h          Muestra esta ayuda.",
     "",
     "Máximo 500 correos por corrida; acota el rango si hace falta.",
-    "Dry-run: no escribe en la base de datos.",
+    "Sin --commit no se escribe nada en la base de datos.",
     "",
   ].join("\n");
 }

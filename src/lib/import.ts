@@ -24,6 +24,19 @@ export const IMPORT_ACCEPT = ".xlsx,.xls,.csv";
 export const IMPORT_TOO_BIG_MESSAGE =
   "El archivo tiene demasiado texto para importarlo de una vez. Divídelo en partes más pequeñas.";
 
+/** Prefijo de `imports.file_name` de las corridas de `receipts-sync` (cuentan tickets, no movimientos). */
+export const RECEIPTS_SYNC_IMPORT_PREFIX = "receipts-sync:";
+
+export function isReceiptsImport(fileName: string): boolean {
+  return fileName.startsWith(RECEIPTS_SYNC_IMPORT_PREFIX);
+}
+
+/** "1 ticket" / "N tickets" para importaciones de tickets; "1 movimiento" / "N movimientos" si no. */
+export function importRowCountLabel(fileName: string, rowCount: number): string {
+  const [one, many] = isReceiptsImport(fileName) ? ["ticket", "tickets"] : ["movimiento", "movimientos"];
+  return rowCount === 1 ? `1 ${one}` : `${rowCount} ${many}`;
+}
+
 /** true si el cuerpo de la petición supera el límite de Server Actions (con margen). */
 export function isImportRequestTooBig(req: unknown): boolean {
   return new Blob([JSON.stringify(req)]).size > IMPORT_MAX_REQUEST_BYTES;

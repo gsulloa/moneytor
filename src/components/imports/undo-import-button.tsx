@@ -15,6 +15,7 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { isReceiptsImport } from "@/lib/import";
 
 export function UndoImportButton({
   importId,
@@ -46,9 +47,11 @@ export function UndoImportButton({
         <AlertDialogHeader>
           <AlertDialogTitle>¿Deshacer la importación?</AlertDialogTitle>
           <AlertDialogDescription>
-            Se eliminarán los {rowCount} movimientos importados desde «{fileName}» (incluidas ambas
-            partes de cada transferencia) y los saldos volverán a su valor anterior. Las categorías
-            creadas por la importación se mantienen.
+            {isReceiptsImport(fileName)
+              ? rowCount === 1
+                ? `Se eliminará 1 ticket importado desde «${fileName}» con todas sus líneas. Los movimientos enlazados no se modifican.`
+                : `Se eliminarán los ${rowCount} tickets importados desde «${fileName}» con todas sus líneas. Los movimientos enlazados no se modifican.`
+              : `Se eliminarán los ${rowCount} movimientos importados desde «${fileName}» (incluidas ambas partes de cada transferencia) y los saldos volverán a su valor anterior. Las categorías creadas por la importación se mantienen.`}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

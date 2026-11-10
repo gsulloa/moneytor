@@ -1,5 +1,6 @@
 import { UndoImportButton } from "@/components/imports/undo-import-button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { importRowCountLabel } from "@/lib/import";
 import { APP_TIME_ZONE } from "@/lib/periods";
 import type { RecentImport } from "@/server/imports";
 
@@ -26,7 +27,7 @@ export function RecentImports({ items }: { items: RecentImport[] }) {
                   <p className="truncate text-sm font-medium">{item.fileName}</p>
                   <p className="text-xs text-muted-foreground">
                     {dateFormat.format(new Date(item.createdAt))} ·{" "}
-                    {item.rowCount === 1 ? "1 movimiento" : `${item.rowCount} movimientos`}
+                    {importRowCountLabel(item.fileName, item.rowCount)}
                   </p>
                 </div>
                 <UndoImportButton
