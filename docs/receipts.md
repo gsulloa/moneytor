@@ -1,7 +1,7 @@
 # Tickets de compra (Mercadona desde Gmail)
 
-> **Estado:** diseño cerrado. Implementado: R1 schema (#77), R2 parser (#78) y R3 CLI en dry-run
-> (#73). Pendiente: R4–R6. Origen: issue #68. Lo marcado **POR VERIFICAR** depende de pasos del
+> **Estado:** diseño cerrado. Implementado: R1 schema (#77), R2 parser (#78), R3 CLI en dry-run
+> (#80) y R4 emparejamiento y `--commit` (#74). Pendiente: R5–R6. Origen: issue #68. Lo marcado **POR VERIFICAR** depende de pasos del
 > usuario ([sección 10](#10-por-verificar-requiere-al-usuario)).
 
 ## 1. Objetivo y flujo
@@ -262,9 +262,14 @@ export type ReceiptAttachment = {
   bytes: Uint8Array;       // en memoria; nunca a disco
 };
 export interface ReceiptSource {
-  listReceipts(q: { merchant: ReceiptMerchantId; since: string; until: string }): Promise<ReceiptAttachment[]>;
+  listReceipts(
+    q: { merchant: ReceiptMerchantId; since: string; until: string },
+    onAttachment: (a: ReceiptAttachment) => Promise<void>,
+  ): Promise<{ messages: number; skipped: number }>;
 }
 ```
+
+Los adjuntos se procesan de a uno: la fuente no acumula PDFs en memoria.
 
 v1 implementa `createGmailSource(token)`. Fuentes futuras (carpeta local, conector de Claude) se
 agregan sin tocar el parser.
@@ -345,7 +350,10 @@ Una tabla por ticket: fecha, tienda (`storeCode`), total, nº de líneas, acció
 | `review: N candidatos` | Varios; queda sin enlace. |
 | `efectivo` | Pagado en efectivo: no se busca movimiento. |
 
-Resumen final: creados, existentes, en revisión, enlazados, pendientes.
+Los totales se muestran como `12,34 €`. Los tickets anteriores (últimos 60 días) que siguen sin enlace
+y no aparecen entre los correos de la corrida van en una segunda tabla, «Tickets anteriores sin
+enlace». El resumen final suma una línea `Enlaces: N enlazados, N pendientes, N en revisión, N en
+efectivo.`
 
 ## 5. Modelo de datos
 
@@ -469,6 +477,17 @@ where t.user_id = $1
   and t.occurred_at between $3::date and $4::date
   and not exists (select 1 from receipts r where r.user_id = $1 and r.transaction_id = t.id)
 ```
+
+### Decisiones de implementación (R4)
+
+- `payment_method = 'other'` se busca igual que `card`; solo `cash` no busca.
+- Un ticket con un único candidato es `review` solo si ese movimiento es además el **único**
+  candidato de otro ticket; si es uno de varios candidatos de otro, el primero se enlaza.
+- Los reintentos (tickets del comercio sin enlace con `purchased_on` de los últimos 60 días) se
+  emparejan junto con los nuevos, en la misma llamada a `planReceiptLinks`.
+- `planReceiptLinks` revalida los filtros del SQL (moneda, tipo de cuenta, tipo, glosa, ventana,
+  monto, ya enlazado); la consulta ya excluye los enlazados.
+- El `update` de enlace exige además `a.type in ('bank', 'credit_card')` y `merchant`.
 
 ### Escritura (`--commit`, una transacción)
 
@@ -852,6 +871,7 @@ tipo **App de escritorio**; en «Público» publica la app (In production, sin p
 ```bash
 pnpm receipts-sync auth                                   # una vez: abre el navegador y guarda el refresh token en el Llavero
 pnpm receipts-sync mercadona --email <email>              # dry-run con el rango por defecto
+pnpm receipts-sync mercadona --email <email> --commit     # guarda los tickets nuevos y los enlaza
 pnpm receipts-sync mercadona --email <email> --since 2026-01-01 --until 2026-03-31
 ```
 
@@ -860,17 +880,24 @@ solo lectura. El token se guarda con `security -i` por stdin (nunca en argv) baj
 `moneytor.receipts-sync.gmail`. Sin `--since`, el rango parte 7 días antes del último ticket guardado
 (o 30 días atrás si no hay ninguno). Máximo 500 correos por corrida.
 
-**Salida:** una tabla `Fecha | Tienda | Total | Líneas | Acción` y un resumen. Acciones:
+**Salida:** una tabla `Fecha | Tienda | Total | Líneas | Acción | Enlace` y un resumen. Acciones:
 
 - `create`: ticket nuevo que `--commit` guardaría.
 - `skip:existing`: ya está en la base (mismo comercio y número de factura).
 - `skip:duplicado`: el mismo ticket llegó en dos correos.
 - `review: …`: el PDF no se pudo leer o el parser lo rechazó (motivo enmascarado).
 
-`--commit` llega con R4 (#74); por ahora la CLI nunca escribe en la base de datos.
+Columna `Enlace`: `link → <cuenta> <fecha>`, `pendiente`, `review: N candidatos`,
+`review: candidato compartido` o `efectivo`.
+
+`--commit` escribe todo en una transacción y, si crea tickets, agrega una fila
+`receipts-sync:mercadona <since>..<until>` en «Últimas importaciones» de `/movimientos/importar`.
+«Deshacer importación» borra esos tickets y sus líneas sin tocar movimientos. Una segunda corrida
+igual no escribe nada.
 
 **Códigos de salida:** 2 uso, 3 configuración, 4 usuario no encontrado, 10 autorización (ejecuta
-`pnpm receipts-sync auth`), 16 red, 23 otra corrida en curso (lock `.bank-sync/receipts-sync.lock`).
+`pnpm receipts-sync auth`), 16 red, 21 conflicto (otra corrida o una edición cambió los datos; vuelve a correr), 22 base de datos,
+23 otra corrida en curso (lock `.bank-sync/receipts-sync.lock`).
 
 **Revocar:** `security delete-generic-password -s moneytor.receipts-sync.gmail -a refresh_token` y
 quitar el acceso en <https://myaccount.google.com/permissions>.
