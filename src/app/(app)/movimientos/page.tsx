@@ -1,4 +1,4 @@
-import { FileUp, Inbox } from "lucide-react";
+import { FileUp, Inbox, ReceiptText } from "lucide-react";
 import Link from "next/link";
 import { Suspense } from "react";
 import { buttonVariants } from "@/components/ui/button";
@@ -15,7 +15,7 @@ export default function MovimientosPage({ searchParams }: PageProps<"/movimiento
           <h1 className="text-2xl font-semibold">Movimientos</h1>
           <p className="text-sm text-muted-foreground">Registra tus ingresos, gastos y transferencias.</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Link
             href="/movimientos/por-categorizar"
             className={buttonVariants({ variant: "outline", size: "sm" })}
@@ -27,6 +27,9 @@ export default function MovimientosPage({ searchParams }: PageProps<"/movimiento
             className={buttonVariants({ variant: "outline", size: "sm" })}
           >
             <FileUp aria-hidden="true" /> Importar
+          </Link>
+          <Link href="/tickets" className={buttonVariants({ variant: "outline", size: "sm" })}>
+            <ReceiptText aria-hidden="true" /> Tickets
           </Link>
         </div>
       </div>

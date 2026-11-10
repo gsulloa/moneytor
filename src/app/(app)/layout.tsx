@@ -18,7 +18,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       <div className="flex flex-1">
         <aside className="hidden w-60 shrink-0 border-r md:block">
           <nav aria-label="Principal" className="sticky top-14 p-3">
-            <NavLinks variant="sidebar" />
+            <Suspense fallback={null}>
+              <NavLinks variant="sidebar" />
+            </Suspense>
           </nav>
         </aside>
         <main className="flex-1 px-4 py-6 pb-24 md:px-8 md:pb-6">{children}</main>
@@ -27,7 +29,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         aria-label="Principal"
         className="fixed inset-x-0 bottom-0 z-30 border-t bg-background pb-[env(safe-area-inset-bottom)] md:hidden"
       >
-        <NavLinks variant="bottom" />
+        <Suspense fallback={null}>
+          <NavLinks variant="bottom" />
+        </Suspense>
       </nav>
     </div>
   );

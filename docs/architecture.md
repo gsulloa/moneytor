@@ -94,13 +94,15 @@ Consultas por carga de pantalla (todas filtradas por `user_id`, agregadas en SQL
 |---|---|---|
 | Shell, login, navegación | 0 | Prerender estático (`cacheComponents`), sale de la CDN. |
 | Sesión (`requireUser`) | 0 (≈1 llamada a Neon Auth cada ~5 min) | El proxy valida la cookie JWT localmente; la re-emisión periódica consulta `neon_auth` en la misma base, así que también cuenta como actividad de cómputo. |
-| `/dashboard` | 4 | Saldos, resumen del periodo, presupuestos y últimos 5 movimientos. Q2 = `db.batch` con 3 sentencias (resumen del periodo, categorías activas y conteo de pendientes por categorizar; una sola petición HTTP); +1 solo la primera vez si hay que sembrar categorías. |
+| `/dashboard` | 4 | Saldos, resumen del periodo, presupuestos y últimos 5 movimientos. Q2 = `db.batch` con 3 sentencias (resumen del periodo, categorías activas y conteo de pendientes por categorizar; una sola petición HTTP); +1 solo la primera vez si hay que sembrar categorías. Los últimos movimientos incluyen el `receiptId` en la misma consulta. |
 | `/cuentas` | 1 | `listAccountsQuery` (saldo calculado en SQL). |
-| `/movimientos` (incluye transferencias) | 3 | Cuentas, categorías y página de 50 por cursor. |
+| `/movimientos` (incluye transferencias) | 3 | Cuentas, categorías y página de 50 por cursor; la página incluye `left join receipts` para el icono del ticket (sin consulta extra). |
 | `/movimientos/importar` | 3 | Cuentas, categorías y últimas 10 importaciones. Confirmar una importación: 4 (cuentas, categorías, duplicados, una sentencia de inserción en bloque). Exportación de banco: vista previa 5 (en paralelo: cuentas+enlace, categorías, historial agregado, `external_id` existentes, ventana ±3 días); confirmar 5 + 1 sentencia. |
 | `/movimientos/por-categorizar` | 4 | En paralelo: categorías, página de 50 por cursor, agregado de pendientes (conteo y grupos por `(type, note)`) e historial agregado. |
 | `/categorias` | 1 (3 la primera vez: select, seed y select) | `listCategories`. |
 | `/presupuestos` | 2 | Categorías y presupuestos con progreso en una sola consulta. |
+| `/tickets` | 1 | Listado de 50 tickets por cursor `(purchased_on, id)` con conteo de líneas y unidades agregado en SQL. (R6 agrega el resumen mensual y el presupuesto: 3 en paralelo.) |
+| `/tickets/[id]` | 1 | Cabecera, movimiento y cuenta enlazados y líneas en una consulta (`json_agg`). |
 | Mutación (Server Action) | 1–2 (+ diagnóstico solo si falla) + las consultas de la página re-renderizada por `revalidatePath` | Movimiento o transferencia: lectura de moneda + sentencia única. Categorizar o deshacer: 1 sentencia. |
 | `pnpm bank-sync` (local) | ~8 por corrida (+1 transacción con `--commit`) | Despierta Neon una vez; uso manual y esporádico, no pasa por Vercel. |
 

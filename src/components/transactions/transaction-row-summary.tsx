@@ -1,6 +1,8 @@
-import { ArrowLeftRight, CircleEllipsis } from "lucide-react";
+import { ArrowLeftRight, CircleEllipsis, ReceiptText } from "lucide-react";
+import Link from "next/link";
 import { CategoryIcon } from "@/components/categories/category-icon";
 import { Badge } from "@/components/ui/badge";
+import { buttonVariants } from "@/components/ui/button";
 import { formatMoney } from "@/lib/money";
 import { sourceLabel } from "@/lib/transaction-source";
 import {
@@ -65,6 +67,16 @@ export function TransactionRowSummary({ transaction: t }: { transaction: Transac
           {t.note ? ` · ${t.note}` : ""}
         </p>
       </div>
+      {t.receiptId ? (
+        <Link
+          href={`/tickets/${t.receiptId}`}
+          aria-label="Ver ticket"
+          title="Ver ticket"
+          className={buttonVariants({ variant: "ghost", size: "icon-sm" })}
+        >
+          <ReceiptText aria-hidden="true" />
+        </Link>
+      ) : null}
       <span className={`font-semibold whitespace-nowrap tabular-nums ${amount.className}`}>
         {amount.text}
       </span>
