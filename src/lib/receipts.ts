@@ -1,5 +1,13 @@
 import { z } from "zod";
-import { decodeCursor, encodeCursor, formatTransactionDate } from "./transactions";
+import type { BudgetListItem } from "./budgets";
+import { customRange, monthsBackStart, type PeriodRange } from "./periods";
+import { PRODUCT_KEY_MAX } from "./receipt-formats/product-key";
+import {
+  decodeCursor,
+  encodeCursor,
+  formatTransactionDate,
+  isoDateSchema,
+} from "./transactions";
 
 export const RECEIPTS_PAGE_SIZE = 50;
 
@@ -105,4 +113,161 @@ export function formatWeightKg(weightG: number): string {
 
 export function pluralize(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
+}
+
+// --- R6: análisis (docs/receipts.md §7.2, §7.4, §7.5) ---
+
+export const RECEIPT_SUMMARY_MONTHS = 12;
+export const PRODUCT_RANKING_LIMIT = 50;
+export const PRODUCT_PRICE_POINTS_LIMIT = 100;
+export const PRODUCT_ORDERS = ["gasto", "frecuencia"] as const;
+export type ProductOrder = (typeof PRODUCT_ORDERS)[number];
+
+export type ReceiptMonthRow = {
+  month: string; // "YYYY-MM"
+  currency: string;
+  spentMinor: number;
+  visits: number;
+  avgTicketMinor: number;
+  maxSpentMinor: number; // máximo mensual de la moneda (de SQL), para escalar barras
+};
+
+export type ProductRankingRow = {
+  productKey: string;
+  description: string;
+  currency: string;
+  spentMinor: number;
+  visits: number;
+  units: number;
+  weightG: number | null;
+};
+
+export type ProductPricePoint = {
+  purchasedOn: string;
+  receiptId: string;
+  currency: string;
+  description: string;
+  quantity: number;
+  weightG: number | null;
+  priceMinor: number;
+  perKg: boolean;
+  totalMinor: number;
+};
+
+export type ProductMonthRow = {
+  month: string;
+  currency: string;
+  spentMinor: number;
+  units: number;
+  maxSpentMinor: number;
+};
+
+export type ProductHistory = {
+  points: ProductPricePoint[]; // ascendente por fecha (purchased_on, receipt_id)
+  perKgCount: number; // de SQL, sobre los ≤100 puntos
+  pointCount: number; // de SQL
+  months: ProductMonthRow[]; // desc por mes
+};
+
+export const productKeySchema = z
+  .string()
+  .min(1)
+  .max(PRODUCT_KEY_MAX)
+  .regex(/^[A-Z0-9 ]+$/);
+
+/** Decodifica (try/catch) y valida. null si no es una clave válida. */
+export function parseProductKeyParam(raw: string): string | null {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+  const r = productKeySchema.safeParse(decoded);
+  return r.success ? r.data : null;
+}
+
+const productsParamsSchema = z.object({
+  orden: z.enum(PRODUCT_ORDERS).catch("gasto"),
+  desde: isoDateSchema.optional().catch(undefined),
+  hasta: isoDateSchema.optional().catch(undefined),
+});
+
+export type ProductsParams = {
+  orden: ProductOrder;
+  range: PeriodRange;
+  isDefaultRange: boolean;
+};
+
+function first(v: string | string[] | undefined): string | undefined {
+  return Array.isArray(v) ? v[0] : v;
+}
+
+export function parseProductsSearchParams(
+  raw: Record<string, string | string[] | undefined>,
+  today: string,
+): ProductsParams {
+  const parsed = productsParamsSchema.parse({
+    orden: first(raw.orden),
+    desde: first(raw.desde),
+    hasta: first(raw.hasta),
+  });
+  const custom = parsed.desde && parsed.hasta ? customRange(parsed.desde, parsed.hasta) : null;
+  if (custom) return { orden: parsed.orden, range: custom, isDefaultRange: false };
+  return {
+    orden: parsed.orden,
+    range: { start: monthsBackStart(today, RECEIPT_SUMMARY_MONTHS), end: today },
+    isDefaultRange: true,
+  };
+}
+
+export function productHref(key: string): string {
+  return `/tickets/productos/${encodeURIComponent(key)}`;
+}
+
+export function productsHref(p: { orden: ProductOrder; range?: PeriodRange | null }): string {
+  const qs = new URLSearchParams();
+  if (p.orden !== "gasto") qs.set("orden", p.orden);
+  if (p.range) {
+    qs.set("desde", p.range.start);
+    qs.set("hasta", p.range.end);
+  }
+  const s = qs.toString();
+  return s ? `/tickets/productos?${s}` : "/tickets/productos";
+}
+
+const MONTH_LABEL_FORMAT = new Intl.DateTimeFormat("es-CL", {
+  month: "short",
+  year: "numeric",
+  timeZone: "UTC",
+});
+
+/** "2026-11" → "nov 2026" */
+export function formatMonthLabel(month: string): string {
+  const [y, m] = month.split("-").map(Number);
+  return MONTH_LABEL_FORMAT.format(new Date(Date.UTC(y, m - 1, 1)));
+}
+
+/** Lookup (no agrega): para cada clave de mes, la fila de esa moneda o null. */
+export function monthBarSlots<T extends { month: string; currency: string }>(
+  keys: string[],
+  rows: T[],
+  currency: string,
+): { month: string; row: T | null }[] {
+  return keys.map((month) => ({
+    month,
+    row: rows.find((r) => r.month === month && r.currency === currency) ?? null,
+  }));
+}
+
+/** Presupuesto mensual «Comida» en EUR (a lo sumo uno por los índices únicos). */
+export function findFoodBudget(budgets: BudgetListItem[]): BudgetListItem | null {
+  return (
+    budgets.find(
+      (b) =>
+        b.categoryName.toLowerCase() === "comida" &&
+        b.period === "monthly" &&
+        b.currency === "EUR",
+    ) ?? null
+  );
 }

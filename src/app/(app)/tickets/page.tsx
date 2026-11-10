@@ -1,3 +1,4 @@
+import { ShoppingBasket } from "lucide-react";
 import Link from "next/link";
 import { Suspense } from "react";
 import { ReceiptsSection } from "@/components/receipts/receipts-section";
@@ -14,9 +15,15 @@ export default function TicketsPage({ searchParams }: PageProps<"/tickets">) {
           <h1 className="text-2xl font-semibold">Tickets</h1>
           <p className="text-sm text-muted-foreground">Tickets de compra importados y su detalle.</p>
         </div>
-        <Link href="/movimientos" className={buttonVariants({ variant: "ghost", size: "sm" })}>
-          ← Movimientos
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          <Link href="/tickets/productos" className={buttonVariants({ variant: "outline", size: "sm" })}>
+            <ShoppingBasket aria-hidden="true" />
+            Productos
+          </Link>
+          <Link href="/movimientos" className={buttonVariants({ variant: "ghost", size: "sm" })}>
+            ← Movimientos
+          </Link>
+        </div>
       </div>
       <Suspense fallback={<ReceiptsSkeleton />}>
         <ReceiptsSection searchParams={searchParams} />
