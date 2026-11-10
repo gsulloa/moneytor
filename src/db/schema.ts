@@ -12,6 +12,7 @@ import {
   pgEnum,
   pgTable,
   text,
+  time,
   timestamp,
   uniqueIndex,
   uuid,
@@ -48,6 +49,11 @@ export const transactionType = pgEnum("transaction_type", [
 ]);
 export const transferDirection = pgEnum("transfer_direction", ["out", "in"]);
 export const budgetPeriod = pgEnum("budget_period", ["weekly", "monthly"]);
+export const receiptPaymentMethod = pgEnum("receipt_payment_method", [
+  "card",
+  "cash",
+  "other",
+]);
 
 export const accounts = pgTable(
   "accounts",
@@ -205,6 +211,81 @@ export const budgets = pgTable(
   ],
 );
 
+// Ticket de compra importado por `receipts-sync` (docs/receipts.md). Deshacer la importación lo borra en cascada.
+export const receipts = pgTable(
+  "receipts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: userId(),
+    merchant: text("merchant").notNull(),
+    externalId: text("external_id").notNull(),
+    storeCode: text("store_code").notNull(),
+    purchasedOn: date("purchased_on", { mode: "string" }).notNull(),
+    purchasedTime: time("purchased_time"),
+    totalMinor: bigint("total_minor", { mode: "number" }).notNull(),
+    currency: char("currency", { length: 3 }).notNull(),
+    paymentMethod: receiptPaymentMethod("payment_method").notNull(),
+    transactionId: uuid("transaction_id").references(() => transactions.id, {
+      onDelete: "set null",
+    }),
+    importId: uuid("import_id").references(() => imports.id, {
+      onDelete: "cascade",
+    }),
+    ...timestamps,
+  },
+  (t) => [
+    check("receipts_total_minor_positive", sql`${t.totalMinor} > 0`),
+    check("receipts_currency_iso4217", sql`${t.currency} ~ '^[A-Z]{3}$'`),
+    check("receipts_merchant_format", sql`${t.merchant} ~ '^[a-z0-9-]{2,30}$'`),
+    // Idempotencia de `receipts-sync`.
+    uniqueIndex("receipts_user_merchant_external_id_uq").on(
+      t.userId,
+      t.merchant,
+      t.externalId,
+    ),
+    // Un movimiento tiene a lo sumo un ticket; también sirve al join desde `/movimientos`.
+    uniqueIndex("receipts_transaction_id_uq")
+      .on(t.transactionId)
+      .where(sql`${t.transactionId} is not null`),
+    index("receipts_user_purchased_on_idx").on(t.userId, t.purchasedOn),
+    // Mismo patrón que `transactions_import_id_idx`.
+    index("receipts_import_id_idx")
+      .on(t.importId)
+      .where(sql`${t.importId} is not null`),
+  ],
+);
+
+export const receiptItems = pgTable(
+  "receipt_items",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    // Redundante con el ticket a propósito, para que toda query filtre por `user_id`.
+    userId: userId(),
+    receiptId: uuid("receipt_id")
+      .notNull()
+      .references(() => receipts.id, { onDelete: "cascade" }),
+    lineNo: integer("line_no").notNull(),
+    description: text("description").notNull(),
+    productKey: text("product_key").notNull(),
+    quantity: integer("quantity").notNull(),
+    weightG: integer("weight_g"),
+    unitPriceMinor: bigint("unit_price_minor", { mode: "number" }),
+    totalMinor: bigint("total_minor", { mode: "number" }).notNull(),
+    vatRateBp: integer("vat_rate_bp"),
+  },
+  (t) => [
+    check("receipt_items_line_no_positive", sql`${t.lineNo} > 0`),
+    check("receipt_items_quantity_positive", sql`${t.quantity} > 0`),
+    check(
+      "receipt_items_weight_g_positive",
+      sql`${t.weightG} is null or ${t.weightG} > 0`,
+    ),
+    check("receipt_items_total_minor_positive", sql`${t.totalMinor} > 0`),
+    uniqueIndex("receipt_items_receipt_line_uq").on(t.receiptId, t.lineNo),
+    index("receipt_items_user_product_key_idx").on(t.userId, t.productKey),
+  ],
+);
+
 export type Account = typeof accounts.$inferSelect;
 export type NewAccount = typeof accounts.$inferInsert;
 export type Category = typeof categories.$inferSelect;
@@ -215,6 +296,10 @@ export type AccountLink = typeof accountLinks.$inferSelect;
 export type ImportRecord = typeof imports.$inferSelect;
 export type Budget = typeof budgets.$inferSelect;
 export type NewBudget = typeof budgets.$inferInsert;
+export type Receipt = typeof receipts.$inferSelect;
+export type NewReceipt = typeof receipts.$inferInsert;
+export type ReceiptItem = typeof receiptItems.$inferSelect;
+export type NewReceiptItem = typeof receiptItems.$inferInsert;
 export type AccountType = (typeof accountType.enumValues)[number];
 export type CategoryKind = (typeof categoryKind.enumValues)[number];
 export type TransactionType = (typeof transactionType.enumValues)[number];

@@ -120,7 +120,7 @@ El schema real está en `src/db/schema.ts` (migraciones en `drizzle/`). Cada cue
 - Montos `bigint` en unidades menores (`number` en TS, por lo tanto `sum()` debe castearse).
 - Fechas `date` como `"YYYY-MM-DD"`.
 - `currency char(3)` con check `^[A-Z]{3}$`.
-- Enums Postgres: `account_type`, `category_kind`, `transaction_type`, `transfer_direction`, `budget_period`.
+- Enums Postgres: `account_type`, `category_kind`, `transaction_type`, `transfer_direction`, `budget_period`, `receipt_payment_method`.
 
 ### `accounts`
 `id`, `user_id`, `name`, `type` (`bank` | `credit_card` | `cash` | `wallet` | `other`), `currency` (ISO-4217, check `^[A-Z]{3}$`), `initial_balance_minor` (bigint, default 0, puede ser negativo), `archived_at`, `created_at`, `updated_at`.
@@ -150,12 +150,18 @@ Una transferencia son dos filas `transfer` con el mismo `transfer_group_id`: la 
 ### `budgets`
 `id`, `user_id`, `category_id` (`on delete no action`), `period` (`weekly` | `monthly`), `amount_minor` (bigint, check > 0), `currency` (check `^[A-Z]{3}$`), `starts_on`, `created_at`, `updated_at`. El progreso se calcula al leer. Índice único `budgets_user_category_period_currency_uq` sobre `(user_id, category_id, period, currency)` (migración `0002`): se permite semanal y mensual para la misma categoría, o la misma categoría en dos monedas. Los presupuestos se **borran** (sin archivado; nada los referencia). `starts_on` es `min(hoy, inicio del periodo visto)` (`budgetStartsOn` en `src/lib/periods.ts`): al crear mirando un periodo pasado (`?fecha=`), el presupuesto empieza en ese periodo (lunes o día 1 según su tipo) y aparece en esa vista y en las siguientes; mirando hoy o el futuro, empieza hoy. Aparece en todo periodo cuyo fin sea `>= starts_on`, y el primer periodo cuenta completo.
 
+### `receipts`
+`id`, `user_id`, `merchant` (check `^[a-z0-9-]{2,30}$`), `external_id` (FACTURA SIMPLIFICADA), `store_code`, `purchased_on` (date), `purchased_time` (time, nullable, hora local), `total_minor` (bigint, check > 0), `currency` (check `^[A-Z]{3}$`), `payment_method` (enum `receipt_payment_method`: `card` | `cash` | `other`), `transaction_id` (nullable, FK a `transactions`, `on delete set null`), `import_id` (nullable, FK a `imports`, `on delete cascade`), `created_at`, `updated_at`. Índices: único `receipts_user_merchant_external_id_uq` `(user_id, merchant, external_id)` (idempotencia), único parcial `receipts_transaction_id_uq` `(transaction_id) where transaction_id is not null` (un ticket por movimiento), `(user_id, purchased_on)` y parcial `(import_id) where import_id is not null`. Migración `0007`. Ver [`docs/receipts.md`](receipts.md#5-modelo-de-datos).
+
+### `receipt_items`
+`id`, `user_id` (redundante a propósito), `receipt_id` (FK a `receipts`, `on delete cascade`), `line_no` (check > 0), `description`, `product_key`, `quantity` (check > 0), `weight_g` (nullable, check > 0), `unit_price_minor` (bigint, nullable), `total_minor` (bigint, check > 0), `vat_rate_bp` (nullable, puntos básicos). Índices: único `(receipt_id, line_no)` y `(user_id, product_key)`. Borrar un `imports` borra sus tickets y líneas; borrar el movimiento deja `transaction_id = null`.
+
 ### Reglas
 - El saldo se calcula, no se guarda: `initial_balance_minor + Σ movimientos`.
 - Los totales de ingresos/gastos (resúmenes, presupuestos, dashboard) filtran `type in ('income','expense')`; las transferencias solo afectan saldos.
 - Toda tabla lleva `user_id` y toda consulta filtra por el `userId` de la sesión.
 - Cuentas y categorías se archivan con `archived_at`; una categoría sin uso se puede eliminar.
-- Índices: en `transactions` `(user_id, occurred_at)`, `(user_id, account_id)` y el único `(transfer_group_id, transfer_direction)` (a lo sumo una salida y una entrada por grupo; la columna líder sirve para buscar el par); en `categories` el único `(user_id, kind, lower(name))`; en `budgets` el único `(user_id, category_id, period, currency)`; en `transactions` también el único parcial `(user_id, account_id, external_id) where external_id is not null`; en `account_links` el único `(user_id, provider, external_ref)`; en `transactions` también el parcial `(converted_by_import_id) where converted_by_import_id is not null`.
+- Índices: en `transactions` `(user_id, occurred_at)`, `(user_id, account_id)` y el único `(transfer_group_id, transfer_direction)` (a lo sumo una salida y una entrada por grupo; la columna líder sirve para buscar el par); en `categories` el único `(user_id, kind, lower(name))`; en `budgets` el único `(user_id, category_id, period, currency)`; en `transactions` también el único parcial `(user_id, account_id, external_id) where external_id is not null`; en `account_links` el único `(user_id, provider, external_ref)`; en `transactions` también el parcial `(converted_by_import_id) where converted_by_import_id is not null`; en `receipts` el único `(user_id, merchant, external_id)`, el único parcial `(transaction_id) where transaction_id is not null`, `(user_id, purchased_on)` y el parcial `(import_id) where import_id is not null`; en `receipt_items` el único `(receipt_id, line_no)` y `(user_id, product_key)`.
 - La tabla `neon_auth.user` se declara en `src/db/neon-auth.ts`, fuera del schema que lee drizzle-kit, para que las migraciones no la creen. `db:migrate` requiere Neon Auth habilitado en la rama.
 
 ## Montos y monedas
@@ -236,4 +242,4 @@ Pantalla `/movimientos/por-categorizar` (y filtro «Sin categoría» en `/movimi
 
 Importación del detalle de los tickets digitales de Mercadona desde Gmail con una CLI local
 (`receipts-sync`), tablas `receipts` y `receipt_items` y pantallas de análisis en `/tickets`.
-**Todavía no implementado**: diseño, decisiones y plan de PRs en [`docs/receipts.md`](receipts.md).
+**Implementado solo el schema** (`receipts`, `receipt_items`, migración `0007`); la CLI y las pantallas están pendientes. Diseño, decisiones y plan de PRs en [`docs/receipts.md`](receipts.md).
