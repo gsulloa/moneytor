@@ -34,7 +34,8 @@ const WEIGHT_RE = new RegExp(
   `^(\\d+),(\\d{3})\\s*kg\\s+(${AMT})\\s*€\\/kg\\s+(${AMT})${EUR}$`,
   "i",
 );
-const NEGATIVE_AMOUNT_RE = /-\s?\d+,\d{2}/;
+// Importe negativo como token propio ("-0,30", "- 0,30"); no un guion dentro de una palabra ("2-0,50").
+const NEGATIVE_AMOUNT_RE = new RegExp(`(?:^|\\s)-\\s?${AMT}(?:${EUR})?(?=\\s|$)`);
 const ATTACHMENT_NAME_RE = /^\d{8} Mercadona \d{1,4}(?:\.\d{3})*,\d{2} ?€\.pdf$/i;
 const BANK_NOTE_RE = /MERCADONA/;
 
@@ -168,6 +169,12 @@ function parseProducts(
         desc = m[2];
         unit = m[3] ?? null;
         importe = m[4];
+        // Con Cnt. = 1 el ticket no trae P. Unit (§2): un número distinto del importe es parte de la descripción
+        // ("1 FANTA 0,33 1,20"). Si es igual al importe se mantiene como P. Unit.
+        if (unit !== null && m[1] === "1" && unit !== importe) {
+          desc = `${desc} ${unit}`;
+          unit = null;
+        }
       }
     }
 
