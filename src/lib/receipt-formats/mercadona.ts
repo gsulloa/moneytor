@@ -1,5 +1,5 @@
 // Parser del ticket digital de Mercadona (filas de texto del PDF). Puro y síncrono.
-// Acepta la plantilla en castellano y en catalán/valenciano (docs/receipts.md §2).
+// Acepta la plantilla en castellano y en catalán/valenciano, con o sin columna `Cnt.` (docs/receipts.md §2).
 // Lee NIF, dirección, teléfono, OP, tarjeta, AUT, AID y marca solo para ubicarse: nunca los devuelve.
 import { parseMoneyInput } from "../money.ts";
 import { normalizeDescription } from "../sync-engine/text.ts";
@@ -15,12 +15,14 @@ import type {
 } from "./types.ts";
 
 const MAX_ERRORS = 5;
+const QTY_X_TOLERANCE = 2; // px; misma tolerancia que las filas
 const AMT = String.raw`\d{1,3}(?:\.\d{3})*,\d{2}`; // importe es-ES
 const EUR = String.raw`\s?€?`; // € pegado, separado o ausente
 const AMOUNT_RE = new RegExp(`^(${AMT})${EUR}$`);
 const DATE_RE = /^(\d{2})\/(\d{2})\/(\d{4}) (\d{2}):(\d{2})\s+OP:\s*(\d+)$/;
 const FACTURA_RE = /^FACTURA SIMPLIFICADA:\s*(\d{4})-(\d{3})-(\d+)$/;
-const PRODUCTS_HEADER_RE = /^Cnt\.\s+Descripci(?:ón|ó)(?:\s|$)/u;
+// Cnt. es opcional: hay una variante sin esa columna (#85).
+const PRODUCTS_HEADER_RE = /^(?:Cnt\.\s+)?Descripci(?:ón|ó)(?:\s|$)/u;
 const TOTAL_START_RE = /^TOTAL \(€\)/;
 const TOTAL_RE = new RegExp(`^TOTAL \\(€\\)\\s+(${AMT})${EUR}$`);
 const PAYMENT_RE = new RegExp(`^(\\p{Lu}[\\p{Lu}.· ]*?)\\s+(${AMT})${EUR}$`, "u");
@@ -73,6 +75,16 @@ type DraftItem = {
   weightG: number | null;
 };
 
+function minQtyCellX(rows: { x: number; text: string }[][]): number | undefined {
+  let min: number | undefined;
+  for (const cells of rows) {
+    if (cells.length >= 2 && /^\d+$/.test(cells[0].text)) {
+      if (min === undefined || cells[0].x < min) min = cells[0].x;
+    }
+  }
+  return min;
+}
+
 function parseProducts(
   productRows: ReceiptRow[],
   header: ReceiptRow,
@@ -86,9 +98,17 @@ function parseProducts(
   const descX = headerCells.find((c) => c.text.startsWith("Descrip"))?.x;
   const unitX = headerCells.find((c) => c.text.includes("Unit"))?.x;
   const importeX = headerCells.find((c) => c.text.startsWith("Import"))?.x;
+  const rowCells = productRows.map((r) => r.cells.map((c) => ({ x: c.x, text: cleanText(c.text) })));
+  const hasCnt = cntX !== undefined && descX !== undefined && cntX < descX;
+  // Sin Cnt.: la x de la cantidad sale de las filas (mínima x de una primera celda entera).
+  const qtyX = hasCnt ? undefined : minQtyCellX(rowCells);
   const columns =
-    cntX !== undefined && descX !== undefined && importeX !== undefined && cntX < descX;
-  const numMinX = columns ? (descX + (unitX ?? importeX)) / 2 : 0;
+    descX !== undefined && importeX !== undefined && (hasCnt || qtyX !== undefined);
+  const descXv = descX ?? 0;
+  const numMinX = columns ? (descXv + (unitX ?? importeX ?? 0)) / 2 : 0;
+  const isQtyCell = (c: { x: number; text: string }): boolean =>
+    /^\d+$/.test(c.text) &&
+    (hasCnt ? c.x < descXv : qtyX !== undefined && c.x <= qtyX + QTY_X_TOLERANCE);
 
   for (let i = 0; i < productRows.length; i++) {
     const n = i + 1;
@@ -140,8 +160,8 @@ function parseProducts(
     let pendingBulk = false;
 
     if (columns) {
-      const cells = productRows[i].cells.map((c) => ({ x: c.x, text: cleanText(c.text) }));
-      if (cells.length > 0 && /^\d+$/.test(cells[0].text) && cells[0].x < descX) {
+      const cells = rowCells[i];
+      if (cells.length > 1 && isQtyCell(cells[0])) {
         const nums: string[] = [];
         let end = cells.length;
         while (end > 1 && nums.length < 2) {
@@ -267,7 +287,7 @@ function parse(rows: ReceiptRow[], today: string): ReceiptParseResult {
   const texts = rows.map((r) => cleanText(r.text));
 
   const h = texts.findIndex((t) => PRODUCTS_HEADER_RE.test(t));
-  if (h < 0) return fail(["Falta la cabecera de productos (Cnt. Descripción / Descripció)."]);
+  if (h < 0) return fail(["Falta la cabecera de productos (Descripción / Descripció)."]);
 
   const before = texts.slice(0, h);
   let dateMatch: RegExpExecArray | null = null;

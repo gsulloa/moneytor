@@ -72,6 +72,8 @@ SE ADMITEN DEVOLUCIONES CON TICKET
 ```
 
 - Con `Cnt. = 1` la columna `P. Unit` va vacía.
+- Hay una variante de la plantilla sin `Cnt.` en la cabecera (`Descripción P. Unit Importe`); la cantidad
+  sigue en la primera columna de cada línea (#85).
 - **POR VERIFICAR** (faltan muestras): varias unidades (se espera `P. Unit` relleno), productos a
   granel (se espera una sublínea `0,532 kg   2,99 €/kg   1,59`), descuentos, devoluciones, bolsas,
   envases, otros medios de pago (`EFECTIVO`, vales).
@@ -84,7 +86,7 @@ fecha no cambian. El parser acepta ambas plantillas:
 | Fila | Castellano | Catalán |
 |---|---|---|
 | Teléfono | `TELÉFONO:` | `TELÈFON:` |
-| Cabecera de productos | `Cnt. Descripción P. Unit Importe` | `Cnt. Descripció P. Unit Import` |
+| Cabecera de productos | `[Cnt.] Descripción P. Unit Importe` | `[Cnt.] Descripció P. Unit Import` (`Cnt.` opcional) |
 | Pago con tarjeta | `TARJETA BANCARIA 9,99` | `TARGETA BANCÀRIA 9,99` |
 | Pago en efectivo | `EFECTIVO` | `EFECTIU` |
 | Cabecera de IVA | `IVA BASE IMP. (€) CUOTA (€) TOTAL (€)` | `IVA BASE IMP. (€) QUOTA (€) TOTAL (€)` |
@@ -106,7 +108,8 @@ el valenciano usa los mismos rótulos (`Descripció`, `Import`, `TARGETA BANCÀR
   con un espacio, normalizada NFC y con espacios colapsados.
 - Las columnas de productos se asignan por `x` usando las posiciones de las celdas de la fila de
   cabecera (`Cnt.`, `Descripción`/`Descripció`, `P. Unit`, `Importe`/`Import`): `Cnt.` = primera celda si está a la
-  izquierda de `Descripción`; `P. Unit` e `Importe` = celdas numéricas alineadas a la derecha
+  izquierda de `Descripción` o, sin `Cnt.`, si su `x` es la mínima de las primeras celdas enteras de las filas de
+  producto (±2); `P. Unit` e `Importe` = celdas numéricas alineadas a la derecha
   (la de mayor `x` es `Importe`).
 
 ### Regex por tipo de fila (sobre `row.text`)
@@ -115,7 +118,7 @@ el valenciano usa los mismos rótulos (`Descripció`, `Import`, `TARGETA BANCÀR
 |---|---|---|
 | Fecha y OP | `^(\d{2})\/(\d{2})\/(\d{4}) (\d{2}):(\d{2})\s+OP:\s*(\d+)$` | día, mes, año, hora, minuto (OP se descarta) |
 | Factura | `^FACTURA SIMPLIFICADA:\s*(\d{4})-(\d{3})-(\d+)$` | tienda, caja, secuencia |
-| Inicio de productos | `^Cnt\.\s+Descripci(?:ón\|ó)(?:\s\|$)` | abre la sección |
+| Inicio de productos | `^(?:Cnt\.\s+)?Descripci(?:ón\|ó)(?:\s\|$)` | abre la sección |
 | Fin de productos | `^TOTAL \(€\)` | cierra la sección |
 | Producto (por columnas) | `Cnt.` = `^\d+$`; `P. Unit` e `Importe` = `^\d{1,3}(?:\.\d{3})*,\d{2}$` | cantidad, descripción, precio unitario opcional, importe |
 | Producto (respaldo por texto) | `^(\d+)\s+(.+?)(?:\s+(\d+,\d{2}))?\s+(\d+,\d{2})$` | ídem; solo si las columnas no se pudieron asignar |
@@ -161,8 +164,8 @@ Se revisan con las muestras de [§10.3](#10-por-verificar-requiere-al-usuario).
 - **El IVA no viene por línea**: si la tabla tiene un solo tipo, todas las líneas reciben ese
   `vat_rate_bp` (4 % → 400, 10 % → 1000, 21 % → 2100); con varios tipos, `null`. No se infiere por
   subset-sum.
-- **Descripciones que empiezan con número** (`24 HUEVOS …`): la cantidad sale de la columna `Cnt.`
-  por `x`; con el respaldo por texto, solo el **primer** entero es la cantidad.
+- **Descripciones que empiezan con número** (`24 HUEVOS …`): la cantidad sale de la primera columna
+  por `x` (de `Cnt.` o, sin esa celda, de la x de la cantidad en las filas); con el respaldo por texto, solo el **primer** entero es la cantidad.
 - **Texto plano engañoso**: según la herramienta, `TELÉFONO:` y su número, o `P. Unit` e `Importe`,
   salen en filas distintas. Por eso se agrupa por coordenadas.
 - **Coma decimal** y puntos de miles; `€` pegado o con espacio.
