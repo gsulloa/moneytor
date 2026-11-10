@@ -20,7 +20,20 @@ export const IMPORT_MAX_FILE_BYTES = 2 * 1024 * 1024;
 export const IMPORT_MAX_REQUEST_BYTES = 900_000;
 export const IMPORT_RECENT_LIMIT = 10;
 export const IMPORT_FILE_NAME_MAX = 255;
-export const IMPORT_ACCEPT = ".xlsx,.csv";
+export const IMPORT_ACCEPT = ".xlsx,.xls,.csv";
+export const IMPORT_TOO_BIG_MESSAGE =
+  "El archivo tiene demasiado texto para importarlo de una vez. Divídelo en partes más pequeñas.";
+
+/** true si el cuerpo de la petición supera el límite de Server Actions (con margen). */
+export function isImportRequestTooBig(req: unknown): boolean {
+  return new Blob([JSON.stringify(req)]).size > IMPORT_MAX_REQUEST_BYTES;
+}
+
+/** Nombre de archivo sin ruta, acotado; "importacion" si queda vacío. */
+export function importFileBaseName(name: string): string {
+  const cut = name.slice(Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\")) + 1).trim();
+  return (cut === "" ? "importacion" : cut).slice(0, IMPORT_FILE_NAME_MAX);
+}
 
 export type ImportField =
   | "date"
