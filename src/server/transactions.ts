@@ -22,7 +22,25 @@ import {
   type TransactionTypeValue,
   type TransferDirectionValue,
 } from "../lib/transactions";
+import { UNCATEGORIZED_CATEGORY_NAME } from "../lib/sync-engine/categorize";
 import { getAccountQuery } from "./accounts";
+
+/**
+ * Pendiente de categorizar: ingreso/gasto sin categoría o en «Por categorizar» (cualquier kind).
+ * Requiere `categories` unido (con user_id) y las tablas sin alias.
+ */
+export const uncategorizedSql = sql`(transactions.type in ('income', 'expense') and (transactions.category_id is null or lower(categories.name) = lower(${UNCATEGORIZED_CATEGORY_NAME})))`;
+
+export function pendingCountQuery(userId: string) {
+  return getDb()
+    .select({ count: sql<number>`count(*)::int`.mapWith(Number) })
+    .from(transactions)
+    .leftJoin(
+      categories,
+      and(eq(categories.id, transactions.categoryId), eq(categories.userId, userId)),
+    )
+    .where(and(eq(transactions.userId, userId), uncategorizedSql));
+}
 
 // tsc falla si los enums de la DB y las constantes del cliente divergen.
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
@@ -74,6 +92,7 @@ export function listTransactionsQuery(
   const conds: SQL[] = [eq(transactions.userId, userId)];
   if (filters.accountId) conds.push(eq(transactions.accountId, filters.accountId));
   if (filters.categoryId) conds.push(eq(transactions.categoryId, filters.categoryId));
+  if (filters.uncategorized) conds.push(uncategorizedSql);
   if (filters.from) conds.push(gte(transactions.occurredAt, filters.from));
   if (filters.to) conds.push(lte(transactions.occurredAt, filters.to));
   // Una fila por transferencia: sin filtro de cuenta solo se muestra la pata de salida.
