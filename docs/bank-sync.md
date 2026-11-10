@@ -518,8 +518,9 @@ página en `dom-scripts.ts`). Regenera las fixtures con `--capture` (ver `fixtur
 ### Navegación y detección de productos
 
 - **Navegación:** las cargas del sitio (home y verificación de sesión) se reintentan **una vez** ante fallas
-  transitorias (`net::ERR_ABORTED`, `ERR_CONNECTION_RESET`, timeouts, HTTP 5xx) con una pausa de 2–4 s. Si
-  falla de nuevo termina con `network` (salida 16), no con «inesperado». Nunca se reintenta el envío de la clave
+  transitorias (`net::ERR_ABORTED`, `ERR_CONNECTION_RESET`, `ERR_HTTP_RESPONSE_CODE_FAILURE`, timeouts, HTTP 5xx) con una pausa de 2–4 s. Si
+  falla de nuevo se clasifica por el último estado HTTP del documento principal: 403/429 → `antibot` (15),
+  5xx → `maintenance` (14), otro o desconocido → `network` (16); nunca «inesperado». Nunca se reintenta el envío de la clave
   (máximo 1 intento de login por corrida). Si la sesión guardada no sirvió, se vacían las cookies de ese contexto
   (no las de tu Chrome con `--connect`) antes del login, para que una redirección por cookies vencidas no aborte
   la navegación. La verificación de sesión espera como máximo 15 s.
