@@ -228,6 +228,9 @@ export const receipts = pgTable(
     transactionId: uuid("transaction_id").references(() => transactions.id, {
       onDelete: "set null",
     }),
+    // Tasa implícita del enlace en otra moneda: unidades mayores de la moneda de la cuenta por
+    // 1 unidad mayor de la moneda del ticket, × 10^6. null = enlace exacto o sin enlace.
+    fxRateMicro: bigint("fx_rate_micro", { mode: "number" }),
     importId: uuid("import_id").references(() => imports.id, {
       onDelete: "cascade",
     }),
@@ -237,6 +240,7 @@ export const receipts = pgTable(
     check("receipts_total_minor_positive", sql`${t.totalMinor} > 0`),
     check("receipts_currency_iso4217", sql`${t.currency} ~ '^[A-Z]{3}$'`),
     check("receipts_merchant_format", sql`${t.merchant} ~ '^[a-z0-9-]{2,30}$'`),
+    check("receipts_fx_rate_micro_positive", sql`${t.fxRateMicro} is null or ${t.fxRateMicro} > 0`),
     // Idempotencia de `receipts-sync`.
     uniqueIndex("receipts_user_merchant_external_id_uq").on(
       t.userId,

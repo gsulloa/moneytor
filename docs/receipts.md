@@ -1,7 +1,8 @@
 # Tickets de compra (Mercadona desde Gmail)
 
 > **Estado:** diseño cerrado. Implementado: R1 schema (#77), R2 parser (#78), R3 CLI en dry-run
-> (#80) y R4 emparejamiento y `--commit` (#74). Pendiente: R5–R6. Origen: issue #68. Lo marcado **POR VERIFICAR** depende de pasos del
+> (#80), R4 emparejamiento y `--commit` (#74) y #83 (catalán, cuota de Gmail, remitente
+> verificado y enlace por tipo de cambio). Pendiente: R5–R6. Origen: issue #68. Lo marcado **POR VERIFICAR** depende de pasos del
 > usuario ([sección 10](#10-por-verificar-requiere-al-usuario)).
 
 ## 1. Objetivo y flujo
@@ -41,7 +42,8 @@ muestra no está en el repo.
 - Nombre del adjunto: `YYYYMMDD Mercadona <total> €.pdf`, p. ej. `20260102 Mercadona 45,67 €.pdf`.
   Es un **prefiltro**, no la fuente de verdad. Regex del prefiltro (tras normalizar NFC):
   `^\d{8} Mercadona \d{1,4}(?:\.\d{3})*,\d{2} ?€\.pdf$` (sin distinguir mayúsculas).
-- Remitente y asunto: **POR VERIFICAR**.
+- Remitente: `ticket_digital@mail.mercadona.com` (verificado en #83). Los pedidos online
+  (`no-reply-online@mercadona.es`, adjunto `ticket-NNNNNN.pdf`) son otro formato y quedan fuera.
 - Si el cuerpo del correo trae también el ticket en HTML: **POR VERIFICAR**. v1 usa solo el PDF.
 
 ### Estructura (filas en orden de lectura)
@@ -74,6 +76,25 @@ SE ADMITEN DEVOLUCIONES CON TICKET
   granel (se espera una sublínea `0,532 kg   2,99 €/kg   1,59`), descuentos, devoluciones, bolsas,
   envases, otros medios de pago (`EFECTIVO`, vales).
 
+### Plantilla en catalán / valenciano
+
+Los tickets de Cataluña usan otros rótulos. `FACTURA SIMPLIFICADA`, `TOTAL (€)`, `OP:` y la fila de
+fecha no cambian. El parser acepta ambas plantillas:
+
+| Fila | Castellano | Catalán |
+|---|---|---|
+| Teléfono | `TELÉFONO:` | `TELÈFON:` |
+| Cabecera de productos | `Cnt. Descripción P. Unit Importe` | `Cnt. Descripció P. Unit Import` |
+| Pago con tarjeta | `TARJETA BANCARIA 9,99` | `TARGETA BANCÀRIA 9,99` |
+| Pago en efectivo | `EFECTIVO` | `EFECTIU` |
+| Cabecera de IVA | `IVA BASE IMP. (€) CUOTA (€) TOTAL (€)` | `IVA BASE IMP. (€) QUOTA (€) TOTAL (€)` |
+| Tarjeta | `TARJ. BANCARIA: ****` | `TARG BANCÀRIA: ****` |
+| Importe | `Importe: 9,99 € MASTERCARD` | `Import: 9,99 € MASTERCARD` |
+
+Las filas de teléfono, tarjeta e `Import:` quedan fuera de las secciones que se parsean. Se asume que
+el valenciano usa los mismos rótulos (`Descripció`, `Import`, `TARGETA BANCÀRIA`, `QUOTA`,
+`TELÈFON`, `EFECTIU`); no hay muestra valenciana para confirmarlo.
+
 ### Extracción del texto
 
 - Librería **`unpdf`**: `extractTextItems(bytes)` devuelve, por página, ítems con `str`, `x`, `y`
@@ -84,7 +105,7 @@ SE ADMITEN DEVOLUCIONES CON TICKET
   ascendente. Una fila es `{ y, cells: { x, text }[], text }` donde `text` es la unión de las celdas
   con un espacio, normalizada NFC y con espacios colapsados.
 - Las columnas de productos se asignan por `x` usando las posiciones de las celdas de la fila de
-  cabecera (`Cnt.`, `Descripción`, `P. Unit`, `Importe`): `Cnt.` = primera celda si está a la
+  cabecera (`Cnt.`, `Descripción`/`Descripció`, `P. Unit`, `Importe`/`Import`): `Cnt.` = primera celda si está a la
   izquierda de `Descripción`; `P. Unit` e `Importe` = celdas numéricas alineadas a la derecha
   (la de mayor `x` es `Importe`).
 
@@ -94,13 +115,13 @@ SE ADMITEN DEVOLUCIONES CON TICKET
 |---|---|---|
 | Fecha y OP | `^(\d{2})\/(\d{2})\/(\d{4}) (\d{2}):(\d{2})\s+OP:\s*(\d+)$` | día, mes, año, hora, minuto (OP se descarta) |
 | Factura | `^FACTURA SIMPLIFICADA:\s*(\d{4})-(\d{3})-(\d+)$` | tienda, caja, secuencia |
-| Inicio de productos | `^Cnt\.\s+Descripción` | abre la sección |
+| Inicio de productos | `^Cnt\.\s+Descripci(?:ón\|ó)(?:\s\|$)` | abre la sección |
 | Fin de productos | `^TOTAL \(€\)` | cierra la sección |
 | Producto (por columnas) | `Cnt.` = `^\d+$`; `P. Unit` e `Importe` = `^\d{1,3}(?:\.\d{3})*,\d{2}$` | cantidad, descripción, precio unitario opcional, importe |
 | Producto (respaldo por texto) | `^(\d+)\s+(.+?)(?:\s+(\d+,\d{2}))?\s+(\d+,\d{2})$` | ídem; solo si las columnas no se pudieron asignar |
 | Sublínea de peso (POR VERIFICAR) | `^(\d+,\d{3})\s*kg\s+(\d+,\d{2})\s*€\/kg\s+(\d+,\d{2})$` | kg, €/kg, importe |
 | Total | `^TOTAL \(€\)\s+(\d{1,3}(?:\.\d{3})*,\d{2})$` | total |
-| Pago | `^(TARJETA BANCARIA\|EFECTIVO)\s+(\d{1,3}(?:\.\d{3})*,\d{2})$` | medio, importe (otros medios POR VERIFICAR ⇒ `other`) |
+| Pago | `^(\p{Lu}[\p{Lu}.· ]*?)\s+<importe>$` | medio, importe. `TARJETA/TARGETA BANCARIA` ⇒ `card`, `EFECTIVO/EFECTIU` ⇒ `cash` (otros ⇒ `other`) |
 | Fila de IVA | `^(\d{1,2})%\s+(\S+)\s+(\S+)\s+(\S+)$` (cada importe con la regex de importe) | tipo, base, cuota, total |
 | Total de IVA | `^TOTAL\s+(\S+)\s+(\S+)\s+(\S+)$` dentro de la tabla de IVA | base, cuota, total |
 
@@ -277,21 +298,31 @@ agregan sin tocar el parser.
 ### Gmail API (REST con `fetch`, sin el paquete `googleapis`)
 
 1. `GET https://gmail.googleapis.com/gmail/v1/users/me/messages?q=<q>&maxResults=100&pageToken=…`
-   con `q = from:(<REMITENTE — POR VERIFICAR>) has:attachment filename:pdf after:<epoch> before:<epoch>`.
+   con `q = from:(ticket_digital@mail.mercadona.com) has:attachment filename:pdf after:<epoch> before:<epoch>`
+   (sin la palabra `mercadona`: el remitente ya acota).
    `after`/`before` en **segundos epoch** (inicio de `since` y día siguiente a `until` en
    Europe/Madrid) para evitar la ambigüedad de zona horaria de `after:YYYY/MM/DD`.
-   Mientras el remitente esté POR VERIFICAR, la query es
-   `mercadona has:attachment filename:pdf after:<epoch> before:<epoch>` (sin `from:`); el filtro real
-   es el nombre del adjunto más el parser. El remitente se fija en `GMAIL_SEARCH` de
-   `scripts/receipts-sync/core/gmail.ts`.
+   El remitente se fija en `GMAIL_SEARCH` de `scripts/receipts-sync/core/gmail.ts`. El filtro
+   además usa el nombre del adjunto y el parser; los pedidos online
+   (`no-reply-online@mercadona.es`, `ticket-NNNNNN.pdf`) quedan fuera.
 2. Por cada mensaje: `GET …/messages/<id>?format=full` y se recorren las `parts` buscando
    `filename` que cumpla `attachmentNameRe` y `mimeType = application/pdf`.
 3. `GET …/messages/<id>/attachments/<attachmentId>` → `data` en base64url → `Uint8Array`.
 4. Se descartan adjuntos > 2 MB (un ticket pesa decenas de KB).
 
-Errores: `401`/`403` ⇒ `auth`; `429`/`5xx` ⇒ `network` con un único reintento tras 2 s (es la API de
-Gmail, no un login de banco); otros ⇒ `provider`. Códigos de salida: los de `BankSyncError`
-(`scripts/bank-sync/core/errors.ts`).
+Errores:
+
+- **Cuota:** un `403` con motivo `rateLimitExceeded`/`userRateLimitExceeded` (o `RATE_LIMIT_EXCEEDED`)
+  o un `429` se reintenta con backoff exponencial de 2, 4, 8, 16 y 32 s, con un tope de 60 s de
+  espera acumulada por llamada (la última espera se recorta al resto). Con `Retry-After` (segundos o
+  fecha HTTP) se espera eso, con un mínimo de 1 s; si excede lo que queda del tope, corta. Al
+  agotarse: `Gmail limitó las consultas por cuota (HTTP <status>). Espera un minuto y vuelve a
+  correr.` con salida `network` (16), no `auth`.
+- **Ritmo:** mínimo 250 ms entre el inicio de dos llamadas (≈ 4 por segundo).
+- `5xx` y errores de red ⇒ `network` con un único reintento tras 2 s (es la API de Gmail, no un
+  login de banco). `401`/`403` sin motivo de cuota ⇒ `auth`; otros ⇒ `provider`.
+
+Códigos de salida: los de `BankSyncError` (`scripts/bank-sync/core/errors.ts`).
 
 ### OAuth (app de escritorio)
 
@@ -345,7 +376,7 @@ Una tabla por ticket: fecha, tienda (`storeCode`), total, nº de líneas, acció
 
 | Enlace | Cuándo |
 |---|---|
-| `link → <cuenta> <fecha>` | Un único candidato. |
+| `link → <cuenta> <fecha>[ · 1 € = 1.120 CLP]` | Un único candidato; en otra moneda se agrega el tipo de cambio implícito. |
 | `pendiente` | Cero candidatos (se reintenta en la próxima corrida). |
 | `review: N candidatos` | Varios; queda sin enlace. |
 | `efectivo` | Pagado en efectivo: no se busca movimiento. |
@@ -358,7 +389,7 @@ efectivo.`
 ## 5. Modelo de datos
 
 Convenciones de [`architecture.md`](architecture.md#convenciones-comunes). Migración nueva
-`drizzle/0007_receipts.sql` generada con `pnpm db:generate`.
+`drizzle/0007_receipts.sql` generada con `pnpm db:generate`; `0008_receipt_fx_rate.sql` agrega `fx_rate_micro`.
 
 ### Enum `receipt_payment_method`
 `card`, `cash`, `other`.
@@ -378,6 +409,7 @@ Convenciones de [`architecture.md`](architecture.md#convenciones-comunes). Migra
 | `currency` | `char("currency", { length: 3 }).notNull()` | check `^[A-Z]{3}$` |
 | `payment_method` | `receiptPaymentMethod("payment_method").notNull()` | sin dígitos de tarjeta |
 | `transaction_id` | `uuid("transaction_id").references(() => transactions.id, { onDelete: "set null" })` | nullable |
+| `fx_rate_micro` | `bigint("fx_rate_micro", { mode: "number" })` | nullable. Tasa implícita del enlace en otra moneda: unidades mayores de la moneda de la cuenta por 1 unidad mayor de la del ticket, × 10^6 (p. ej. `1120004752` = 1.120,004752 CLP/€). `null` = enlace exacto o sin enlace. Check `receipts_fx_rate_micro_positive` (`is null or > 0`; migración `0008_receipt_fx_rate.sql`). No se ata a `transaction_id` con otro check: el `on delete set null` lo violaría y bloquearía el borrado; la tasa huérfana no se muestra y se sobrescribe al re-enlazar |
 | `import_id` | `uuid("import_id").references(() => imports.id, { onDelete: "cascade" })` | nullable (futuras fuentes sin corrida) |
 | `created_at`, `updated_at` | `...timestamps` | `updated_at` cambia al enlazar |
 
@@ -389,7 +421,7 @@ Convenciones de [`architecture.md`](architecture.md#convenciones-comunes). Migra
 - `receipts_user_purchased_on_idx` `(user_id, purchased_on)` — listados y agregados por mes.
 - `receipts_import_id_idx` parcial `(import_id) where import_id is not null` — cascada barata al
   deshacer (mismo patrón que `transactions_import_id_idx`).
-- Checks `receipts_total_minor_positive`, `receipts_currency_iso4217`, `receipts_merchant_format`.
+- Checks `receipts_total_minor_positive`, `receipts_currency_iso4217`, `receipts_merchant_format`, `receipts_fx_rate_micro_positive`.
 
 ### `receipt_items`
 
@@ -441,9 +473,9 @@ Un movimiento es **candidato** de un ticket si:
 
 1. `t.user_id = userId` y la cuenta es del usuario;
 2. `t.type = 'expense'`;
-3. la moneda de la cuenta = moneda del ticket (`EUR`);
+3. misma moneda que el ticket ⇒ monto exacto (regla 5); otra moneda ⇒ tipo de cambio implícito (ver más abajo);
 4. `accounts.type in ('bank', 'credit_card')` (pago con tarjeta);
-5. `t.amount_minor = receipts.total_minor` (exacto);
+5. `t.amount_minor = receipts.total_minor` (exacto; solo en la misma moneda);
 6. `daysApart(t.occurred_at, receipts.purchased_on) <= 2` (`RECEIPT_MATCH_WINDOW_DAYS = 2`; el motor
    de bank-sync usa `MATCH_WINDOW_DAYS = 3`, aquí es menor a propósito para reducir ambigüedad
    entre compras del mismo importe);
@@ -460,6 +492,30 @@ Decisión por ticket (misma idea que `planSync`: 1 ⇒ enlaza, varios ⇒ `revie
 | 0 | `pendiente`. |
 | > 1 | `review: N candidatos`. |
 
+### Enlace en otra moneda (tipo de cambio implícito)
+
+Cuando la cuenta del movimiento no está en la moneda del ticket (p. ej. tarjeta en CLP y ticket en
+EUR), se enlaza por la tasa implícita. Solo se buscan candidatos en otra moneda si el ticket tiene
+**cero** candidatos exactos: el exacto siempre gana.
+
+- **Tasa:** `micro = floor((2·num + den) / (2·den))` (half-up, `BigInt`) con
+  `num = txMinor × 10^(eR+6)` y `den = receiptMinor × 10^eT` (`eT`/`eR` = exponentes de la moneda de la
+  cuenta y del ticket). Ejemplo: 47.141 CLP / 42,09 € ⇒ `1120004752`. Se guarda en
+  `receipts.fx_rate_micro`.
+- **Candidato:** gasto, otra moneda, cuenta `bank`/`credit_card`, ventana de ±2 días, glosa que calza
+  con `bankNoteRe`, sin ticket enlazado y tasa calculable.
+- **Referencia por par** (`"EUR>CLP"`): mediana inferior (`sorted[(n-1) >> 1]`) de las tasas de los
+  tickets de la corrida con **exactamente un** candidato FX de ese par, si hay al menos 3
+  (`RECEIPT_FX_MIN_UNIQUE`). Si no, fallback `RECEIPT_FX_FALLBACK_RATE_MICRO["EUR>CLP"] = 1_120_000_000`
+  (1.120 CLP/€, observado 1.118–1.121 en sep.–oct. 2026). Sin referencia ⇒ `review`.
+- **Banda:** ±15 % de la referencia (`RECEIPT_FX_BAND_BP = 1500`; con el fallback, 952 a 1.288 CLP/€).
+  Hay candidatos pero ninguno dentro ⇒ `pendiente`.
+- **Desempate:** con 2 o más dentro de la banda se ordenan por distancia relativa; gana el primero
+  solo si la diferencia con el segundo es ≥ 2 pp (`RECEIPT_FX_CLEAR_GAP_BP = 200`). Si no,
+  `review: N candidatos`.
+- **Compartido:** si dos o más tickets eligen el mismo movimiento, todos quedan en
+  `review: candidato compartido`.
+
 Si el usuario editó la glosa del movimiento y ya no dice MERCADONA, el ticket queda `pendiente`
 (aceptado en v1; el enlace manual desde la web es seguimiento).
 
@@ -472,7 +528,6 @@ from transactions t
 join accounts a on a.id = t.account_id and a.user_id = $1
 where t.user_id = $1
   and t.type = 'expense'
-  and a.currency = $2
   and a.type in ('bank', 'credit_card')
   and t.occurred_at between $3::date and $4::date
   and not exists (select 1 from receipts r where r.user_id = $1 and r.transaction_id = t.id)
@@ -498,11 +553,13 @@ where t.user_id = $1
 3. `insert into receipt_items (...)` con el `user_id` y el `receipt_id` devueltos.
 4. Por cada `link`:
    ```sql
-   update receipts r set transaction_id = $tx, updated_at = now()
+   update receipts r set transaction_id = $tx, fx_rate_micro = $fx, updated_at = now()
    where r.id = $receiptId and r.user_id = $1 and r.transaction_id is null
      and exists (select 1 from transactions t join accounts a on a.id = t.account_id and a.user_id = $1
                  where t.id = $tx and t.user_id = $1 and t.type = 'expense'
-                   and t.amount_minor = r.total_minor and a.currency = r.currency)
+                   and <monto>)
+   -- exacto ($fx null):  t.amount_minor = r.total_minor and a.currency = r.currency
+   -- otra moneda:        t.amount_minor = $txAmount     and a.currency <> r.currency
    ```
    0 filas ⇒ abortar con `conflict`. El índice único de `transaction_id` es la garantía final contra
    dos tickets en un movimiento.
@@ -565,6 +622,7 @@ se rotula así. Barras horizontales en SVG por mes.
 select r.id, r.merchant, r.purchased_on::text, r.purchased_time::text, r.total_minor, r.currency,
        r.store_code, r.payment_method::text,
        t.id as transaction_id, t.occurred_at::text as tx_occurred_at, a.name as account_name,
+       r.fx_rate_micro::text, a.currency as account_currency,
        coalesce(json_agg(json_build_object(
          'lineNo', i.line_no, 'description', i.description, 'productKey', i.product_key,
          'quantity', i.quantity, 'weightG', i.weight_g,
@@ -580,7 +638,7 @@ group by r.id, t.id, a.id
 
 Muestra cabecera (fecha, hora, tienda, total, medio de pago), estado del enlace («Enlazado a
 <cuenta> el <fecha>» con link a `/movimientos?from=<fecha>&to=<fecha>`, o «Sin movimiento
-enlazado»), y la tabla de líneas; cada descripción enlaza a `/tickets/productos/<productKey
+enlazado»; en otra moneda, la fila «Tipo de cambio: 1 € = 1.120 CLP el DD-MM-YYYY»), y la tabla de líneas; cada descripción enlaza a `/tickets/productos/<productKey
 codificado>`.
 
 ### 7.4 `/tickets/productos` — top de productos (1 consulta)
@@ -684,7 +742,7 @@ Sin polling, sin cron, sin `next/image` remoto, sin fetch del cliente.
 Bloquean partes concretas del plan de implementación (indicado en cada punto). Los resultados se
 anotan **enmascarados** en la issue #68 o en la issue hija correspondiente.
 
-1. **Remitente y asunto** (bloquea la prueba real de R3).
+1. **Remitente y asunto** — **verificado** en #83: `ticket_digital@mail.mercadona.com`; el filtro excluye los pedidos online (`no-reply-online@mercadona.es`).
    1. En Gmail, abre un correo con un ticket de Mercadona.
    2. Anota el remitente exacto (solo la dirección) y el asunto, reemplazando números variables por
       `N`.
@@ -887,7 +945,7 @@ solo lectura. El token se guarda con `security -i` por stdin (nunca en argv) baj
 - `skip:duplicado`: el mismo ticket llegó en dos correos.
 - `review: …`: el PDF no se pudo leer o el parser lo rechazó (motivo enmascarado).
 
-Columna `Enlace`: `link → <cuenta> <fecha>`, `pendiente`, `review: N candidatos`,
+Columna `Enlace`: `link → <cuenta> <fecha>` (en otra moneda, con ` · 1 € = 1.120 CLP`), `pendiente`, `review: N candidatos`,
 `review: candidato compartido` o `efectivo`.
 
 `--commit` escribe todo en una transacción y, si crea tickets, agrega una fila
@@ -896,8 +954,10 @@ Columna `Enlace`: `link → <cuenta> <fecha>`, `pendiente`, `review: N candidato
 igual no escribe nada.
 
 **Códigos de salida:** 2 uso, 3 configuración, 4 usuario no encontrado, 10 autorización (ejecuta
-`pnpm receipts-sync auth`), 16 red, 21 conflicto (otra corrida o una edición cambió los datos; vuelve a correr), 22 base de datos,
+`pnpm receipts-sync auth`), 16 red (incluye «cuota de Gmail agotada: espera un minuto y vuelve a correr»), 21 conflicto (otra corrida o una edición cambió los datos; vuelve a correr), 22 base de datos,
 23 otra corrida en curso (lock `.bank-sync/receipts-sync.lock`).
 
 **Revocar:** `security delete-generic-password -s moneytor.receipts-sync.gmail -a refresh_token` y
 quitar el acceso en <https://myaccount.google.com/permissions>.
+
+**Ritmo:** una corrida larga va a ~4 llamadas por segundo y puede pausar por cuota de Gmail (se reintenta sola; si se agota, sale con el código 16).

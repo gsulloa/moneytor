@@ -3,12 +3,16 @@ import { test } from "node:test";
 import { BankSyncError } from "../../bank-sync/core/errors.ts";
 import {
   GMAIL_API,
+  GMAIL_SEARCH,
   MAX_ATTACHMENT_BYTES,
   buildGmailQuery,
   createGmailSource,
   decodeBase64Url,
   findPdfParts,
+  gmailErrorReason,
   gmailHttpError,
+  isGmailRateLimit,
+  parseRetryAfterMs,
   zonedMidnightEpochSeconds,
 } from "./gmail.ts";
 import type { GmailPart } from "./gmail.ts";
@@ -30,7 +34,11 @@ test("buildGmailQuery", () => {
     `mercadona has:attachment filename:pdf after:${Date.UTC(2026, 0, 1, 23) / 1000} before:${Date.UTC(2026, 0, 3, 23) / 1000}`,
   );
   const withFrom = buildGmailQuery({ keyword: "mercadona", from: "a@b.es", since: "2026-01-02", until: "2026-01-03" });
-  assert.ok(withFrom.startsWith("from:(a@b.es) mercadona"));
+  assert.equal(
+    withFrom,
+    `from:(a@b.es) has:attachment filename:pdf after:${Date.UTC(2026, 0, 1, 23) / 1000} before:${Date.UTC(2026, 0, 3, 23) / 1000}`,
+  );
+  assert.equal(GMAIL_SEARCH.mercadona.from, "ticket_digital@mail.mercadona.com");
 });
 
 test("findPdfParts", () => {
@@ -67,11 +75,52 @@ test("gmailHttpError", () => {
     [401, 403, 429, 500, 404].map((s) => gmailHttpError(s).code),
     ["auth", "auth", "network", "network", "provider"],
   );
+  for (const reason of ["rateLimitExceeded", "userRateLimitExceeded"]) {
+    const e = gmailHttpError(403, reason);
+    assert.equal(e.code, "network");
+    assert.ok(e.message.includes("cuota") && e.message.includes("Espera un minuto"));
+    assert.ok(!e.message.includes("receipts-sync auth"));
+  }
+  assert.equal(gmailHttpError(403, "insufficientPermissions").code, "auth");
+  assert.ok(gmailHttpError(429).message.includes("cuota"));
+  assert.ok(isGmailRateLimit(429, null));
+  assert.ok(!isGmailRateLimit(403, null));
 });
 
-type Handler = (url: string, n: number) => { status: number; body: unknown } | "throw";
+test("gmailErrorReason", () => {
+  assert.equal(
+    gmailErrorReason({ error: { code: 403, errors: [{ reason: "rateLimitExceeded" }] } }),
+    "rateLimitExceeded",
+  );
+  assert.equal(
+    gmailErrorReason({ error: { details: [{ reason: "RATE_LIMIT_EXCEEDED" }] } }),
+    "RATE_LIMIT_EXCEEDED",
+  );
+  for (const bad of [null, "x", {}]) assert.equal(gmailErrorReason(bad), null);
+});
 
-function makeSource(handler: Handler, opts: { sleeps?: number[] } = {}) {
+test("parseRetryAfterMs", () => {
+  assert.equal(parseRetryAfterMs("7", 0), 7000);
+  const now = Date.UTC(2026, 0, 1);
+  assert.equal(parseRetryAfterMs(new Date(now + 10_000).toUTCString(), now), 10000);
+  assert.equal(parseRetryAfterMs("abc", 0), null);
+  assert.equal(parseRetryAfterMs(null, 0), null);
+});
+
+type Handler = (
+  url: string,
+  n: number,
+) => { status: number; body: unknown; headers?: Record<string, string> } | "throw";
+
+function makeSource(
+  handler: Handler,
+  opts: {
+    sleeps?: number[];
+    minIntervalMs?: number;
+    now?: () => number;
+    sleep?: (ms: number) => Promise<void>;
+  } = {},
+) {
   const urls: string[] = [];
   const headers: string[] = [];
   const counts = new Map<string, number>();
@@ -82,12 +131,14 @@ function makeSource(handler: Handler, opts: { sleeps?: number[] } = {}) {
     counts.set(url, n);
     const r = handler(url, n);
     if (r === "throw") throw new Error("boom");
-    return new Response(JSON.stringify(r.body), { status: r.status });
+    return new Response(JSON.stringify(r.body), { status: r.status, headers: r.headers });
   }) as unknown as typeof fetch;
   const source = createGmailSource({
     accessToken: TOKEN,
     fetch: f,
-    sleep: async (ms) => void opts.sleeps?.push(ms),
+    sleep: opts.sleep ?? (async (ms) => void opts.sleeps?.push(ms)),
+    minIntervalMs: opts.minIntervalMs ?? 0,
+    now: opts.now,
   });
   return { source, urls, headers };
 }
@@ -152,4 +203,88 @@ test("createGmailSource: errores", async () => {
     body: { messages: Array.from({ length: 501 }, (_, i) => ({ id: `m${i}` })) },
   }));
   assert.ok(many instanceof BankSyncError && many.code === "usage");
+});
+
+const RATE_BODY = { error: { code: 403, errors: [{ reason: "rateLimitExceeded" }] } };
+
+test("createGmailSource: 403 rateLimitExceeded se reintenta y luego funciona", async () => {
+  const sleeps: number[] = [];
+  const { source } = makeSource(
+    (_url, n) => (n <= 2 ? { status: 403, body: RATE_BODY } : { status: 200, body: {} }),
+    { sleeps },
+  );
+  const r = await source.listReceipts(RANGE, async () => {});
+  assert.equal(r.messages, 0);
+  assert.deepEqual(sleeps, [2000, 4000]);
+});
+
+test("createGmailSource: cuota agotada ⇒ error de cuota (network), no auth", async () => {
+  const sleeps: number[] = [];
+  const { source } = makeSource(() => ({ status: 403, body: RATE_BODY }), { sleeps });
+  const e = await source.listReceipts(RANGE, async () => {}).then(
+    () => null,
+    (x: unknown) => x,
+  );
+  assert.ok(e instanceof BankSyncError && e.code === "network" && e.message.includes("cuota"));
+  assert.deepEqual(sleeps, [2000, 4000, 8000, 16000, 30000]);
+});
+
+test("createGmailSource: Retry-After se respeta", async () => {
+  const sleeps: number[] = [];
+  const { source } = makeSource(
+    (_url, n) =>
+      n === 1
+        ? { status: 429, body: {}, headers: { "retry-after": "7" } }
+        : { status: 200, body: {} },
+    { sleeps },
+  );
+  await source.listReceipts(RANGE, async () => {});
+  assert.deepEqual(sleeps, [7000]);
+
+  const sleeps2: number[] = [];
+  const { source: s2 } = makeSource(
+    () => ({ status: 429, body: {}, headers: { "retry-after": "120" } }),
+    { sleeps: sleeps2 },
+  );
+  const e = await s2.listReceipts(RANGE, async () => {}).then(
+    () => null,
+    (x: unknown) => x,
+  );
+  assert.ok(e instanceof BankSyncError && e.code === "network");
+  assert.deepEqual(sleeps2, []);
+});
+
+test("createGmailSource: 403 sin motivo de cuota ⇒ auth sin reintentos", async () => {
+  const sleeps: number[] = [];
+  const { source } = makeSource(
+    () => ({ status: 403, body: { error: { errors: [{ reason: "forbidden" }] } } }),
+    { sleeps },
+  );
+  const e = await source.listReceipts(RANGE, async () => {}).then(
+    () => null,
+    (x: unknown) => x,
+  );
+  assert.ok(e instanceof BankSyncError && e.code === "auth");
+  assert.deepEqual(sleeps, []);
+});
+
+test("createGmailSource: ritmo mínimo entre llamadas", async () => {
+  let t = 0;
+  const sleeps: number[] = [];
+  const { source } = makeSource(
+    (url) =>
+      url.includes("/messages?")
+        ? { status: 200, body: { messages: [{ id: "m1" }] } }
+        : { status: 200, body: { internalDate: "0", payload: { mimeType: "text/plain" } } },
+    {
+      minIntervalMs: 250,
+      now: () => t,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        t += ms;
+      },
+    },
+  );
+  await source.listReceipts(RANGE, async () => {});
+  assert.deepEqual(sleeps, [250]);
 });

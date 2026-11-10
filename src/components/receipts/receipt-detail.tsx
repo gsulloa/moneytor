@@ -10,6 +10,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatMoney } from "@/lib/money";
+import { formatFxRateOn } from "@/lib/receipt-formats/fx";
 import {
   formatReceiptDate,
   formatReceiptTime,
@@ -58,6 +59,17 @@ export function ReceiptDetail({ receipt }: { receipt: ReceiptDetailData }) {
                 <span className="text-muted-foreground">Sin movimiento enlazado</span>
               )}
             </dd>
+            {link &&
+            link.fxRateMicro !== null &&
+            link.accountCurrency !== "" &&
+            link.accountCurrency !== currency ? (
+              <>
+                <dt className="text-muted-foreground">Tipo de cambio</dt>
+                <dd className="tabular-nums">
+                  {formatFxRateOn(link.fxRateMicro, currency, link.accountCurrency, link.occurredAt)}
+                </dd>
+              </>
+            ) : null}
           </dl>
         </CardContent>
       </Card>

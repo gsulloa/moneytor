@@ -15,13 +15,25 @@ export type {
 export { groupTextItems } from "./rows.ts";
 export { productKey } from "./product-key.ts";
 export {
+  RECEIPT_FX_BAND_BP,
+  RECEIPT_FX_CLEAR_GAP_BP,
+  RECEIPT_FX_FALLBACK_RATE_MICRO,
+  RECEIPT_FX_MIN_UNIQUE,
   RECEIPT_LINK_ACCOUNT_TYPES,
   RECEIPT_MATCH_WINDOW_DAYS,
   RECEIPT_RELINK_LOOKBACK_DAYS,
+  fxPairKey,
+  isFxLinkCandidate,
   isLinkCandidate,
   linkCounts,
   planReceiptLinks,
 } from "./match.ts";
+export {
+  RECEIPT_FX_RATE_SCALE,
+  formatFxRate,
+  formatFxRateOn,
+  implicitRateMicro,
+} from "./fx.ts";
 export type {
   LinkCandidate,
   LinkCounts,

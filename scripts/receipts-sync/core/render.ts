@@ -1,6 +1,7 @@
 // Tabla y resumen de la corrida de receipts-sync. Puro: devuelve strings (sin descripciones de productos).
 import { formatIsoDmy } from "../../../src/lib/import.ts";
 import { displayExponent, formatMinorForInput, formatMoney } from "../../../src/lib/money.ts";
+import { formatFxRate } from "../../../src/lib/receipt-formats/index.ts";
 import type { LinkCounts, ReceiptLinkDecision } from "../../../src/lib/receipt-formats/index.ts";
 import type { ReceiptCommitResult } from "./commit.ts";
 import type { PlanCounts, PlanRow } from "./plan.ts";
@@ -43,11 +44,18 @@ export function formatReceiptMoney(minor: number, currency: string): string {
   }
 }
 
-export function linkText(d: ReceiptLinkDecision | undefined): string {
+export function linkText(
+  d: ReceiptLinkDecision | undefined,
+  receiptCurrency: string | null = null,
+): string {
   if (!d) return NONE;
   switch (d.kind) {
-    case "link":
-      return `link → ${d.tx.accountName} ${formatIsoDmy(d.tx.occurredAt)}`;
+    case "link": {
+      const base = `link → ${d.tx.accountName} ${formatIsoDmy(d.tx.occurredAt)}`;
+      return d.fxRateMicro !== null && receiptCurrency !== null
+        ? `${base} · ${formatFxRate(d.fxRateMicro, receiptCurrency, d.tx.currency)}`
+        : base;
+    }
     case "pending":
       return "pendiente";
     case "review":
@@ -79,7 +87,7 @@ export function renderTable(
     r.lines !== null ? String(r.lines) : NONE,
     actionText(r),
     r.externalId !== null && (r.action === "create" || r.action === "skip:existing")
-      ? linkText(links.get(r.externalId))
+      ? linkText(links.get(r.externalId), r.currency)
       : NONE,
   ]);
   return layout(HEADERS, cells);
@@ -94,7 +102,7 @@ export function renderRelinkTable(
     formatIsoDmy(r.purchasedOn),
     r.storeCode,
     formatReceiptMoney(r.totalMinor, r.currency),
-    linkText(links.get(r.externalId)),
+    linkText(links.get(r.externalId), r.currency),
   ]);
   return `Tickets anteriores sin enlace:\n${layout(RELINK_HEADERS, cells)}`;
 }

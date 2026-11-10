@@ -9,8 +9,16 @@ export const GMAIL_API = "https://gmail.googleapis.com/gmail/v1/users/me";
 export const MAX_MESSAGES = 500;
 export const MAX_ATTACHMENT_BYTES = 2 * 1024 * 1024;
 export const RETRY_DELAY_MS = 2000;
+export const RATE_LIMIT_BASE_DELAY_MS = 2000;
+export const RATE_LIMIT_MIN_DELAY_MS = 1000;
+export const RATE_LIMIT_MAX_WAIT_MS = 60_000; // espera acumulada máxima por llamada
+export const GMAIL_MIN_INTERVAL_MS = 250; // ≈ 4 llamadas por segundo
+export const GMAIL_RATE_LIMIT_REASONS: readonly string[] = [
+  "rateLimitExceeded",
+  "userRateLimitExceeded",
+];
 export const GMAIL_SEARCH: Record<ReceiptMerchantId, { keyword: string; from: string | null }> = {
-  mercadona: { keyword: "mercadona", from: null }, // remitente POR VERIFICAR (docs/receipts.md §10.1)
+  mercadona: { keyword: "mercadona", from: "ticket_digital@mail.mercadona.com" },
 };
 
 export type ReceiptAttachment = {
@@ -60,8 +68,7 @@ export function buildGmailQuery(p: {
   until: string;
 }): string {
   return [
-    p.from ? `from:(${p.from})` : null,
-    p.keyword,
+    p.from ? `from:(${p.from})` : p.keyword,
     "has:attachment",
     "filename:pdf",
     `after:${zonedMidnightEpochSeconds(p.since)}`,
@@ -122,11 +129,61 @@ export function decodeBase64Url(data: string): Uint8Array {
   return new Uint8Array(Buffer.from(data, "base64url"));
 }
 
-export function gmailHttpError(status: number): BankSyncError {
+function asRecord(v: unknown): Record<string, unknown> | null {
+  return v !== null && typeof v === "object" ? (v as Record<string, unknown>) : null;
+}
+
+/** Motivo del error de la API de Gmail (sin lanzar nunca). */
+export function gmailErrorReason(body: unknown): string | null {
+  const error = asRecord(asRecord(body)?.error);
+  if (!error) return null;
+  const reasons = (list: unknown): string[] =>
+    Array.isArray(list)
+      ? list.flatMap((e) => {
+          const reason = asRecord(e)?.reason;
+          return typeof reason === "string" ? [reason] : [];
+        })
+      : [];
+  const fromErrors = reasons(error.errors);
+  const known = fromErrors.find((r) => GMAIL_RATE_LIMIT_REASONS.includes(r));
+  if (known) return known;
+  if (fromErrors.length > 0) return fromErrors[0];
+  const fromDetails = reasons(error.details);
+  if (fromDetails.length > 0) return fromDetails[0];
+  return typeof error.status === "string" ? error.status : null;
+}
+
+export function isGmailRateLimit(status: number, reason: string | null): boolean {
+  return (
+    status === 429 ||
+    (status === 403 &&
+      reason !== null &&
+      (GMAIL_RATE_LIMIT_REASONS.includes(reason) ||
+        reason === "RATE_LIMIT_EXCEEDED" ||
+        reason === "RESOURCE_EXHAUSTED"))
+  );
+}
+
+/** Retry-After en segundos enteros o fecha HTTP; null si no se entiende. */
+export function parseRetryAfterMs(value: string | null, nowMs: number): number | null {
+  if (value === null) return null;
+  const v = value.trim();
+  if (/^\d+$/.test(v)) return Number(v) * 1000;
+  const t = Date.parse(v);
+  return Number.isFinite(t) ? Math.max(0, t - nowMs) : null;
+}
+
+export function gmailHttpError(status: number, reason: string | null = null): BankSyncError {
+  if (isGmailRateLimit(status, reason)) {
+    return new BankSyncError(
+      "network",
+      `Gmail limitó las consultas por cuota (HTTP ${status}). Espera un minuto y vuelve a correr.`,
+    );
+  }
   if (status === 401 || status === 403) {
     return new BankSyncError("auth", `Gmail rechazó el acceso (HTTP ${status}). ${AUTH_HINT}`);
   }
-  if (status === 429 || status >= 500) {
+  if (status >= 500) {
     return new BankSyncError("network", `Gmail no respondió (HTTP ${status}). Intenta más tarde.`);
   }
   return new BankSyncError("provider", `Gmail respondió HTTP ${status}.`);
@@ -137,32 +194,69 @@ export function createGmailSource(deps: {
   fetch: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
   log?: (line: string) => void;
+  now?: () => number;
+  minIntervalMs?: number;
 }): ReceiptSource {
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const now = deps.now ?? Date.now;
+  const minIntervalMs = deps.minIntervalMs ?? GMAIL_MIN_INTERVAL_MS;
+  let lastCallAt: number | null = null;
 
   async function attempt(url: string): Promise<Response | "threw"> {
+    if (lastCallAt !== null) {
+      const gap = lastCallAt + minIntervalMs - now();
+      if (gap > 0) await sleep(gap);
+    }
+    lastCallAt = now();
     try {
       return await deps.fetch(url, { headers: { authorization: `Bearer ${deps.accessToken}` } });
     } catch {
       return "threw";
     }
   }
-  const transient = (r: Response | "threw") =>
-    r === "threw" || r.status === 429 || r.status >= 500;
 
   async function getJson(url: string): Promise<Record<string, unknown>> {
-    let res = await attempt(url);
-    if (transient(res)) {
-      await sleep(RETRY_DELAY_MS);
-      res = await attempt(url);
+    let waited = 0;
+    let rateRetries = 0;
+    let netRetried = false;
+    for (;;) {
+      const res = await attempt(url);
+      if (res === "threw" || res.status >= 500) {
+        if (!netRetried) {
+          netRetried = true;
+          await sleep(RETRY_DELAY_MS);
+          continue;
+        }
+        if (res === "threw") throw new BankSyncError("network", "No se pudo conectar con Gmail.");
+        throw gmailHttpError(res.status);
+      }
+      if (!res.ok) {
+        // Del cuerpo solo se lee el motivo; nunca se loguea ni entra en el mensaje.
+        const body: unknown = await res.json().catch(() => null);
+        const reason = gmailErrorReason(body);
+        if (!isGmailRateLimit(res.status, reason)) throw gmailHttpError(res.status, reason);
+        const retryAfter = parseRetryAfterMs(res.headers.get("retry-after"), now());
+        const remaining = RATE_LIMIT_MAX_WAIT_MS - waited;
+        let wait: number;
+        if (retryAfter !== null) {
+          wait = Math.max(retryAfter, RATE_LIMIT_MIN_DELAY_MS);
+          if (wait > remaining) throw gmailHttpError(res.status, reason);
+        } else {
+          wait = Math.min(RATE_LIMIT_BASE_DELAY_MS * 2 ** rateRetries, remaining);
+          if (wait <= 0) throw gmailHttpError(res.status, reason);
+        }
+        deps.log?.(`Gmail pidió esperar por cuota; reintento en ${Math.ceil(wait / 1000)} s.`);
+        await sleep(wait);
+        waited += wait;
+        rateRetries++;
+        continue;
+      }
+      const json: unknown = await res.json().catch(() => null);
+      if (json === null || typeof json !== "object") {
+        throw new BankSyncError("provider", "Gmail devolvió una respuesta inesperada.");
+      }
+      return json as Record<string, unknown>;
     }
-    if (res === "threw") throw new BankSyncError("network", "No se pudo conectar con Gmail.");
-    if (!res.ok) throw gmailHttpError(res.status);
-    const json: unknown = await res.json().catch(() => null);
-    if (json === null || typeof json !== "object") {
-      throw new BankSyncError("provider", "Gmail devolvió una respuesta inesperada.");
-    }
-    return json as Record<string, unknown>;
   }
 
   return {

@@ -99,11 +99,13 @@ export async function findUnlinkedReceipts(
   }
 }
 
-/** Ventana de movimientos candidatos (SQL de docs/receipts.md §6): gastos de bank/credit_card sin ticket. */
+/**
+ * Ventana de movimientos candidatos (SQL de docs/receipts.md §6): gastos de bank/credit_card sin
+ * ticket, en todas las monedas (planReceiptLinks separa exacto y tipo de cambio).
+ */
 export async function findLinkCandidates(
   db: ScriptDb,
   userId: string,
-  currency: string,
   from: string,
   to: string,
 ): Promise<LinkCandidate[]> {
@@ -129,7 +131,6 @@ export async function findLinkCandidates(
         and(
           eq(transactions.userId, userId),
           eq(transactions.type, "expense"),
-          eq(accounts.currency, currency),
           inArray(accounts.type, [...RECEIPT_LINK_ACCOUNT_TYPES] as ("bank" | "credit_card")[]),
           gte(transactions.occurredAt, from),
           lte(transactions.occurredAt, to),

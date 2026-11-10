@@ -1,0 +1,2 @@
+ALTER TABLE "receipts" ADD COLUMN "fx_rate_micro" bigint;--> statement-breakpoint
+ALTER TABLE "receipts" ADD CONSTRAINT "receipts_fx_rate_micro_positive" CHECK ("receipts"."fx_rate_micro" is null or "receipts"."fx_rate_micro" > 0);

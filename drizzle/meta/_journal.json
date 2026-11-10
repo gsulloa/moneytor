@@ -57,6 +57,13 @@
       "when": 1794346498385,
       "tag": "0007_receipts",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1794352655696,
+      "tag": "0008_receipt_fx_rate",
+      "breakpoints": true
     }
   ]
 }
