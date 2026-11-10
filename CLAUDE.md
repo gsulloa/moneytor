@@ -52,9 +52,39 @@ no implementa.
 | 5. Fix (máx. 1 ronda) | `coder` en modo fix, luego `reviewer` re-verifica una vez | sonnet |
 
 Los gates (plan, PR, hallazgos, cierre) son **automáticos**: solo hay pausa si el
-planner devuelve `BLOCKED — QUESTIONS:`. Con `VERDICT: WORKS` la PR pasa a ready.
-**Nunca se mergea**: el merge lo hace el humano. Una rama por issue
-(`feat/<issue>-<slug>`) desde `main`; nunca commitear en `main`.
+planner devuelve `BLOCKED — QUESTIONS:`. Con `VERDICT: WORKS` la PR pasa a ready;
+el merge sigue la regla de abajo.
+Una rama por issue (`feat/<issue>-<slug>`) desde `main`; nunca commitear en `main`.
+
+### Regla de merge
+
+- El orquestador (hilo principal) **puede mergear** una PR
+  (`gh pr merge --squash --delete-branch`) solo si se cumplen **todas**:
+  - el reviewer devolvió `VERDICT: WORKS`;
+  - CI / `pnpm check` en verde;
+  - la PR no es draft.
+- Tras mergear: actualiza `main` en local y verifica que `pnpm check` siga verde. Si
+  se rompe, abre una PR de fix de inmediato.
+- Los subagentes (planner, coder, reviewer) **nunca** mergean.
+- Nunca force-push a `main` ni merge con checks en rojo.
+
+### Cómo lanzar agentes
+
+- Toda tarea se ejecuta con subagentes. Planeación y exploración usan el último
+  modelo de Opus; implementación, review y fixes usan Sonnet (como en la tabla).
+- Si el usuario pide "lanzar agentes" para issues: un agente por issue, en segundo
+  plano, con `isolation: worktree` cuando corren varios en paralelo. Cada agente
+  sigue este CLAUDE.md y `PIPELINE.md` completos (plan → código → PR draft → review →
+  máx. 1 fix → ready).
+  - Por defecto, salvo que el usuario diga otra cosa: agentes Opus con esfuerzo medio
+    cuando pide orquestar agentes, y modo bypass permissions.
+  - "Con las mismas reglas de hasta ahora" significa exactamente esta sección más
+    Seguridad y Bancos.
+- El handoff a cada agente debe ser explícito: número de issue, nombre de rama, ruta
+  del plan, número de PR. Los agentes no comparten contexto.
+- Tras crear cada issue o PR, agrega la entrada a la bitácora diaria (regla global).
+- En las issues de orquestación (#28 bank-sync y la de la app), actualiza el estado
+  de la sub-issue con el skill `orchestration-issues`.
 
 ## Convenciones de código
 
@@ -85,6 +115,39 @@ planner devuelve `BLOCKED — QUESTIONS:`. Con `VERDICT: WORKS` la PR pasa a rea
 - **Ownership check** en updates y deletes (`where id = ? and user_id = ?`).
 - **Sin SQL crudo con interpolación**: Drizzle o `sql` con parámetros.
 - Secretos solo en variables de entorno; nada sensible en código ni en el cliente.
+
+## Bancos (bank-sync e inspección)
+
+Reglas para scrapers e inspección de bancos. Detalle en `docs/bank-sync.md`.
+
+- **Inspección** de un banco nuevo o un sitio que cambió: usa el navegador real del
+  usuario (Chrome de bank-sync con `--connect`, perfil `~/.bank-sync/chrome-profile`,
+  puerto 9222), no iteración de prueba y error con scripts. Pide al usuario que inicie
+  sesión él mismo ("avísame cuando inicies sesión"). Nunca tipees sus credenciales.
+- **Sin** stealth, spoofing de fingerprint ni evasión de antibot o captcha. Si un
+  sitio bloquea (antibot, Turnstile, 403, páginas degradadas): detente, documéntalo y
+  busca una alternativa como exportar archivo o importar por web. Ej.: Santander España
+  usa el import de `.xls`.
+- **Nunca** leas, extraigas ni loguees tokens, cookies, localStorage/sessionStorage ni
+  headers `Authorization`. Para obtener JSON, deja que la página haga la llamada y
+  captura la respuesta con `page.on("response")`.
+- Máximo **1 intento de login por ejecución**, sin reintentos automáticos del login
+  (puede bloquear la clave). No relances ejecuciones contra un banco que bloquea;
+  espera la siguiente programada.
+- Nunca uses la DB de producción para pruebas. Las ejecuciones reales contra la DB del
+  usuario las hace él (o con su pedido explícito) con `--email <email de moneytor del
+  usuario>`, primero dry-run y luego `--commit`.
+- Datos personales:
+  - Nunca loguees, commitees ni pongas en issues/PRs credenciales, RUT completo, IBAN
+    completo, números de cuenta/tarjeta, nombres de titulares ni muestras reales (PDFs,
+    xls, capturas).
+  - Las capturas van en `.bank-sync/` (gitignored) y sanitizadas.
+  - Los hallazgos en issues van con valores enmascarados.
+- Las credenciales nunca van por argv: usa variables de entorno, prompt oculto o el
+  Keychain de macOS (ejecuciones programadas).
+- Programación (`pnpm bank-sync:schedule`, launchd 09:30 y 21:00): Banco de Chile corre
+  headless, Falabella corre headful. Wise es manual con `--connect` y Santander España
+  usa el import web de `.xls`.
 
 ## Límites de capa gratuita
 
