@@ -3,6 +3,7 @@
 > **Estado:** diseño cerrado, **sin implementar**. Origen: issue #68. Las piezas se construyen en
 > el orden de [Plan de implementación](#11-plan-de-implementación). Lo marcado **POR VERIFICAR**
 > depende de pasos del usuario ([sección 10](#10-por-verificar-requiere-al-usuario)).
+> R2 (parser puro) implementado en #72.
 
 ## 1. Objetivo y flujo
 
@@ -119,6 +120,19 @@ decimales`, sin float).
 4. `Σ importes de líneas = TOTAL (€) = TOTAL de la tabla de IVA = importe pagado`.
 5. Fecha válida (`isValidIsoDate`) y no futura respecto de hoy en `Europe/Madrid`.
 
+### Decisiones provisionales del parser (R2)
+
+Se revisan con las muestras de [§10.3](#10-por-verificar-requiere-al-usuario).
+
+- Columnas o texto se decide **por fila**: si la cabecera trae celdas separadas y la fila se lee por
+  columnas, se usan; si no, regex de respaldo sobre `row.text`.
+- Granel: fila `<cnt> <descripción>` sin importe seguida de la sublínea `0,532 kg 2,99 €/kg 1,59`;
+  `Cnt.` debe ser 1.
+- `Cnt.` > 1 exige `P. Unit`; sin él el ticket queda en `review`.
+- Importes negativos (descuentos, devoluciones) ⇒ `review`; cualquier otra fila desconocida también.
+- Bloque de pago estricto: exactamente una fila `<MEDIO> <importe>` entre `TOTAL (€)` y la tabla de IVA
+  (`TARJETA BANCARIA` → `card`, `EFECTIVO` → `cash`, otro → `other`); pago dividido o cambio ⇒ `review`.
+
 ### Trampas
 
 - **El IVA no viene por línea**: si la tabla tiene un solo tipo, todas las líneas reciben ese
@@ -201,8 +215,9 @@ export type ReceiptFormat = {
 `ParsedReceipt` **no tiene campos** para NIF, dirección, teléfono, OP, tarjeta, AUT, ARC, AID ni
 marca: el parser los lee solo para ubicarse y los descarta.
 
-`productKey`: `normalizeDescription` (`src/lib/sync-engine/text.ts`) → reemplaza todo carácter que no
-sea `A-Z`, `Ñ`, `0-9` o espacio por espacio → colapsa espacios → recorta a 120 caracteres. **No**
+`productKey`: `normalizeDescription` (`src/lib/sync-engine/text.ts`, que quita diacríticos: `Ñ`
+llega como `N`) → reemplaza todo carácter que no sea `A-Z`, `0-9` o espacio por espacio → colapsa
+espacios → recorta a 120 caracteres. `PIÑA` y `PINA` comparten clave (aceptado). **No**
 quita tamaños: `LECHE ENTERA 1L` y `LECHE ENTERA 1,5L` son productos distintos.
 
 ## 4. Acceso al correo (CLI `receipts-sync`)
@@ -565,7 +580,7 @@ limit 50
 
 ### 7.5 `/tickets/productos/[key]` — evolución del precio (2 consultas en paralelo)
 
-`key` decodificado y validado con zod (`string`, 1–120, `^[A-Z0-9Ñ ]+$`); sin filas ⇒ `notFound()`.
+`key` decodificado y validado con zod (`string`, 1–120, `^[A-Z0-9 ]+$`); sin filas ⇒ `notFound()`.
 
 Puntos de precio (últimos 100):
 
