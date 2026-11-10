@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BankSyncError } from "./errors.ts";
-import { gotoWithRetry, isTransientNavError } from "./nav.ts";
+import { classifyNavFailure, gotoWithRetry, isTransientNavError } from "./nav.ts";
 import type { GotoPage } from "./nav.ts";
 
 function fakePage(steps: (Error | number)[]) {
@@ -92,4 +92,65 @@ test("retries: 0 no reintenta", async () => {
     (e) => e instanceof BankSyncError && e.code === "network",
   );
   assert.equal(calls.length, 1);
+});
+
+const httpFail = () =>
+  new Error("page.goto: net::ERR_HTTP_RESPONSE_CODE_FAILURE at https://www.bancofalabella.cl/");
+
+function emitterPage(steps: (Error | number)[], statuses: number[]) {
+  const handlers = new Set<(r: never) => void>();
+  let n = 0;
+  const page: GotoPage = {
+    on: (_e, fn) => void handlers.add(fn as never),
+    off: (_e, fn) => void handlers.delete(fn as never),
+    goto: async () => {
+      const step = steps[Math.min(n, steps.length - 1)];
+      const status = statuses[Math.min(n, statuses.length - 1)];
+      n++;
+      for (const h of handlers) {
+        h({
+          status: () => status,
+          request: () => ({ isNavigationRequest: () => true, frame: () => ({ parentFrame: () => null }) }),
+        } as never);
+      }
+      if (step instanceof Error) throw step;
+      return { status: () => step };
+    },
+  };
+  return { page, handlers, count: () => n };
+}
+
+test("ERR_HTTP_RESPONSE_CODE_FAILURE es transitorio y se reintenta una vez", async () => {
+  assert.equal(isTransientNavError(httpFail()), true);
+  const { page, calls } = fakePage([httpFail(), 200]);
+  const { o, state } = opts();
+  assert.equal((await gotoWithRetry(page, "https://x/", o))?.status(), 200);
+  assert.equal(calls.length, 2);
+  assert.equal(state.pauses, 1);
+});
+
+test("fallo HTTP final: 403 -> antibot, 522 -> maintenance, sin estado -> network", async () => {
+  const a = emitterPage([httpFail()], [403]);
+  await assert.rejects(
+    gotoWithRetry(a.page, "https://x/", opts().o),
+    (e) => e instanceof BankSyncError && e.code === "antibot",
+  );
+  assert.equal(a.count(), 2);
+  assert.equal(a.handlers.size, 0);
+  const m = emitterPage([httpFail()], [522]);
+  await assert.rejects(
+    gotoWithRetry(m.page, "https://x/", opts().o),
+    (e) => e instanceof BankSyncError && e.code === "maintenance",
+  );
+  await assert.rejects(
+    gotoWithRetry(fakePage([httpFail()]).page, "https://x/", opts().o),
+    (e) => e instanceof BankSyncError && e.code === "network",
+  );
+});
+
+test("classifyNavFailure", () => {
+  assert.equal(classifyNavFailure(429, "X").code, "antibot");
+  assert.equal(classifyNavFailure(503, "X").code, "maintenance");
+  assert.equal(classifyNavFailure(404, "X").code, "network");
+  assert.equal(classifyNavFailure(null, "X").code, "network");
 });
