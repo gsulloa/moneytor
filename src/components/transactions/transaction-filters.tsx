@@ -51,9 +51,10 @@ export function TransactionFilters({
           id="filter-category"
           className="w-full"
           name="category"
-          defaultValue={filters.categoryId ?? ""}
+          defaultValue={filters.uncategorized ? "none" : (filters.categoryId ?? "")}
         >
           <NativeSelectOption value="">Todas las categorías</NativeSelectOption>
+          <NativeSelectOption value="none">Sin categoría</NativeSelectOption>
           {CATEGORY_KINDS.map((kind) => (
             <NativeSelectOptGroup key={kind} label={CATEGORY_KIND_LABELS[kind].plural}>
               {categories

@@ -80,6 +80,8 @@ export function transferLegs(t: TransactionListItem): { from: TransferLeg; to: T
 export type TransactionFilters = {
   accountId?: string;
   categoryId?: string;
+  /** `category=none`: ingresos/gastos sin categoría o en «Por categorizar». */
+  uncategorized?: boolean;
   from?: string;
   to?: string;
 };
@@ -171,7 +173,8 @@ export function parseTransactionSearchParams(
   const account = first(raw.account);
   if (account && z.uuid().safeParse(account).success) filters.accountId = account;
   const category = first(raw.category);
-  if (category && z.uuid().safeParse(category).success) filters.categoryId = category;
+  if (category === "none") filters.uncategorized = true;
+  else if (category && z.uuid().safeParse(category).success) filters.categoryId = category;
   const from = first(raw.from);
   if (from && isValidIsoDate(from)) filters.from = from;
   const to = first(raw.to);
@@ -185,7 +188,8 @@ export function buildMovimientosHref(
 ): string {
   const qs = new URLSearchParams();
   if (filters.accountId) qs.set("account", filters.accountId);
-  if (filters.categoryId) qs.set("category", filters.categoryId);
+  if (filters.uncategorized) qs.set("category", "none");
+  else if (filters.categoryId) qs.set("category", filters.categoryId);
   if (filters.from) qs.set("from", filters.from);
   if (filters.to) qs.set("to", filters.to);
   if (cursor) qs.set("cursor", encodeCursor(cursor));
@@ -194,7 +198,7 @@ export function buildMovimientosHref(
 }
 
 export function hasActiveFilters(f: TransactionFilters): boolean {
-  return !!(f.accountId || f.categoryId || f.from || f.to);
+  return !!(f.accountId || f.categoryId || f.uncategorized || f.from || f.to);
 }
 
 const DATE_FORMAT = new Intl.DateTimeFormat("es-CL", {

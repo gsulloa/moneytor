@@ -18,7 +18,7 @@ import type { CategoryOption, TransactionListItem } from "../lib/transactions";
 import { listAccountsWithBalance } from "./accounts";
 import { listBudgetsWithProgress } from "./budgets";
 import { activeCategoriesQuery, listCategories } from "./categories";
-import { listRecentTransactions } from "./transactions";
+import { listRecentTransactions, pendingCountQuery } from "./transactions";
 
 export function periodSummaryQuery(userId: string, range: PeriodRange) {
   const db = getDb();
@@ -90,20 +90,25 @@ export type DashboardData = {
   categories: CategoryOption[]; // activas, ambos tipos
   budgets: BudgetListItem[];
   recent: TransactionListItem[];
+  pendingCount: number; // ingresos/gastos por categorizar
 };
 
 /**
  * Dashboard en 4 peticiones en paralelo, todas filtradas por userId. Q2 es una sola petición
- * HTTP (db.batch) con 2 sentencias: resumen del periodo y categorías activas.
+ * HTTP (db.batch) con 3 sentencias: resumen del periodo, categorías activas y conteo de pendientes por categorizar.
  */
 export async function getDashboardData(
   userId: string,
   range: PeriodRange,
   budgetReferenceDate: string,
 ): Promise<DashboardData> {
-  const [accountRows, [summaryRows, categoryRows], budgets, recent] = await Promise.all([
+  const [accountRows, [summaryRows, categoryRows, pendingRows], budgets, recent] = await Promise.all([
     listAccountsWithBalance(userId), // Q1
-    getDb().batch([periodSummaryQuery(userId, range), activeCategoriesQuery(userId)]), // Q2
+    getDb().batch([
+      periodSummaryQuery(userId, range),
+      activeCategoriesQuery(userId),
+      pendingCountQuery(userId),
+    ]), // Q2
     listBudgetsWithProgress(userId, budgetReferenceDate), // Q3
     listRecentTransactions(userId, DASHBOARD_RECENT_LIMIT), // Q4
   ]);
@@ -128,5 +133,6 @@ export async function getDashboardData(
     categories: categoryOptions,
     budgets,
     recent,
+    pendingCount: pendingRows[0]?.count ?? 0,
   };
 }
