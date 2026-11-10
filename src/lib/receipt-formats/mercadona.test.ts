@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { normalizeDescription } from "../sync-engine/text.ts";
 import { RECEIPT_FORMATS, getReceiptFormat } from "./index.ts";
-import { FIXTURE_SECRETS, FIXTURE_TODAY, mercadonaRows } from "./mercadona.fixture.ts";
+import { FIXTURE_SECRETS, FIXTURE_TODAY, SAMPLE_PRODUCTS, mercadonaRows } from "./mercadona.fixture.ts";
 import type { FixtureOptions, FixtureProductRow } from "./mercadona.fixture.ts";
 import { mercadona } from "./mercadona.ts";
 import type { ReceiptRow } from "./types.ts";
@@ -386,4 +386,164 @@ test("catalán: errores sin datos sensibles", () => {
 test("cabecera desconocida sigue fallando", () => {
   const errors = errParse(mercadonaRows({ lang: "ca", omit: ["header"] }));
   assert.ok(errors.join(" ").includes("Falta la cabecera de productos"));
+});
+
+const NO_CNT_VARIANTS = [
+  { lang: "es", descHeaderX: 40 },
+  { lang: "es", descHeaderX: 10 },
+  { lang: "ca", descHeaderX: 40 },
+  { lang: "ca", descHeaderX: 10 },
+] as const;
+
+function noCntParse(
+  v: (typeof NO_CNT_VARIANTS)[number],
+  layout: "columns" | "text",
+  products: FixtureProductRow[],
+  total: string,
+  vat: [string, string, string, string],
+) {
+  return okParse(
+    mercadonaRows({
+      ...single(products, total, vat, layout),
+      lang: v.lang,
+      cnt: false,
+      descHeaderX: v.descHeaderX,
+    }),
+  );
+}
+
+test("sin Cnt.: mismo resultado que con Cnt.", () => {
+  for (const { lang, descHeaderX } of NO_CNT_VARIANTS) {
+    for (const layout of LAYOUTS) {
+      assert.deepEqual(
+        okParse(mercadonaRows({ lang, layout, cnt: false, descHeaderX })),
+        okParse(mercadonaRows({ lang, layout })),
+      );
+    }
+  }
+});
+
+test("sin Cnt.: la cabecera se reconoce", () => {
+  for (const { lang, descHeaderX } of NO_CNT_VARIANTS) {
+    for (const layout of LAYOUTS) {
+      const rows = mercadonaRows({ lang, layout, cnt: false, descHeaderX });
+      assert.ok(rows.some((r) => /^Descripci(ón|ó) P\. Unit/u.test(r.text)));
+      assert.ok(!rows.some((r) => r.text.startsWith("Cnt.")));
+      okParse(rows);
+    }
+  }
+});
+
+test("sin Cnt.: descripción que empieza con número", () => {
+  for (const v of NO_CNT_VARIANTS) {
+    for (const layout of LAYOUTS) {
+      const a = noCntParse(
+        v,
+        layout,
+        [{ qty: "1", desc: "24 HUEVOS CLASE M", amount: "2,10" }],
+        "2,10",
+        ["4", "2,02", "0,08", "2,10"],
+      );
+      assert.equal(a.items[0].quantity, 1);
+      assert.equal(a.items[0].description, "24 HUEVOS CLASE M");
+      const b = noCntParse(
+        v,
+        layout,
+        [{ qty: "2", desc: "24 HUEVOS CLASE M", unit: "2,10", amount: "4,20" }],
+        "4,20",
+        ["4", "4,04", "0,16", "4,20"],
+      );
+      assert.equal(b.items[0].quantity, 2);
+      assert.equal(b.items[0].unitPriceMinor, 210);
+      assert.equal(b.items[0].totalMinor, 420);
+      assert.equal(b.items[0].description, "24 HUEVOS CLASE M");
+    }
+  }
+});
+
+test("sin Cnt.: varias unidades con P. Unit relleno", () => {
+  for (const v of NO_CNT_VARIANTS) {
+    for (const layout of LAYOUTS) {
+      const desc = v.lang === "ca" ? "LLET DESNATADA P" : "LECHE DESNATADA P";
+      const r = noCntParse(
+        v,
+        layout,
+        [{ qty: "6", desc, unit: "0,85", amount: "5,10" }],
+        "5,10",
+        ["4", "4,90", "0,20", "5,10"],
+      );
+      assert.equal(r.items[0].quantity, 6);
+      assert.equal(r.items[0].unitPriceMinor, 85);
+      assert.equal(r.items[0].totalMinor, 510);
+    }
+  }
+});
+
+test("sin Cnt.: P. Unit relleno con cantidad 1", () => {
+  for (const v of NO_CNT_VARIANTS) {
+    for (const layout of LAYOUTS) {
+      const r = noCntParse(
+        v,
+        layout,
+        [{ qty: "1", desc: "FILETE PECHUGA", unit: "4,50", amount: "4,50" }],
+        "4,50",
+        ["10", "4,09", "0,41", "4,50"],
+      );
+      assert.equal(r.items[0].quantity, 1);
+      assert.equal(r.items[0].unitPriceMinor, 450);
+      assert.equal(r.items[0].totalMinor, 450);
+    }
+  }
+});
+
+test("sin Cnt.: columna de importe por coordenadas", () => {
+  for (const v of NO_CNT_VARIANTS) {
+    const desc = v.lang === "ca" ? "AIGUA 1,20" : "COLA ZERO 1,20";
+    const r = noCntParse(
+      v,
+      "columns",
+      [{ qty: "1", desc, amount: "1,20" }],
+      "1,20",
+      ["10", "1,09", "0,11", "1,20"],
+    );
+    assert.equal(r.items[0].description, desc);
+    assert.equal(r.items[0].unitPriceMinor, null);
+  }
+});
+
+test("sin Cnt.: granel", () => {
+  for (const v of NO_CNT_VARIANTS) {
+    for (const layout of LAYOUTS) {
+      const r = noCntParse(
+        v,
+        layout,
+        [
+          { qty: "1", desc: "PLATANO" },
+          { weight: "0,532", perKg: "2,99", amount: "1,59" },
+        ],
+        "1,59",
+        ["4", "1,53", "0,06", "1,59"],
+      );
+      assert.equal(r.items[0].weightG, 532);
+      assert.equal(r.items[0].unitPriceMinor, 299);
+    }
+  }
+});
+
+test("sin Cnt.: fila desconocida sigue en review", () => {
+  for (const { lang, descHeaderX } of NO_CNT_VARIANTS) {
+    for (const layout of LAYOUTS) {
+      const errors = errParse(
+        mercadonaRows({
+          layout,
+          lang,
+          cnt: false,
+          descHeaderX,
+          products: [...SAMPLE_PRODUCTS, { raw: "CUPON AHORRO" }],
+        }),
+      );
+      assert.ok(errors.join(" ").includes("no reconocida"));
+      noSecrets(errors);
+    }
+  }
 });

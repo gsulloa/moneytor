@@ -20,6 +20,8 @@ export type FixtureOptions = {
   date?: string; // "DD/MM/YYYY HH:MM"
   omit?: ("date" | "factura" | "header" | "total" | "vat")[];
   phoneSplit?: boolean;
+  cnt?: boolean; // false = cabecera sin "Cnt." (variante #85). Default true.
+  descHeaderX?: number; // x de "Descripción" cuando cnt = false. Default 40.
 };
 
 export const FIXTURE_TODAY = "2026-11-10";
@@ -103,7 +105,19 @@ export function mercadonaRows(opts: FixtureOptions = {}): ReceiptRow[] {
   if (!omit.includes("date")) out.push(single(`${date} OP: 111111`));
   if (!omit.includes("factura")) out.push(single("FACTURA SIMPLIFICADA: 0000-000-000000"));
 
-  if (!omit.includes("header")) {
+  if (!omit.includes("header") && opts.cnt === false) {
+    out.push(
+      cols
+        ? {
+            cells: [
+              { x: opts.descHeaderX ?? 40, text: L.desc },
+              { x: 200, text: "P. Unit" },
+              { x: 260, text: L.importe },
+            ],
+          }
+        : single(`${L.desc} P. Unit ${L.importe}`),
+    );
+  } else if (!omit.includes("header")) {
     out.push(
       cols
         ? {
