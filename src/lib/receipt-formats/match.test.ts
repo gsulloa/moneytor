@@ -38,6 +38,7 @@ test("un candidato ⇒ link", () => {
   const d = decide(receipt(), [tx()]);
   assert.equal(d?.kind, "link");
   assert.equal(d?.kind === "link" && d.tx.id, "T1");
+  assert.equal(d?.kind === "link" && d.fxRateMicro, null);
 });
 
 test("sin candidatos ⇒ pending", () => {
@@ -57,7 +58,6 @@ test("reglas que descartan al candidato", () => {
   const bad: Partial<LinkCandidate>[] = [
     { occurredAt: "2026-01-08" },
     { occurredAt: "2026-01-02" },
-    { currency: "USD" },
     { accountType: "cash" },
     { type: "income" },
     { note: "LIDL" },
@@ -113,7 +113,7 @@ test("efectivo no busca ni cuenta como compartido", () => {
 test("linkCounts", () => {
   assert.deepEqual(
     linkCounts([
-      { kind: "link", tx: tx() },
+      { kind: "link", tx: tx(), fxRateMicro: null },
       { kind: "pending" },
       { kind: "pending" },
       { kind: "review", candidates: 2, shared: false },
@@ -121,4 +121,106 @@ test("linkCounts", () => {
     ]),
     { link: 1, pending: 2, review: 1, cash: 1 },
   );
+});
+
+function clp(over: Partial<LinkCandidate> = {}): LinkCandidate {
+  return tx({
+    currency: "CLP",
+    accountType: "credit_card",
+    accountName: "Visa CLP",
+    note: "MERCADONA C/ CAMPOS CR",
+    amountMinor: 47141,
+    ...over,
+  });
+}
+const rEur = (over: Partial<LinkableReceipt> = {}) => receipt({ totalMinor: 4209, ...over });
+
+test("otra moneda: un candidato dentro de la banda ⇒ link con tasa", () => {
+  const d = decide(rEur(), [clp()]);
+  assert.equal(d?.kind, "link");
+  assert.equal(d?.kind === "link" && d.fxRateMicro, 1120004752);
+});
+
+test("otra moneda: fuera de la banda ⇒ pendiente", () => {
+  assert.deepEqual(decide(rEur(), [clp({ amountMinor: 30000 })]), { kind: "pending" });
+});
+
+test("otra moneda: dos dentro de la banda sin diferencia clara ⇒ review", () => {
+  assert.deepEqual(decide(rEur(), [clp({ id: "T1" }), clp({ id: "T2", amountMinor: 47300 })]), {
+    kind: "review",
+    candidates: 2,
+    shared: false,
+  });
+});
+
+test("otra moneda: dos dentro de la banda con diferencia clara ⇒ link al más cercano", () => {
+  const d = decide(rEur(), [clp({ id: "T1" }), clp({ id: "T2", amountMinor: 51000 })]);
+  assert.equal(d?.kind === "link" && d.tx.id, "T1");
+});
+
+test("misma moneda: monto exacto como hoy y gana sobre FX", () => {
+  const d = decide(receipt(), [tx(), clp({ id: "T9", amountMinor: 1382 })]);
+  assert.equal(d?.kind === "link" && d.tx.id, "T1");
+  assert.equal(d?.kind === "link" && d.fxRateMicro, null);
+  assert.deepEqual(decide(receipt(), [tx({ amountMinor: 1235 })]), { kind: "pending" });
+});
+
+test("otra moneda: reglas que descartan", () => {
+  const bad: Partial<LinkCandidate>[] = [
+    { accountType: "cash" },
+    { type: "income" },
+    { note: "LIDL" },
+    { linked: true },
+    { occurredAt: "2026-01-08" },
+  ];
+  for (const over of bad) {
+    assert.deepEqual(decide(rEur(), [clp(over)]), { kind: "pending" }, JSON.stringify(over));
+  }
+});
+
+test("otra moneda: referencia = mediana de candidatos únicos", () => {
+  const e = (id: string, on: string) => rEur({ externalId: id, purchasedOn: on, totalMinor: 1000 });
+  const m = planReceiptLinks(
+    [
+      e("A", "2026-01-05"),
+      e("B", "2026-01-15"),
+      e("C", "2026-01-25"),
+      e("D", "2026-02-05"),
+    ],
+    [
+      clp({ id: "TA", occurredAt: "2026-01-05", amountMinor: 10000 }),
+      clp({ id: "TB", occurredAt: "2026-01-15", amountMinor: 10100 }),
+      clp({ id: "TC", occurredAt: "2026-01-25", amountMinor: 9900 }),
+      clp({ id: "TD1", occurredAt: "2026-02-05", amountMinor: 10000 }),
+      clp({ id: "TD2", occurredAt: "2026-02-05", amountMinor: 11200 }),
+    ],
+    RE,
+  );
+  const link = (k: string) => {
+    const d = m.get(k);
+    return d?.kind === "link" ? { id: d.tx.id, rate: d.fxRateMicro } : d;
+  };
+  assert.deepEqual(link("A"), { id: "TA", rate: 1_000_000_000 });
+  assert.deepEqual(link("B"), { id: "TB", rate: 1_010_000_000 });
+  assert.deepEqual(link("C"), { id: "TC", rate: 990_000_000 });
+  assert.deepEqual(link("D"), { id: "TD1", rate: 1_000_000_000 });
+});
+
+test("otra moneda: par sin referencia ⇒ review", () => {
+  assert.deepEqual(decide(rEur(), [clp({ currency: "USD" })]), {
+    kind: "review",
+    candidates: 1,
+    shared: false,
+  });
+});
+
+test("otra moneda: dos tickets con el mismo único candidato ⇒ compartido", () => {
+  const m = planReceiptLinks(
+    [rEur({ externalId: "A" }), rEur({ externalId: "B" })],
+    [clp()],
+    RE,
+  );
+  const shared = { kind: "review", candidates: 1, shared: true };
+  assert.deepEqual(m.get("A"), shared);
+  assert.deepEqual(m.get("B"), shared);
 });
