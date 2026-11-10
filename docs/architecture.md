@@ -231,3 +231,9 @@ Pantalla `/movimientos/por-categorizar` (y filtro «Sin categoría» en `/movimi
 - **Aislamiento:** los scripts corren como administrador local y no usan `requireUser()`. El `userId` sale únicamente de `--email` (consulta a `neon_auth.user`) y se pasa explícitamente a cada consulta de `scripts/bank-sync/core/repo.ts`, que filtra siempre por `user_id`; las escrituras validan que cuentas y categorías sean del mismo usuario dentro de la transacción.
 - **Deshacer:** los movimientos nuevos cuelgan de una fila de `imports` (`bank-sync:<proveedor> <desde>..<hasta>`), así que "Deshacer importación" los revierte; las conversiones `convert:transfer` se restauran a su estado previo y deshacer una corrida ya convertida por otra posterior se bloquea (orden inverso). Los movimientos existentes que solo se enlazan conservan su `external_id`.
 - Guía de uso y de cómo agregar proveedores: [`docs/bank-sync.md`](bank-sync.md).
+
+## Tickets de compra (diseño)
+
+Importación del detalle de los tickets digitales de Mercadona desde Gmail con una CLI local
+(`receipts-sync`), tablas `receipts` y `receipt_items` y pantallas de análisis en `/tickets`.
+**Todavía no implementado**: diseño, decisiones y plan de PRs en [`docs/receipts.md`](receipts.md).
