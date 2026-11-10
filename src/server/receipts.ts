@@ -4,14 +4,24 @@ import { getDb } from "../db";
 import { receiptPaymentMethod } from "../db/schema";
 import {
   RECEIPT_PAYMENT_METHODS,
+  PRODUCT_PRICE_POINTS_LIMIT,
+  PRODUCT_RANKING_LIMIT,
   RECEIPTS_PAGE_SIZE,
+  productKeySchema,
   receiptIdSchema,
+  type ProductHistory,
+  type ProductMonthRow,
+  type ProductOrder,
+  type ProductPricePoint,
+  type ProductRankingRow,
   type ReceiptCursor,
   type ReceiptDetail,
   type ReceiptLine,
   type ReceiptListItem,
+  type ReceiptMonthRow,
   type ReceiptPaymentMethodValue,
 } from "../lib/receipts";
+import type { PeriodRange } from "../lib/periods";
 import { rowsOf } from "./bank-imports";
 
 // Lecturas de tickets (docs/receipts.md §7.2–7.3). SQL builder exportado + mapper puro,
@@ -145,4 +155,156 @@ export async function getReceiptDetail(
   const res = await getDb().execute(receiptDetailSql(userId, id));
   const row = rowsOf(res)[0];
   return row ? mapReceiptDetailRow(row) : null;
+}
+
+// --- R6: análisis (docs/receipts.md §7.2, §7.4, §7.5). Agregaciones en SQL; el JS solo mapea. ---
+
+export function receiptMonthlySummarySql(userId: string, since: string): SQL {
+  return sql`
+    select to_char(r.purchased_on, 'YYYY-MM') as month, r.currency,
+           sum(r.total_minor)::bigint as spent_minor,
+           count(*)::int as visits,
+           (sum(r.total_minor) / count(*))::bigint as avg_ticket_minor,
+           (max(sum(r.total_minor)) over (partition by r.currency))::bigint as max_spent_minor
+    from receipts r
+    where r.user_id = ${userId}::uuid and r.purchased_on >= ${since}::date
+    group by 1, 2
+    order by 1 desc, 2
+  `;
+}
+
+export function mapReceiptMonthRow(r: Record<string, unknown>): ReceiptMonthRow {
+  return {
+    month: String(r.month),
+    currency: String(r.currency),
+    spentMinor: Number(r.spent_minor),
+    visits: Number(r.visits),
+    avgTicketMinor: Number(r.avg_ticket_minor),
+    maxSpentMinor: Number(r.max_spent_minor),
+  };
+}
+
+export async function getReceiptMonthlySummary(
+  userId: string,
+  since: string,
+): Promise<ReceiptMonthRow[]> {
+  const res = await getDb().execute(receiptMonthlySummarySql(userId, since));
+  return rowsOf(res).map(mapReceiptMonthRow);
+}
+
+export function productRankingSql(userId: string, range: PeriodRange, orden: ProductOrder): SQL {
+  // Fragmento fijo elegido en TS: `orden` nunca se interpola como texto.
+  const orderBy = orden === "frecuencia" ? sql`count(distinct i.receipt_id) desc, ` : sql``;
+  return sql`
+    select i.product_key, max(i.description) as description, r.currency,
+           sum(i.total_minor)::bigint as spent_minor,
+           count(distinct i.receipt_id)::int as visits,
+           sum(i.quantity)::int as units,
+           sum(i.weight_g)::bigint as weight_g
+    from receipt_items i
+    join receipts r on r.id = i.receipt_id and r.user_id = ${userId}::uuid
+    where i.user_id = ${userId}::uuid
+      and r.purchased_on between ${range.start}::date and ${range.end}::date
+    group by i.product_key, r.currency
+    order by ${orderBy} sum(i.total_minor) desc, i.product_key
+    limit ${PRODUCT_RANKING_LIMIT}
+  `;
+}
+
+export function mapProductRankingRow(r: Record<string, unknown>): ProductRankingRow {
+  return {
+    productKey: String(r.product_key),
+    description: String(r.description),
+    currency: String(r.currency),
+    spentMinor: Number(r.spent_minor),
+    visits: Number(r.visits),
+    units: Number(r.units),
+    weightG: numOrNull(r.weight_g),
+  };
+}
+
+export async function listTopProducts(
+  userId: string,
+  range: PeriodRange,
+  orden: ProductOrder,
+): Promise<ProductRankingRow[]> {
+  const res = await getDb().execute(productRankingSql(userId, range, orden));
+  return rowsOf(res).map(mapProductRankingRow);
+}
+
+export function productPricePointsSql(userId: string, key: string): SQL {
+  return sql`
+    select p.*, (count(*) filter (where p.per_kg) over ())::int as per_kg_count,
+           (count(*) over ())::int as point_count
+    from (
+      select r.purchased_on::text as purchased_on, r.id as receipt_id, r.currency, i.description,
+             i.quantity, i.weight_g,
+             coalesce(i.unit_price_minor, i.total_minor)::bigint as price_minor,
+             (i.weight_g is not null) as per_kg, i.total_minor::bigint as total_minor
+      from receipt_items i
+      join receipts r on r.id = i.receipt_id and r.user_id = ${userId}::uuid
+      where i.user_id = ${userId}::uuid and i.product_key = ${key}
+      order by r.purchased_on desc, r.id desc, i.line_no desc
+      limit ${PRODUCT_PRICE_POINTS_LIMIT}
+    ) p
+    order by p.purchased_on asc, p.receipt_id asc
+  `;
+}
+
+export function productMonthlySql(userId: string, key: string, since: string): SQL {
+  return sql`
+    select to_char(r.purchased_on, 'YYYY-MM') as month, r.currency,
+           sum(i.total_minor)::bigint as spent_minor, sum(i.quantity)::int as units,
+           (max(sum(i.total_minor)) over (partition by r.currency))::bigint as max_spent_minor
+    from receipt_items i
+    join receipts r on r.id = i.receipt_id and r.user_id = ${userId}::uuid
+    where i.user_id = ${userId}::uuid and i.product_key = ${key} and r.purchased_on >= ${since}::date
+    group by 1, 2
+    order by 1 desc, 2
+  `;
+}
+
+export function mapProductPricePoint(r: Record<string, unknown>): ProductPricePoint {
+  return {
+    purchasedOn: String(r.purchased_on),
+    receiptId: String(r.receipt_id),
+    currency: String(r.currency),
+    description: String(r.description),
+    quantity: Number(r.quantity),
+    weightG: numOrNull(r.weight_g),
+    priceMinor: Number(r.price_minor),
+    perKg: r.per_kg === true || r.per_kg === "t",
+    totalMinor: Number(r.total_minor),
+  };
+}
+
+export function mapProductMonthRow(r: Record<string, unknown>): ProductMonthRow {
+  return {
+    month: String(r.month),
+    currency: String(r.currency),
+    spentMinor: Number(r.spent_minor),
+    units: Number(r.units),
+    maxSpentMinor: Number(r.max_spent_minor),
+  };
+}
+
+export async function getProductHistory(
+  userId: string,
+  key: string,
+  since: string,
+): Promise<ProductHistory | null> {
+  if (!productKeySchema.safeParse(key).success) return null;
+  const db = getDb();
+  const [pointsRes, monthsRes] = await Promise.all([
+    db.execute(productPricePointsSql(userId, key)),
+    db.execute(productMonthlySql(userId, key, since)),
+  ]);
+  const pointRows = rowsOf(pointsRes);
+  if (pointRows.length === 0) return null;
+  return {
+    points: pointRows.map(mapProductPricePoint),
+    perKgCount: Number(pointRows[0].per_kg_count),
+    pointCount: Number(pointRows[0].point_count),
+    months: rowsOf(monthsRes).map(mapProductMonthRow),
+  };
 }
