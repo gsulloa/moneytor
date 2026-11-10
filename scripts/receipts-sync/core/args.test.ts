@@ -30,7 +30,6 @@ test("errores de uso", () => {
   usageError(["mercadona", "--email", "no-es-email"]);
   usageError(["lidl", "--email", "x@y.cl"]);
   usageError(["mercadona", "--email", "x@y.cl", "--foo"]);
-  usageError(["mercadona", "--email", "x@y.cl", "--commit"]);
   usageError(["mercadona", "--email", "x@y.cl", "--since", "2026-13-01"]);
   usageError(["mercadona", "--email", "x@y.cl", "--since", "2026-11-05", "--until", "2026-11-01"]);
   usageError(["mercadona", "--email", "x@y.cl", "--until", "2026-11-11"]);
@@ -43,6 +42,15 @@ test("mercadona ok y límite de rango", () => {
     email: "x@y.cl",
     since: null,
     until: TODAY,
+    commit: false,
+  });
+  assert.deepEqual(parseCli(["mercadona", "--email", "x@y.cl", "--commit"], TODAY), {
+    kind: "run",
+    merchant: "mercadona",
+    email: "x@y.cl",
+    since: null,
+    until: TODAY,
+    commit: true,
   });
   // 366 días inclusivos: 2025-11-10 .. 2026-11-10
   assert.equal(

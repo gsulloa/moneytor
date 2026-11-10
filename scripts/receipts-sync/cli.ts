@@ -3,8 +3,15 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { formatIsoDmy } from "../../src/lib/import.ts";
-import { APP_TIME_ZONE, todayInTimeZone } from "../../src/lib/periods.ts";
-import { getReceiptFormat } from "../../src/lib/receipt-formats/index.ts";
+import { APP_TIME_ZONE, addDays, todayInTimeZone } from "../../src/lib/periods.ts";
+import {
+  RECEIPT_MATCH_WINDOW_DAYS,
+  RECEIPT_RELINK_LOOKBACK_DAYS,
+  getReceiptFormat,
+  linkCounts,
+  planReceiptLinks,
+} from "../../src/lib/receipt-formats/index.ts";
+import type { LinkableReceipt } from "../../src/lib/receipt-formats/index.ts";
 import { connectScriptDb, describeDatabase, scriptDatabaseUrl } from "../bank-sync/core/db.ts";
 import type { ScriptDb } from "../bank-sync/core/db.ts";
 import { BankSyncError, exitCodeFor } from "../bank-sync/core/errors.ts";
@@ -13,6 +20,8 @@ import { findUserIdByEmail } from "../bank-sync/core/repo.ts";
 import { createRedactor } from "../bank-sync/core/sanitize.ts";
 import { buildHelp, parseCli, resolveSince } from "./core/args.ts";
 import type { ReceiptsCli } from "./core/args.ts";
+import { commitReceipts } from "./core/commit.ts";
+import type { ReceiptCommitResult, ReceiptLinkWrite } from "./core/commit.ts";
 import { createGmailSource } from "./core/gmail.ts";
 import { readRefreshToken, saveRefreshToken } from "./core/keychain.ts";
 import { startLoopback } from "./core/loopback.ts";
@@ -24,10 +33,16 @@ import {
   refreshAccessToken,
 } from "./core/oauth.ts";
 import { pdfToRows } from "./core/pdf.ts";
-import { externalIdsToCheck, planReceipts } from "./core/plan.ts";
+import { externalIdsToCheck, planReceipts, receiptsToCreate } from "./core/plan.ts";
+import type { ReceiptAttachment } from "./core/gmail.ts";
 import type { ReceiptOutcome } from "./core/plan.ts";
-import { renderSummary, renderTable } from "./core/render.ts";
-import { findExistingExternalIds, findLatestPurchasedOn } from "./core/repo.ts";
+import { renderRelinkTable, renderSummary, renderTable } from "./core/render.ts";
+import {
+  findExistingExternalIds,
+  findLatestPurchasedOn,
+  findLinkCandidates,
+  findUnlinkedReceipts,
+} from "./core/repo.ts";
 import { createReceiptsRunner, openUrl } from "./core/system.ts";
 
 type Redactor = ReturnType<typeof createRedactor>;
@@ -109,6 +124,9 @@ async function runMercadona(
     const latest = parsed.since ? null : await findLatestPurchasedOn(db, userId, merchant);
     const since = resolveSince({ since: parsed.since, until, latest, today });
     const format = getReceiptFormat(merchant);
+    if (parsed.commit) {
+      process.stderr.write("Modo --commit: se guardarán los tickets nuevos y sus enlaces.\n");
+    }
     process.stderr.write(
       `Buscando tickets de ${format.label} del ${formatIsoDmy(since)} al ${formatIsoDmy(until)}…\n`,
     );
@@ -118,16 +136,14 @@ async function runMercadona(
       fetch,
       log: (l) => process.stderr.write(`${redactor.text(l)}\n`),
     });
-    const { attachments, messages, skipped } = await source.listReceipts({ merchant, since, until });
-
     const outcomes: ReceiptOutcome[] = [];
-    for (const a of attachments) {
+    const onAttachment = async (a: ReceiptAttachment): Promise<void> => {
       let rows;
       try {
         rows = await pdfToRows(a.bytes);
       } catch {
         outcomes.push({ kind: "failed", sourceId: a.sourceId, receivedAt: a.receivedAt, errors: ["PDF ilegible."] });
-        continue;
+        return;
       }
       const r = format.parse(rows, today);
       outcomes.push(
@@ -135,15 +151,85 @@ async function runMercadona(
           ? { kind: "parsed", sourceId: a.sourceId, receivedAt: a.receivedAt, receipt: r.receipt }
           : { kind: "failed", sourceId: a.sourceId, receivedAt: a.receivedAt, errors: r.errors },
       );
-    }
+    };
+    const { messages, skipped } = await source.listReceipts({ merchant, since, until }, onAttachment);
 
     const existing = await findExistingExternalIds(db, userId, merchant, externalIdsToCheck(outcomes));
     const { rows, counts } = planReceipts(outcomes, existing, (iso) =>
       todayInTimeZone(APP_TIME_ZONE, new Date(iso)),
     );
-    process.stdout.write(`${redactor.text(renderTable(rows))}\n\n`);
+
+    // Enlaces: tickets nuevos + tickets anteriores sin enlace, juntos (detecta candidatos compartidos).
+    const creates = receiptsToCreate(outcomes, existing);
+    const relink = await findUnlinkedReceipts(
+      db,
+      userId,
+      merchant,
+      addDays(today, -RECEIPT_RELINK_LOOKBACK_DAYS),
+    );
+    const createKeys = new Set(creates.map((r) => r.externalId));
+    const toLink: LinkableReceipt[] = [
+      ...creates.map((r) => ({
+        externalId: r.externalId,
+        receiptId: null,
+        purchasedOn: r.purchasedOn,
+        totalMinor: r.totalMinor,
+        currency: r.currency,
+        paymentMethod: r.paymentMethod,
+      })),
+      ...relink.filter((r) => !createKeys.has(r.externalId)),
+    ];
+    const searchable = toLink.filter((r) => r.paymentMethod !== "cash");
+    let candidates: Awaited<ReturnType<typeof findLinkCandidates>> = [];
+    if (searchable.length > 0) {
+      let min = searchable[0].purchasedOn;
+      let max = min;
+      for (const r of searchable) {
+        if (r.purchasedOn < min) min = r.purchasedOn;
+        if (r.purchasedOn > max) max = r.purchasedOn;
+      }
+      candidates = await findLinkCandidates(
+        db,
+        userId,
+        format.currency,
+        addDays(min, -RECEIPT_MATCH_WINDOW_DAYS),
+        addDays(max, RECEIPT_MATCH_WINDOW_DAYS),
+      );
+    }
+    const decisions = planReceiptLinks(toLink, candidates, format.bankNoteRe);
+
+    process.stdout.write(`${redactor.text(renderTable(rows, decisions))}\n\n`);
+    const rowKeys = new Set(rows.map((r) => r.externalId));
+    const relinkOnly = relink.filter((r) => !rowKeys.has(r.externalId));
+    const relinkTable = renderRelinkTable(relinkOnly, decisions);
+    if (relinkTable !== null) process.stdout.write(`${redactor.text(relinkTable)}\n\n`);
+
+    let committed: ReceiptCommitResult | null = null;
+    if (parsed.commit) {
+      const byKey = new Map(toLink.map((r) => [r.externalId, r]));
+      const writes: ReceiptLinkWrite[] = [];
+      for (const [externalId, d] of decisions) {
+        if (d.kind !== "link") continue;
+        writes.push({
+          externalId,
+          receiptId: byKey.get(externalId)?.receiptId ?? null,
+          transactionId: d.tx.id,
+        });
+      }
+      committed = await commitReceipts(db, userId, merchant, { since, until }, creates, writes);
+    }
     process.stdout.write(
-      `${redactor.text(renderSummary({ counts, messages, skipped, since, until }))}\n`,
+      `${redactor.text(
+        renderSummary({
+          counts,
+          messages,
+          skipped,
+          since,
+          until,
+          links: linkCounts(decisions.values()),
+          committed,
+        }),
+      )}\n`,
     );
     return 0;
   } finally {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ParsedReceipt } from "../../../src/lib/receipt-formats/index.ts";
-import { externalIdsToCheck, planReceipts } from "./plan.ts";
+import { externalIdsToCheck, planReceipts, receiptsToCreate } from "./plan.ts";
 import type { ReceiptOutcome } from "./plan.ts";
 
 function parsed(externalId: string, purchasedOn = "2026-01-05"): ReceiptOutcome {
@@ -40,9 +40,22 @@ test("create, skip:existing, skip:duplicado y review", () => {
   assert.equal(rows[0].detail, "a; b");
   assert.equal(rows[0].date, "2026-01-02");
   assert.equal(rows[0].totalMinor, null);
+  assert.equal(rows[0].externalId, null);
+  assert.deepEqual(
+    rows.slice(1).map((r) => r.externalId),
+    ["A", "B", "A"],
+  );
   assert.deepEqual(counts, { create: 1, existing: 1, duplicate: 1, review: 1 });
 });
 
 test("externalIdsToCheck sin repetidos", () => {
   assert.deepEqual(externalIdsToCheck([parsed("A"), parsed("A"), parsed("B")]), ["A", "B"]);
+});
+
+test("receiptsToCreate devuelve la primera aparición de los nuevos", () => {
+  const out = receiptsToCreate([parsed("A"), parsed("B"), parsed("A")], new Set(["B"]));
+  assert.deepEqual(
+    out.map((r) => r.externalId),
+    ["A"],
+  );
 });
