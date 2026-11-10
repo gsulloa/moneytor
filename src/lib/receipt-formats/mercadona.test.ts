@@ -2,7 +2,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { normalizeDescription } from "../sync-engine/text.ts";
 import { RECEIPT_FORMATS, getReceiptFormat } from "./index.ts";
-import { FIXTURE_SECRETS, FIXTURE_TODAY, SAMPLE_PRODUCTS, mercadonaRows } from "./mercadona.fixture.ts";
+import {
+  FIXTURE_SECRETS,
+  FIXTURE_TODAY,
+  NO_VAT_TOTAL_ONE_RATE,
+  NO_VAT_TOTAL_THREE_RATES,
+  SAMPLE_PRODUCTS,
+  mercadonaNoVatTotalRows,
+  mercadonaRows,
+} from "./mercadona.fixture.ts";
 import type { FixtureOptions, FixtureProductRow } from "./mercadona.fixture.ts";
 import { mercadona } from "./mercadona.ts";
 import type { ReceiptRow } from "./types.ts";
@@ -546,4 +554,103 @@ test("sin Cnt.: fila desconocida sigue en review", () => {
       noSecrets(errors);
     }
   }
+});
+
+test("IVA sin TOTAL: el fixture reproduce el final del ticket de #87", () => {
+  const rows = mercadonaNoVatTotalRows({ ...NO_VAT_TOTAL_THREE_RATES });
+  const xs = (r: ReceiptRow) => r.cells.map((c) => c.x);
+  const find = (pred: (r: ReceiptRow) => boolean) => {
+    const r = rows.find(pred);
+    assert.ok(r, "fila no encontrada");
+    return r;
+  };
+  assert.deepEqual(xs(find((r) => r.text === "IVA BASE IMPONIBLE (€) CUOTA (€)")), [100, 207, 444]);
+  assert.deepEqual(xs(find((r) => r.text.startsWith("TOTAL (€)"))), [391, 529]);
+  assert.deepEqual(xs(find((r) => r.text.startsWith("TARJETA BANCARIA"))), [281, 529]);
+  assert.deepEqual(xs(find((r) => r.text.startsWith("4% "))), [104, 288, 476]);
+  assert.deepEqual(xs(find((r) => r.text.startsWith("10% "))), [99, 288, 476]);
+  assert.deepEqual(xs(find((r) => r.text.startsWith("21% "))), [99, 288, 476]);
+  assert.deepEqual(xs(find((r) => r.text === "TOTAL 14,52 1,17")), [82, 283, 476]);
+  assert.ok(rows.some((r) => r.text === "A0000000000000"));
+  assert.ok(rows.some((r) => r.text.startsWith("TARJ BANCARIA:")));
+  assert.ok(!rows.some((r) => r.text.startsWith("Cnt.")));
+});
+
+test("IVA sin TOTAL: un tipo de IVA", () => {
+  const r = okParse(mercadonaNoVatTotalRows());
+  assert.equal(r.totalMinor, 690);
+  assert.equal(r.paymentMethod, "card");
+  assert.equal(r.items.length, 2);
+  assert.deepEqual(
+    r.items.map((i) => i.totalMinor),
+    [450, 240],
+  );
+  assert.equal(r.items[1].quantity, 2);
+  assert.equal(r.items[1].unitPriceMinor, 120);
+  assert.ok(r.items.every((i) => i.vatRateBp === 1000));
+  assert.equal(r.externalId, "0000-000-000000");
+  assert.equal(r.purchasedOn, "2026-01-02");
+  assert.equal(r.purchasedTime, "18:30");
+});
+
+test("IVA sin TOTAL: tres tipos de IVA", () => {
+  const r = okParse(mercadonaNoVatTotalRows({ ...NO_VAT_TOTAL_THREE_RATES }));
+  assert.equal(r.totalMinor, 1569);
+  assert.equal(r.items.length, 5);
+  assert.deepEqual(
+    r.items.map((i) => i.totalMinor),
+    [510, 210, 159, 450, 240],
+  );
+  assert.equal(r.items[1].description, "24 HUEVOS CLASE M");
+  assert.equal(r.items[1].quantity, 1);
+  assert.equal(r.items[2].weightG, 532);
+  assert.equal(r.items[2].unitPriceMinor, 299);
+  assert.ok(r.items.every((i) => i.vatRateBp === null));
+});
+
+test("IVA sin TOTAL: TARJ. con punto y AID en la misma fila dan el mismo resultado", () => {
+  for (const p of [NO_VAT_TOTAL_ONE_RATE, NO_VAT_TOTAL_THREE_RATES]) {
+    assert.deepEqual(
+      okParse(mercadonaNoVatTotalRows({ ...p })),
+      okParse(mercadonaNoVatTotalRows({ ...p, cardLabel: "TARJ. BANCARIA:", aidSplit: false })),
+    );
+  }
+});
+
+test("IVA sin TOTAL: total de IVA que no cuadra", () => {
+  const errors = errParse(mercadonaNoVatTotalRows({ vatTotal: ["6,27", "0,62"] }));
+  assert.ok(errors.some((e) => e.includes("tabla de IVA no cuadra")));
+  noSecrets(errors);
+});
+
+test("IVA sin TOTAL: cabecera con TOTAL y filas de 3 valores sigue fallando", () => {
+  assert.deepEqual(errParse(mercadonaNoVatTotalRows({ vatHeaderTotalCol: true })), [
+    "Tabla de IVA no reconocida.",
+  ]);
+});
+
+test("IVA sin TOTAL: la plantilla de 4 columnas sigue exigiendo 4 valores", () => {
+  const rows = mercadonaRows();
+  const i = rows.findIndex((r) => r.text === "4% 2,36 0,09 2,45");
+  assert.ok(i >= 0);
+  rows[i] = { y: rows[i].y, cells: [{ x: 10, text: "4% 2,36 0,09" }], text: "4% 2,36 0,09" };
+  assert.deepEqual(errParse(rows), ["Tabla de IVA no reconocida."]);
+});
+
+test("IVA sin TOTAL: privacidad", () => {
+  const r = okParse(mercadonaNoVatTotalRows({ ...NO_VAT_TOTAL_THREE_RATES }));
+  const json = JSON.stringify(r);
+  for (const secret of FIXTURE_SECRETS.filter((x) => x !== "0000-000-000000")) {
+    assert.ok(!json.includes(secret), secret);
+  }
+});
+
+test("IVA sin TOTAL: fila desconocida en productos sigue en review", () => {
+  const errors = errParse(
+    mercadonaNoVatTotalRows({
+      products: [...NO_VAT_TOTAL_ONE_RATE.products, { raw: "CUPON AHORRO" }],
+    }),
+  );
+  assert.ok(errors.some((e) => e.includes("no reconocida")));
+  noSecrets(errors);
 });

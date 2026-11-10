@@ -74,6 +74,10 @@ SE ADMITEN DEVOLUCIONES CON TICKET
 - Con `Cnt. = 1` la columna `P. Unit` va vacía.
 - Hay una variante de la plantilla sin `Cnt.` en la cabecera (`Descripción P. Unit Importe`); la cantidad
   sigue en la primera columna de cada línea (#85).
+- En esa misma variante la tabla de IVA no trae la columna `TOTAL (€)`: cabecera
+  `IVA BASE IMPONIBLE (€) CUOTA (€)`, filas `4% 8,45 0,34` y `TOTAL 14,52 1,17`. El total por tipo es
+  `base + cuota`. El comprobante puede decir `TARJ BANCARIA:` sin punto, y el AID puede quedar en la fila
+  siguiente (#87).
 - **POR VERIFICAR** (faltan muestras): varias unidades (se espera `P. Unit` relleno), productos a
   granel (se espera una sublínea `0,532 kg   2,99 €/kg   1,59`), descuentos, devoluciones, bolsas,
   envases, otros medios de pago (`EFECTIVO`, vales).
@@ -89,8 +93,8 @@ fecha no cambian. El parser acepta ambas plantillas:
 | Cabecera de productos | `[Cnt.] Descripción P. Unit Importe` | `[Cnt.] Descripció P. Unit Import` (`Cnt.` opcional) |
 | Pago con tarjeta | `TARJETA BANCARIA 9,99` | `TARGETA BANCÀRIA 9,99` |
 | Pago en efectivo | `EFECTIVO` | `EFECTIU` |
-| Cabecera de IVA | `IVA BASE IMP. (€) CUOTA (€) TOTAL (€)` | `IVA BASE IMP. (€) QUOTA (€) TOTAL (€)` |
-| Tarjeta | `TARJ. BANCARIA: ****` | `TARG BANCÀRIA: ****` |
+| Cabecera de IVA | `IVA BASE IMP. (€) CUOTA (€) TOTAL (€)` o `IVA BASE IMPONIBLE (€) CUOTA (€)` (sin `TOTAL`) | `IVA BASE IMP. (€) QUOTA (€) TOTAL (€)` |
+| Tarjeta | `TARJ. BANCARIA: ****` / `TARJ BANCARIA: ****` | `TARG BANCÀRIA: ****` |
 | Importe | `Importe: 9,99 € MASTERCARD` | `Import: 9,99 € MASTERCARD` |
 
 Las filas de teléfono, tarjeta e `Import:` quedan fuera de las secciones que se parsean. Se asume que
@@ -127,6 +131,11 @@ el valenciano usa los mismos rótulos (`Descripció`, `Import`, `TARGETA BANCÀR
 | Pago | `^(\p{Lu}[\p{Lu}.· ]*?)\s+<importe>$` | medio, importe. `TARJETA/TARGETA BANCARIA` ⇒ `card`, `EFECTIVO/EFECTIU` ⇒ `cash` (otros ⇒ `other`) |
 | Fila de IVA | `^(\d{1,2})%\s+(\S+)\s+(\S+)\s+(\S+)$` (cada importe con la regex de importe) | tipo, base, cuota, total |
 | Total de IVA | `^TOTAL\s+(\S+)\s+(\S+)\s+(\S+)$` dentro de la tabla de IVA | base, cuota, total |
+| Fila de IVA (sin columna TOTAL) | `^(\d{1,2})%\s+(\S+)\s+(\S+)$` | tipo, base, cuota |
+| Total de IVA (sin columna TOTAL) | `^TOTAL\s+(\S+)\s+(\S+)$` | base, cuota (total = base + cuota) |
+
+La variante de la tabla de IVA se elige según si su cabecera contiene `TOTAL`; no se mezclan (cabecera con
+`TOTAL` y filas de 3 valores, o al revés, da «Tabla de IVA no reconocida.»).
 
 Importes: `parseMoneyInput(texto, "EUR")` de `src/lib/money.ts` (acepta `1.234,56`, sin float). El
 `€` pegado o separado se quita antes. Pesos: `0,532` → `532` g por cadena (`entero * 1000 +
@@ -140,7 +149,8 @@ decimales`, sin float).
 3. Cada línea: `quantity ≥ 1` e importe `> 0`. Si hay `P. Unit` y no es granel:
    `quantity × unit_price = importe` exacto. Granel: `|round(peso_g × €/kg / 1000) − importe| ≤ 1`
    céntimo (POR VERIFICAR el redondeo de Mercadona).
-4. `Σ importes de líneas = TOTAL (€) = TOTAL de la tabla de IVA = importe pagado`.
+4. `Σ importes de líneas = TOTAL (€) = TOTAL de la tabla de IVA = importe pagado` (sin columna `TOTAL`, el total de la tabla de IVA es
+   `base + cuota` de su fila `TOTAL`).
 5. Fecha válida (`isValidIsoDate`) y no futura respecto de hoy en `Europe/Madrid`.
 
 ### Decisiones provisionales del parser (R2)
