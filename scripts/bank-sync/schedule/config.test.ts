@@ -3,7 +3,7 @@ import { statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { BankSyncError } from "../core/errors.ts";
-import { readConfig, writeConfig } from "./config.ts";
+import { modeFor, readConfig, writeConfig } from "./config.ts";
 import type { ScheduleConfig } from "./config.ts";
 import { tmpDir } from "./test-helpers.ts";
 
@@ -36,5 +36,22 @@ test("inválido: lanza config", () => {
   writeFileSync(p, JSON.stringify({ ...config, providers: ["bancochile", "bancochile"] }));
   assert.throws(() => readConfig(p), BankSyncError);
   writeFileSync(p, "{");
+  assert.throws(() => readConfig(p), BankSyncError);
+});
+
+test("modeFor: defaults y overrides", () => {
+  assert.equal(modeFor(config, "falabella"), "headful");
+  assert.equal(modeFor(config, "bancochile"), "headless");
+  const c = { ...config, modes: { falabella: "headless", bancochile: "headful" } } as const;
+  assert.equal(modeFor(c, "falabella"), "headless");
+  assert.equal(modeFor(c, "bancochile"), "headful");
+});
+
+test("modes: roundtrip y valores inválidos", () => {
+  const p = join(tmpDir(), "schedule.json");
+  const c: ScheduleConfig = { ...config, modes: { bancochile: "headless", falabella: "headful" } };
+  writeConfig(p, c);
+  assert.deepEqual(readConfig(p), c);
+  writeFileSync(p, JSON.stringify({ ...config, modes: { falabella: "visible" } }));
   assert.throws(() => readConfig(p), BankSyncError);
 });

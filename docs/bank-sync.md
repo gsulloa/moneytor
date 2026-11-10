@@ -51,6 +51,7 @@ pnpm bank-sync <proveedor> --help   # incluye los parámetros del proveedor
 | 12 | `second_factor` | No se completó el segundo factor a tiempo (o falta `--headful`). |
 | 13 | `captcha` | El banco pidió captcha. |
 | 14 | `maintenance` | Sitio del banco en mantención. |
+| 15 | `antibot` | El sitio bloqueó el navegador (anti-bot, p. ej. Banco Falabella con 403 sin ventana). No es un bloqueo de clave: la agenda no pausa. |
 | 20 | `provider` | Error del proveedor (la página cambió, datos inválidos). |
 | 21 | `conflict` | Conflicto al escribir. |
 | 22 | `db` | Error de base de datos. |
@@ -267,7 +268,7 @@ aplican (error de uso si se combinan).
 
 `pnpm bank-sync:schedule install` instala un LaunchAgent de usuario (`cl.moneytor.bank-sync`) que,
 a ciertas horas, corre **Banco de Chile y después Banco Falabella** con
-`--commit --save-session --json-events`, sin terminal. Si uno falla, el otro sigue. No hay cron ni
+`--commit --save-session --json-events`, sin terminal. Banco de Chile corre **sin ventana**; Banco Falabella corre **con ventana visible** (`--headful`), porque su sitio bloquea (403) a Chromium sin ventana. Mientras corre Falabella aparece una ventana de Chromium por alrededor de un minuto en cada horario, y se cierra sola al terminar: tu sesión de macOS debe estar activa (con sesión iniciada y pantalla desbloqueada). Si uno falla, el otro sigue. No hay cron ni
 polling en Vercel o Neon: todo corre en tu Mac. Wise y Santander España no se agendan (necesitan
 `--connect` o captcha).
 
@@ -279,7 +280,8 @@ polling en Vercel o Neon: todo corre en tu Mac. Wise y Santander España no se a
 | Horarios | Por defecto **09:30 y 21:00** (hora local del Mac). `install --at 09:30,21:00`, máximo 4 al día (cada corrida inicia sesión en el banco). |
 | Mac dormido | launchd corre al despertar los horarios perdidos (los junta en una sola corrida). Si el Mac estaba **apagado**, no corre. |
 | Mi Pass | Al empezar a esperar la aprobación llega una notificación con sonido, antes de que corran los 180 s. |
-| Pausa | `auth` y `blocked` pausan ese banco: las corridas siguientes lo saltan sin reintentar (no se bloquea la clave). `second_factor`, `captcha` y `maintenance` no pausan. |
+| Modo del navegador | Por banco, guardado en `schedule.json` (`modes`): `falabella: headful`, `bancochile: headless` por defecto. Se cambia con `install --headful <lista>` / `--headless <lista>` (ids separados por coma); `install --dry-run` y `status` muestran el modo efectivo. |
+| Pausa | `auth` y `blocked` pausan ese banco: las corridas siguientes lo saltan sin reintentar (no se bloquea la clave). `second_factor`, `captcha`, `maintenance` y `antibot` no pausan. |
 | Ítems en revisión | Se notifican solo los que no se habían visto (huella `sha256(proveedor\|cuenta\|id)` truncada; no se guardan glosas). |
 | Timeout | 15 min por banco; al vencer se corta el proceso y se notifica. |
 | Desinstalar | Quita el agente, `schedule.json`, `state.json` y el lock. Conserva logs, sesiones y, salvo `--forget-credentials`, el Llavero. |
@@ -296,7 +298,7 @@ polling en Vercel o Neon: todo corre en tu Mac. Wise y Santander España no se a
 ### Instalar
 
 ```bash
-pnpm bank-sync:schedule install --email tu@email.com [--at 09:30,21:00] [--providers bancochile,falabella] [--keep-days 14] [--dry-run]
+pnpm bank-sync:schedule install --email tu@email.com [--at 09:30,21:00] [--providers bancochile,falabella] [--headful falabella] [--headless bancochile] [--keep-days 14] [--dry-run]
 ```
 
 `--dry-run` imprime el plist y los comandos de `launchctl` sin escribir nada. Para guardar las
@@ -335,6 +337,7 @@ Título: `moneytor · <banco>`.
 | Clave bloqueada (`blocked`) | Agenda pausada: desbloquéala y corre a mano. | sí |
 | Segundo factor sin completar | Se reintenta en la próxima corrida. | no |
 | Captcha | Corre a mano con `--headful --save-session`. | no |
+| Anti-bot (`antibot`) | El sitio bloqueó el navegador; se reintenta en la próxima corrida (sin pausa). | no |
 | Mantención | Se reintenta en la próxima corrida. | no |
 | Timeout | La corrida superó 15 min y se cortó. | no |
 | Otro error | Falló (código). Revisa el log. | no |
@@ -357,7 +360,7 @@ confirmar el ingreso», así que la pausa es conservadora a propósito.
 
 ### Estado y logs
 
-- `pnpm bank-sync:schedule status`: si está cargado en launchd, próxima corrida, última corrida por banco, pausas y si hay credenciales en el Llavero.
+- `pnpm bank-sync:schedule status`: si está cargado en launchd, próxima corrida, modo del navegador y última corrida por banco, pausas y si hay credenciales en el Llavero.
 - `.bank-sync/logs/AAAA-MM-DD.log` (fecha `America/Santiago`, permisos 0600, 14 días; `--keep-days`). Cada línea pasa por el redactor con la clave y el RUT registrados.
 - `launchd.out.log` y `launchd.err.log` se truncan si pasan de 1 MB.
 
@@ -462,6 +465,11 @@ Los selectores y tiempos están en `providers/falabella/selectors.ts` (`overlay`
   `--headful`. Con `--headful` espera hasta 3 minutos a que lo completes en el navegador.
 - RUT o clave inválidos, o clave bloqueada: mensaje claro y **sin reintentos** (máximo 1 intento de
   login por corrida, para no bloquear la clave).
+- **Anti-bot:** el sitio responde 403 («¡Oops, tuvimos un problema! No pudimos conectarnos a nuestro
+  sitio») a Chromium sin ventana, así que el botón «Mi Cuenta» nunca aparece. El proveedor lo detecta
+  y termina con `antibot` (salida 15) y un mensaje claro en vez de un timeout. **Corre con
+  `--headful`**; la agenda ya lo hace por defecto (ver «Corridas programadas»). No se usa ninguna
+  técnica de evasión. `antibot` no pausa la agenda (no es un problema de la clave).
 - Con `--save-session`, Falabella intenta reutilizar la sesión guardada también en headless
   (**NO VERIFICADO** con el sitio real): navega a la página de sesión iniciada y, si el banco la
   reconoce, no ingresa la clave; si no, hace el login normal (1 intento).

@@ -6,7 +6,7 @@ import { EMPTY_COUNTS, formatEvent } from "../core/events.ts";
 import { acquireLock } from "../core/lock.ts";
 import type { ScheduleConfig } from "./config.ts";
 import type { Notification } from "./notify.ts";
-import { runScheduled } from "./run.ts";
+import { childArgs, runScheduled } from "./run.ts";
 import type { ScheduledRunDeps } from "./run.ts";
 import { providerState, readState } from "./state.ts";
 import { createFakeRunner, createFakeSpawner, tmpDir } from "./test-helpers.ts";
@@ -207,4 +207,29 @@ test("lock liberado al terminar", async () => {
   const { dir, deps } = setup();
   await runScheduled("run-now", deps);
   assert.equal(existsSync(join(dir, ".bank-sync", "run.lock")), false);
+});
+
+test("childArgs: --headful solo para los bancos configurados con ventana", () => {
+  assert.ok(childArgs(config, "falabella").includes("--headful"));
+  assert.ok(!childArgs(config, "bancochile").includes("--headful"));
+  const c: ScheduleConfig = { ...config, modes: { falabella: "headless", bancochile: "headful" } };
+  assert.ok(!childArgs(c, "falabella").includes("--headful"));
+  assert.ok(childArgs(c, "bancochile").includes("--headful"));
+});
+
+test("el hijo recibe --headful según el modo y antibot no pausa", async () => {
+  const spawner = createFakeSpawner((spec) => (providerOf(spec) === "falabella" ? { exitCode: 15 } : { exitCode: 0 }));
+  const { dir, deps, notes } = setup({ spawnChild: spawner });
+  const code = await runScheduled("scheduled", deps);
+  assert.equal(code, 1);
+  const byProvider = Object.fromEntries(spawner.calls.map((c) => [providerOf(c), c.args]));
+  assert.ok(byProvider.falabella?.includes("--headful"));
+  assert.ok(!byProvider.bancochile?.includes("--headful"));
+  const st = readState(join(dir, ".bank-sync", "state.json"));
+  assert.equal(providerState(st, "falabella").paused, null);
+  assert.equal(providerState(st, "falabella").lastRun?.code, "antibot");
+  assert.ok(notes.some((n) => n.message.includes("anti-bot")));
+  // y una segunda corrida lo vuelve a intentar (no está pausado)
+  await runScheduled("scheduled", { ...deps, randomToken: () => "tok-2" });
+  assert.equal(spawner.calls.filter((c) => providerOf(c) === "falabella").length, 2);
 });

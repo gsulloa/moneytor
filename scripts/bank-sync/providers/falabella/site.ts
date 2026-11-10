@@ -19,6 +19,7 @@ import {
 import {
   assertSafeToClick,
   classifyLoginText,
+  isAntibotBlock,
   isMaintenanceText,
   parseDmy,
   parseProductLinks,
@@ -52,6 +53,15 @@ const cmrSelectsSchema = z
   .array(z.object({ index: z.number(), options: z.array(z.string()), selected: z.string() }))
   .nullable();
 const stringsSchema = z.array(z.string());
+
+export function antibotError(headful: boolean): BankSyncError {
+  return new BankSyncError(
+    "antibot",
+    headful
+      ? "Banco Falabella bloqueó el acceso automatizado (página de error 403) incluso con ventana. Reintenta más tarde."
+      : "Banco Falabella bloqueó el navegador sin ventana; corre con --headful (la agenda ya lo usa por defecto).",
+  );
+}
 
 function unexpected(what: string): BankSyncError {
   return new BankSyncError(
@@ -236,7 +246,15 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
       .getByRole("button", { name: FALABELLA.login.openDrawerButton.name })
       .or(page.getByRole("link", { name: FALABELLA.login.openDrawerButton.name }))
       .first();
+    const status = resp?.status() ?? null;
+    if (status === 403) throw antibotError(ctx.headful);
     const down = (resp?.status() ?? 0) >= 500;
+    if (!down && isAntibotBlock({ status, text: await bodyText(page) })) {
+      // El texto de error solo cuenta si el botón "Mi Cuenta" no aparece (evita falsos positivos).
+      if (!(await drawer.isVisible({ timeout: 5_000 }).catch(() => false))) {
+        throw antibotError(ctx.headful);
+      }
+    }
     if (down || isMaintenanceText(await bodyText(page))) {
       const visible = down ? false : await drawer.isVisible({ timeout: 10_000 }).catch(() => false);
       if (!visible) {

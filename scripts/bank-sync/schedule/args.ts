@@ -14,6 +14,20 @@ export type ScheduleCommand =
   | { kind: "run" } // uso interno (launchd)
   | { kind: "resume"; provider: SchedulableProviderId };
 
+function parseProviderList(raw: string, flag: string): SchedulableProviderId[] {
+  const list = raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s !== "");
+  for (const p of list) {
+    if (!isSchedulableProvider(p)) {
+      throw usage(`Proveedor no agendable «${p}» en ${flag}. Opciones: ${SCHEDULABLE_PROVIDERS.join(", ")}.`);
+    }
+  }
+  if (list.length === 0) throw usage(`Indica al menos un proveedor en ${flag}.`);
+  return [...new Set(list)] as SchedulableProviderId[];
+}
+
 function usage(message: string): BankSyncError {
   return new BankSyncError("usage", message);
 }
@@ -44,6 +58,8 @@ export function parseScheduleArgs(argv: string[]): ScheduleCommand {
         email: { type: "string" },
         at: { type: "string" },
         providers: { type: "string" },
+        headful: { type: "string" },
+        headless: { type: "string" },
         "keep-days": { type: "string" },
         "dry-run": { type: "boolean" },
       });
@@ -64,6 +80,14 @@ export function parseScheduleArgs(argv: string[]): ScheduleCommand {
         if (list.length === 0) throw usage("Indica al menos un proveedor en --providers.");
         providers = [...new Set(list)] as SchedulableProviderId[];
       }
+      const headful =
+        values.headful !== undefined ? parseProviderList(values.headful, "--headful") : [];
+      const headless =
+        values.headless !== undefined ? parseProviderList(values.headless, "--headless") : [];
+      const both = headful.filter((p) => headless.includes(p));
+      if (both.length > 0) {
+        throw usage(`«${both.join(", ")}» está en --headful y en --headless a la vez.`);
+      }
       let keepDays: number | null = null;
       if (values["keep-days"] !== undefined) {
         const n = Number(values["keep-days"]);
@@ -79,6 +103,8 @@ export function parseScheduleArgs(argv: string[]): ScheduleCommand {
           at: values.at ?? null,
           providers,
           keepDays,
+          headful,
+          headless,
           dryRun: values["dry-run"] === true,
         },
       };
@@ -143,6 +169,8 @@ export function buildScheduleHelp(): string {
     "              --email <email>        Email de tu usuario de moneytor (obligatorio la primera vez).",
     "              --at <HH:MM,HH:MM>     Horarios (máximo 4). Por defecto 09:30,21:00.",
     "              --providers <lista>    bancochile,falabella (por defecto, ambos).",
+    "              --headful <lista>      Bancos que corren con ventana visible (por defecto: falabella).",
+    "              --headless <lista>     Bancos que corren sin ventana (por defecto: bancochile).",
     "              --keep-days <n>        Días de logs que se conservan (1-90, por defecto 14).",
     "              --dry-run              Muestra el plist y los comandos sin escribir nada.",
     "  uninstall   Quita el LaunchAgent y el estado.",

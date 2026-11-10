@@ -76,6 +76,7 @@ export const FALABELLA = {
     captcha: /(captcha|no soy un robot)/i,
     secondFactor:
       /(segundo factor|c[oó]digo de (verificaci[oó]n|seguridad)|clave din[aá]mica|mi\s?pass|te enviamos un c[oó]digo)/i,
+    antibot: /(oops,?\s+tuvimos un problema|no pudimos conectarnos a nuestro sitio)/i,
     maintenance: /(mantenci[oó]n|fuera de servicio|no disponible temporalmente)/i,
   },
   // D-F3: "12345678-9" (dash) vs "123456789" (compact). Ajustar aquí si el input exige otro formato.

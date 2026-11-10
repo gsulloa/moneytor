@@ -12,6 +12,13 @@ export function isSchedulableProvider(v: string): v is SchedulableProviderId {
   return (SCHEDULABLE_PROVIDERS as readonly string[]).includes(v);
 }
 
+export type BrowserMode = "headless" | "headful";
+/** Banco Falabella bloquea (403) a Chromium sin ventana: se agenda con ventana visible. */
+export const DEFAULT_MODES: Record<SchedulableProviderId, BrowserMode> = {
+  bancochile: "headless",
+  falabella: "headful",
+};
+
 export const DEFAULT_TIMES = "09:30,21:00";
 export const MAX_TIMES_PER_DAY = 4;
 export const DEFAULT_KEEP_DAYS = 14;
