@@ -5,6 +5,7 @@ import { getDb } from "../db";
 import {
   accounts,
   categories,
+  receipts,
   transactions,
   type CategoryKind,
   type TransactionType,
@@ -131,6 +132,7 @@ export function listTransactionsQuery(
       cpAccountName: cpa.name,
       cpAccountCurrency: cpa.currency,
       cpAccountArchivedAt: cpa.archivedAt,
+      receiptId: receipts.id,
     })
     .from(transactions)
     .innerJoin(accounts, and(eq(accounts.id, transactions.accountId), eq(accounts.userId, userId)))
@@ -147,6 +149,8 @@ export function listTransactionsQuery(
       ),
     )
     .leftJoin(cpa, and(eq(cpa.id, cp.accountId), eq(cpa.userId, userId)))
+    // receipts_transaction_id_uq (único parcial) garantiza a lo sumo una fila: no duplica movimientos.
+    .leftJoin(receipts, and(eq(receipts.transactionId, transactions.id), eq(receipts.userId, userId)))
     .where(and(...conds))
     .orderBy(desc(transactions.occurredAt), desc(transactions.id))
     .limit(limit);
@@ -190,6 +194,7 @@ function toTransactionListItem(r: TransactionRow): TransactionListItem {
             amountMinor: r.cpAmountMinor,
           }
         : null,
+    receiptId: r.receiptId ?? null,
   };
 }
 

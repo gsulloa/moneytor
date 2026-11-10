@@ -54,6 +54,7 @@ export type TransactionListItem = {
   transferGroupId: string | null;
   transferDirection: TransferDirectionValue | null;
   counterpart: TransferCounterpart | null; // solo transfer: la otra pata
+  receiptId: string | null; // ticket enlazado (a lo sumo uno, por receipts_transaction_id_uq)
 };
 
 export type TransferLeg = {
