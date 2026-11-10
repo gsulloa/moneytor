@@ -32,6 +32,7 @@ test("renderTable con una fila de cada acción y columna Enlace", () => {
     { ...base, action: "create", externalId: "C", date: "2026-01-05" },
     { ...base, action: "create", externalId: "D", date: "2026-01-05" },
     { ...base, action: "create", externalId: "E", date: "2026-01-05" },
+    { ...base, action: "create", externalId: "G", date: "2026-01-05" },
     { ...base, action: "skip:existing", externalId: "F", date: "2026-01-06" },
     { ...base, action: "skip:duplicado", externalId: "A", date: "2026-01-07" },
     {
@@ -46,7 +47,15 @@ test("renderTable con una fila de cada acción y columna Enlace", () => {
     },
   ];
   const links = new Map<string, ReceiptLinkDecision>([
-    ["A", { kind: "link", tx }],
+    ["A", { kind: "link", tx, fxRateMicro: null }],
+    [
+      "G",
+      {
+        kind: "link",
+        tx: { ...tx, currency: "CLP", accountName: "Visa", amountMinor: 47141 },
+        fxRateMicro: 1120004752,
+      },
+    ],
     ["B", { kind: "pending" }],
     ["C", { kind: "review", candidates: 2, shared: false }],
     ["D", { kind: "review", candidates: 1, shared: true }],
@@ -57,6 +66,7 @@ test("renderTable con una fila de cada acción y columna Enlace", () => {
   assert.ok(!t.includes("EUR 12,34"));
   assert.ok(t.includes("Enlace"));
   assert.ok(t.includes("link → Santander 05-01-2026"));
+  assert.ok(t.includes("link → Visa 05-01-2026 · 1 € = 1.120 CLP"));
   assert.ok(t.includes("pendiente"));
   assert.ok(t.includes("review: 2 candidatos"));
   assert.ok(t.includes("review: candidato compartido"));

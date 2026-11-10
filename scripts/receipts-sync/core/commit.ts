@@ -1,5 +1,6 @@
 // Escritura atómica de receipts-sync: una transacción por corrida (todo o nada).
-// Toda sentencia filtra por user_id; el enlace revalida usuario, tipo, monto y moneda en el WHERE.
+// Toda sentencia filtra por user_id; el enlace revalida usuario, tipo y monto en el WHERE; en otra moneda,
+// el monto del movimiento usado para calcular la tasa.
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { imports, receiptItems, receipts } from "../../../src/db/schema.ts";
 import { RECEIPTS_SYNC_IMPORT_PREFIX } from "../../../src/lib/import.ts";
@@ -12,6 +13,8 @@ export type ReceiptLinkWrite = {
   externalId: string;
   receiptId: string | null; // null = ticket nuevo de esta corrida
   transactionId: string;
+  fxRateMicro: number | null; // null = enlace exacto en la misma moneda
+  txAmountMinor: number; // monto del movimiento con el que se calculó la tasa
 };
 export type ReceiptCommitResult = { importId: string | null; created: number; linked: number };
 
@@ -106,9 +109,13 @@ export async function commitReceipts(
             "Un ticket a enlazar no se encontró durante la corrida. No se escribió nada; vuelve a correr.",
           );
         }
+        const amountCond =
+          l.fxRateMicro === null
+            ? sql`t.amount_minor = ${receipts.totalMinor} and a.currency = ${receipts.currency}`
+            : sql`t.amount_minor = ${l.txAmountMinor} and a.currency <> ${receipts.currency}`;
         const updated = await tx
           .update(receipts)
-          .set({ transactionId: l.transactionId, updatedAt: sql`now()` })
+          .set({ transactionId: l.transactionId, fxRateMicro: l.fxRateMicro, updatedAt: sql`now()` })
           .where(
             and(
               eq(receipts.id, id),
@@ -119,8 +126,7 @@ export async function commitReceipts(
                           join accounts a on a.id = t.account_id and a.user_id = ${userId}
                           where t.id = ${l.transactionId} and t.user_id = ${userId}
                             and t.type = 'expense' and a.type in ('bank', 'credit_card')
-                            and t.amount_minor = ${receipts.totalMinor}
-                            and a.currency = ${receipts.currency})`,
+                            and ${amountCond})`,
             ),
           )
           .returning({ id: receipts.id });

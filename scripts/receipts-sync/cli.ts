@@ -191,7 +191,6 @@ async function runMercadona(
       candidates = await findLinkCandidates(
         db,
         userId,
-        format.currency,
         addDays(min, -RECEIPT_MATCH_WINDOW_DAYS),
         addDays(max, RECEIPT_MATCH_WINDOW_DAYS),
       );
@@ -214,6 +213,8 @@ async function runMercadona(
           externalId,
           receiptId: byKey.get(externalId)?.receiptId ?? null,
           transactionId: d.tx.id,
+          fxRateMicro: d.fxRateMicro,
+          txAmountMinor: d.tx.amountMinor,
         });
       }
       committed = await commitReceipts(db, userId, merchant, { since, until }, creates, writes);

@@ -47,7 +47,13 @@ export type ReceiptLine = {
   vatRateBp: number | null;
 };
 
-export type ReceiptLink = { transactionId: string; occurredAt: string; accountName: string };
+export type ReceiptLink = {
+  transactionId: string;
+  occurredAt: string;
+  accountName: string;
+  accountCurrency: string;
+  fxRateMicro: number | null; // tasa implícita × 10^6; null = enlace en la misma moneda
+};
 
 export type ReceiptDetail = {
   id: string;

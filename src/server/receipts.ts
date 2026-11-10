@@ -92,6 +92,7 @@ export function receiptDetailSql(userId: string, id: string): SQL {
     select r.id, r.merchant, r.purchased_on::text as purchased_on, r.purchased_time::text as purchased_time,
            r.total_minor::text as total_minor, r.currency, r.store_code, r.payment_method::text as payment_method,
            t.id as transaction_id, t.occurred_at::text as tx_occurred_at, a.name as account_name,
+           r.fx_rate_micro::text as fx_rate_micro, a.currency as account_currency,
            coalesce(json_agg(json_build_object(
              'lineNo', i.line_no, 'description', i.description, 'productKey', i.product_key,
              'quantity', i.quantity, 'weightG', i.weight_g,
@@ -141,6 +142,8 @@ export function mapReceiptDetailRow(r: Record<string, unknown>): ReceiptDetail {
           transactionId: String(r.transaction_id),
           occurredAt: String(r.tx_occurred_at),
           accountName: String(r.account_name ?? ""),
+          accountCurrency: String(r.account_currency ?? ""),
+          fxRateMicro: numOrNull(r.fx_rate_micro),
         }
       : null,
     items,
