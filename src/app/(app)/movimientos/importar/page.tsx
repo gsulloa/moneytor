@@ -14,7 +14,7 @@ export default function ImportarPage() {
         </Link>
         <h1 className="text-2xl font-semibold">Importar movimientos</h1>
         <p className="text-sm text-muted-foreground">
-          Carga ingresos, gastos y transferencias desde Excel (.xlsx) o CSV.
+          Carga ingresos, gastos y transferencias desde Excel (.xlsx o .xls) o CSV, o sube la exportación de movimientos de Santander España.
         </p>
       </div>
       <Suspense fallback={<ImportSkeleton />}>

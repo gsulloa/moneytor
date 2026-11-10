@@ -4,7 +4,9 @@ import { TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState, useTransition } from "react";
 import { toast } from "sonner";
+import { previewBankImportAction } from "@/app/actions/bank-imports";
 import { confirmImportAction, findImportDuplicatesAction } from "@/app/actions/imports";
+import { BankImportFlow } from "@/components/imports/bank-import-flow";
 import { ImportPreviewTable } from "@/components/imports/import-preview-table";
 import { readImportFile } from "@/components/imports/read-import-file";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -13,9 +15,17 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
+  detectBankFormat,
+  toBankSheetPayload,
+  type BankSheetPayload,
+} from "@/lib/bank-formats";
+import type { BankFormatDetection } from "@/lib/bank-formats/types";
+import type { BankImportPreview } from "@/lib/bank-import";
+import {
   DEFAULT_IMPORT_OPTIONS,
   IMPORT_ACCEPT,
-  IMPORT_MAX_REQUEST_BYTES,
+  IMPORT_TOO_BIG_MESSAGE,
+  isImportRequestTooBig,
   buildImportPreview,
   normalizeRawRow,
   parseImportMatrix,
@@ -25,19 +35,23 @@ import {
   type NormalizedRow,
 } from "@/lib/import";
 import { todayInTimeZone } from "@/lib/periods";
+import type { BankFormatId } from "@/lib/transaction-source";
 
-type Step = "upload" | "preview" | "done";
+type Step = "upload" | "preview" | "bank" | "done";
 const STEPS: { id: Step; label: string }[] = [
   { id: "upload", label: "1. Subir" },
   { id: "preview", label: "2. Revisar" },
   { id: "done", label: "3. Resultado" },
 ];
-const TOO_BIG =
-  "El archivo tiene demasiado texto para importarlo de una vez. Divídelo en partes más pequeñas.";
 
-function requestTooBig(request: unknown): boolean {
-  return new Blob([JSON.stringify(request)]).size > IMPORT_MAX_REQUEST_BYTES;
-}
+type BankState = {
+  fileName: string;
+  formatId: BankFormatId;
+  formatLabel: string;
+  detection: BankFormatDetection;
+  sheet: BankSheetPayload;
+  preview: BankImportPreview;
+};
 
 export function ImportWizard({
   accounts,
@@ -60,6 +74,7 @@ export function ImportWizard({
   const [onlyErrors, setOnlyErrors] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [resultMessage, setResultMessage] = useState("");
+  const [bank, setBank] = useState<BankState | null>(null);
 
   const preview = useMemo(
     () =>
@@ -88,6 +103,7 @@ export function ImportWizard({
     setOnlyErrors(false);
     setSubmitError(null);
     setResultMessage("");
+    setBank(null);
   }
 
   function onFileChange(file: File | undefined) {
@@ -99,7 +115,40 @@ export function ImportWizard({
         setFileErrors([read.error]);
         return;
       }
-      const parsed = parseImportMatrix(read.matrix);
+      const found = detectBankFormat(read.sheets);
+      if (found) {
+        const sheet = toBankSheetPayload(found.sheet);
+        const request = {
+          formatId: found.format.id,
+          fileName: file.name,
+          sheet,
+          accountId: null,
+        };
+        if (isImportRequestTooBig(request)) {
+          setFileErrors([IMPORT_TOO_BIG_MESSAGE]);
+          return;
+        }
+        try {
+          const res = await previewBankImportAction(request);
+          if (!res.ok) {
+            setFileErrors([res.message]);
+            return;
+          }
+          setBank({
+            fileName: file.name,
+            formatId: found.format.id,
+            formatLabel: found.format.label,
+            detection: found.detection,
+            sheet,
+            preview: res.preview,
+          });
+          setStep("bank");
+        } catch {
+          setFileErrors(["No pudimos revisar el archivo. Intenta de nuevo."]);
+        }
+        return;
+      }
+      const parsed = parseImportMatrix(read.sheets[0]?.rows ?? []);
       if (parsed.fileErrors.length > 0) {
         setFileErrors(parsed.fileErrors);
         return;
@@ -107,7 +156,7 @@ export function ImportWizard({
       const rows = parsed.rows.map((r) => normalizeRawRow(r, accounts));
       let duplicates = new Set<number>();
       const payloads = rows.flatMap((r) => (r.payload ? [r.payload] : []));
-      if (payloads.length > 0 && !requestTooBig({ rows: payloads })) {
+      if (payloads.length > 0 && !isImportRequestTooBig({ rows: payloads })) {
         try {
           const res = await findImportDuplicatesAction({ rows: payloads });
           if (res.ok) duplicates = new Set(res.duplicateLines);
@@ -136,8 +185,8 @@ export function ImportWizard({
       ...options,
       rows: preview.rows.flatMap((r) => (r.willImport && r.payload ? [r.payload] : [])),
     };
-    if (requestTooBig(request)) {
-      setSubmitError(TOO_BIG);
+    if (isImportRequestTooBig(request)) {
+      setSubmitError(IMPORT_TOO_BIG_MESSAGE);
       return;
     }
     setSubmitError(null);
@@ -168,8 +217,10 @@ export function ImportWizard({
           {STEPS.map((s) => (
             <li
               key={s.id}
-              aria-current={s.id === step ? "step" : undefined}
-              className={s.id === step ? "font-semibold text-foreground" : undefined}
+              aria-current={s.id === (step === "bank" ? "preview" : step) ? "step" : undefined}
+              className={
+                s.id === (step === "bank" ? "preview" : step) ? "font-semibold text-foreground" : undefined
+              }
             >
               {s.label}
             </li>
@@ -188,7 +239,7 @@ export function ImportWizard({
               onChange={(e) => onFileChange(e.target.files?.[0])}
             />
             <p className="text-xs text-muted-foreground">
-              Máximo 2 MB y 1.000 filas. Usa la plantilla para el formato de columnas.
+              Máximo 2 MB y 1.000 filas. Usa la plantilla para el formato de columnas, o sube la exportación «Movimientos» de Santander España (.xls).
             </p>
             {pending ? <p className="text-sm text-muted-foreground">Leyendo archivo…</p> : null}
             {fileErrors.length > 0 ? (
@@ -252,6 +303,25 @@ export function ImportWizard({
               </Button>
             </div>
           </>
+        ) : null}
+
+        {step === "bank" && bank ? (
+          <BankImportFlow
+            fileName={bank.fileName}
+            formatId={bank.formatId}
+            formatLabel={bank.formatLabel}
+            detection={bank.detection}
+            sheet={bank.sheet}
+            initialPreview={bank.preview}
+            accounts={accounts}
+            categories={categories}
+            onReset={reset}
+            onDone={(msg) => {
+              setResultMessage(msg);
+              setStep("done");
+              toast.success(msg);
+            }}
+          />
         ) : null}
 
         {step === "done" ? (

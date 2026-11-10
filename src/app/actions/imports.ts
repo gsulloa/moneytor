@@ -3,8 +3,8 @@
 import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import {
-  IMPORT_FILE_NAME_MAX,
   confirmImportRequestSchema,
+  importFileBaseName,
   importDuplicatesRequestSchema,
   importIdSchema,
   planImport,
@@ -37,11 +37,6 @@ export async function findImportDuplicatesAction(input: unknown): Promise<FindDu
 
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
-}
-
-function baseName(name: string): string {
-  const cut = name.slice(Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\")) + 1).trim();
-  return (cut === "" ? "importacion" : cut).slice(0, IMPORT_FILE_NAME_MAX);
 }
 
 export async function confirmImportAction(input: unknown): Promise<ConfirmImportResult> {
@@ -87,7 +82,7 @@ export async function confirmImportAction(input: unknown): Promise<ConfirmImport
   try {
     const legs = buildImportLegs(plan.toInsert, newCategoryIds, randomUUID);
     result = await executeImport(userId, {
-      fileName: baseName(parsed.data.fileName),
+      fileName: importFileBaseName(parsed.data.fileName),
       rowCount: plan.toInsert.length,
       legs,
       newCategories: plan.newCategories.map((c) => ({

@@ -242,7 +242,7 @@ aplican (error de uso si se combinan).
 
 ## Agregar un proveedor
 
-El contrato está en `scripts/bank-sync/core/provider.ts`.
+El contrato está en `scripts/bank-sync/core/provider.ts`. El motor (`planSync`, categorización, fx y texto) vive en `src/lib/sync-engine/` (lo comparten la CLI y el importador web); `scripts/bank-sync/core/{engine,categorize,fx,text}.ts` son re-exports.
 
 1. Crea `scripts/bank-sync/providers/<id>/index.ts` que exporte `create<X>Provider(): BankProvider` (una instancia nueva por corrida; puede guardar estado de sesión en su closure). Implementa `login`, `listAccounts` y `fetchMovements`, y declara `params` (flag, env, secreto, obligatorio, prompt). El core los resuelve y los agrega a `--help`.
 2. Pon los normalizadores **puros** en `providers/<id>/parse.ts`, con tests (`*.test.ts`, que `pnpm test` ejecuta solo) y fixtures **sanitizadas** en `providers/<id>/fixtures/`.
@@ -657,6 +657,13 @@ con `providers/wise/mock-server.ts`; ver `providers/wise/fixtures/SOURCE.md`.
 
 ## Santander España
 
+> **Experimental, bloqueado por el antibots de Santander (D12).**
+> El token de la API vive en el `sessionStorage` de la pestaña del login. Al controlar esa pestaña con
+> CDP, el antibots (tipo Akamai) deja de servir los datos. No se intenta evadirlo. **La forma
+> recomendada es exportar «Movimientos» (.xls) desde la web de Santander y subirla en
+> `/movimientos/importar`** (BS-12, #58; ver «Importar la exportación desde la web»). El proveedor CLI se
+> conserva, pero no se recomienda.
+
 Proveedor `santander-es` (BS-10, #53) para la banca online de particulares
 (`particulares.bancosantander.es/oneweb`). Solo funciona con `--connect`: el login está en web
 components con shadow DOM y exige SCA (PSD2), así que lo haces tú en tu Chrome.
@@ -714,12 +721,38 @@ ambos órdenes (paso 4b):
 IBAN, titular y nombres de contrapartes se enmascaran en logs y en `--capture` (se guarda `****4242`
 y `[redactado]` en `holder`, `destName`, `sourceIBAN` y `destIBAN`).
 
-### Respaldo con Excel/CSV (MT-11)
+### Importar la exportación desde la web (recomendado)
 
-Descarga los movimientos desde la web y cárgalos en `/movimientos/importar` con las columnas `Fecha`
-(dd/mm/aaaa), `Tipo` (Gasto/Ingreso según el signo), `Cuenta` («Santander EUR»), `Monto` (valor
-absoluto, coma decimal) y `Nota` (concepto). Esas filas no traen `external_id`, así que una corrida
-posterior de bank-sync las enlaza (paso 4) en vez de duplicarlas.
+1. En la web de Santander, exporta «Movimientos» (archivo `.xls`).
+2. En `/movimientos/importar`, sube el archivo. La app lo detecta sola (hoja «Movimientos», IBAN y
+   encabezados `FECHA OPERACIÓN | FECHA VALOR | CONCEPTO | IMPORTE <MON> | SALDO`).
+3. Revisa la cuenta de destino sugerida: primero el enlace guardado y, si no hay, un nombre parecido
+   a «Santander <alias> ··<últimos 4>». El selector solo ofrece cuentas activas de la moneda del archivo.
+4. Revisa la acción de cada fila (Nuevo, Ya existe, Enlaza con movimiento existente, Transferencia,
+   Revisar), su motivo y la categoría sugerida (se puede cambiar en las filas nuevas).
+5. Confirma. Todo se escribe de forma atómica y queda una fila en «Últimas importaciones», con
+   «Deshacer importación».
+
+Detalles:
+
+- Es el **mismo motor** que la CLI (`planSync`): `skip:existing`, `link:existing`, `convert:transfer`,
+  `create` y `review`. Un archivo es una cuenta, así que no hay transferencias dentro del lote.
+- El enlace `santander-es:cc:<last4>` en `account_links` es el mismo que usa la CLI.
+- Identificadores `ses:` = sha1 (32 hex) de fecha de operación, importe, concepto normalizado y saldo,
+  más el índice entre filas idénticas. Dos exportaciones solapadas no duplican.
+- Los movimientos escritos llevan `source = import:santander-es` (etiqueta «Santander España
+  (archivo)»).
+- Las reglas de categorización son las de `rules.example.json`, embebidas en
+  `src/lib/sync-engine/default-rules.ts`. El `rules.json` local no aplica en la web.
+- El abono puente de Wise ya guardado por Wise se adopta igual que en el paso 4b: sale como «Enlaza con
+  movimiento existente» y no se escribe nada. Como no se escribe, aparece así en cada importación; si no
+  hay nada más por escribir, el botón dice «Nada nuevo que importar».
+- Deshacer: borra lo creado y restaura las conversiones a transferencia. Los movimientos que solo se
+  enlazaron conservan su enlace (igual que en la CLI). Los movimientos de este importador **no** cuentan
+  como «creados por bank-sync» para D9 (exige `source = bank-sync:%`): una corrida posterior de la CLI
+  que encuentre su contraparte los manda a `review`, no los convierte.
+- El navegador solo lee el archivo y detecta el formato; el servidor vuelve a parsear la matriz de la
+  hoja y decide. La IBAN completa y el titular no se guardan ni se registran.
 
 ### Errores frecuentes
 
