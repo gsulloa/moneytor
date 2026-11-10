@@ -1,0 +1,183 @@
+// Decide qué hacer con el resultado de un hijo: notificaciones, pausa y huellas vistas. Puro.
+import { codeForExitCode } from "../core/errors.ts";
+import type { BankSyncErrorCode } from "../core/errors.ts";
+import type { HumanWaitKind, RunSummary } from "../core/events.ts";
+import { SCHEDULE_LABELS } from "./constants.ts";
+import type { SchedulableProviderId } from "./constants.ts";
+import type { Notification } from "./notify.ts";
+import type { PauseInfo } from "./state.ts";
+
+export type ChildOutcome = {
+  provider: SchedulableProviderId;
+  exitCode: number | null;
+  timedOut: boolean;
+  aborted: boolean;
+  result: RunSummary | null; // del evento "result"
+  errorCode: BankSyncErrorCode | "unexpected" | null; // del evento "error"
+};
+export type Decision = {
+  notifications: Notification[];
+  /** null = no hay pausa nueva */
+  pause: PauseInfo | null;
+  /** null = no tocar (falló antes del plan) */
+  seenReviews: string[] | null;
+  code: string;
+  summary: string;
+};
+
+const title = (p: SchedulableProviderId) => `moneytor · ${SCHEDULE_LABELS[p]}`;
+const note = (p: SchedulableProviderId, message: string, sound: boolean): Notification => ({
+  title: title(p),
+  message,
+  sound,
+});
+
+function plural(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+export function waitingNotification(
+  provider: SchedulableProviderId,
+  kind: HumanWaitKind,
+  timeoutSec: number,
+): Notification {
+  const min = Math.round(timeoutSec / 60);
+  if (kind === "second_factor") {
+    return note(
+      provider,
+      provider === "bancochile"
+        ? `Aprueba el ingreso en Mi Pass en tu celular (tienes ${min} min).`
+        : `Completa el segundo factor (tienes ${min} min).`,
+      true,
+    );
+  }
+  return note(provider, `El banco pide un paso manual (tienes ${min} min).`, true);
+}
+
+export function preflightNotification(
+  provider: SchedulableProviderId,
+  kind: "missing_credentials" | "keychain_error",
+): Notification {
+  return kind === "missing_credentials"
+    ? note(provider, "Faltan credenciales en el Llavero. Corre pnpm bank-sync:schedule install.", false)
+    : note(
+        provider,
+        "No se pudo leer el Llavero (¿está bloqueado?). Se reintenta en la próxima corrida.",
+        false,
+      );
+}
+
+export function decideOutcome(
+  o: ChildOutcome,
+  prevSeen: readonly string[],
+  ctx: { now: Date; logName: string },
+): Decision {
+  const p = o.provider;
+  const code: string = o.timedOut
+    ? "timeout"
+    : o.aborted
+      ? "interrupted"
+      : (o.errorCode ?? codeForExitCode(o.exitCode));
+  const seenReviews = o.result ? o.result.reviewFingerprints : null;
+  const logRef = `.bank-sync/logs/${ctx.logName}`;
+  const since = ctx.now.toISOString();
+  const base = { notifications: [] as Notification[], pause: null, seenReviews, code };
+
+  switch (code) {
+    case "ok": {
+      const notifications: Notification[] = [];
+      let summary = "Sin cambios";
+      const w = o.result?.written ?? null;
+      if (w && w.created + w.transfers + w.converted + w.linked > 0) {
+        const parts = [
+          w.created > 0 ? plural(w.created, "nuevo", "nuevos") : null,
+          w.transfers > 0 ? plural(w.transfers, "transferencia", "transferencias") : null,
+          w.converted > 0
+            ? plural(w.converted, "convertido en transferencia", "convertidos en transferencia")
+            : null,
+          w.linked > 0 ? plural(w.linked, "enlazado", "enlazados") : null,
+        ].filter((x): x is string => x !== null);
+        summary = `Sincronizado: ${parts.join(" · ")}`;
+        notifications.push(note(p, `${summary}. Deshacer en Movimientos → Importar.`, false));
+      }
+      if (o.result) {
+        const seen = new Set(prevSeen);
+        const fresh = o.result.reviewFingerprints.filter((f) => !seen.has(f)).length;
+        if (fresh > 0) {
+          notifications.push(
+            note(
+              p,
+              `${plural(fresh, "movimiento nuevo", "movimientos nuevos")} en revisión. Detalle en ${logRef}.`,
+              false,
+            ),
+          );
+        }
+      }
+      return { ...base, notifications, summary };
+    }
+    case "auth":
+      return {
+        ...base,
+        notifications: [
+          note(
+            p,
+            "Clave rechazada. Agenda pausada para este banco: mira pnpm bank-sync:schedule status.",
+            true,
+          ),
+        ],
+        pause: { since, code: "auth" },
+        summary: "Clave rechazada; pausado",
+      };
+    case "blocked":
+      return {
+        ...base,
+        notifications: [
+          note(p, "Clave bloqueada en el banco. Agenda pausada: desbloquéala y corre a mano.", true),
+        ],
+        pause: { since, code: "blocked" },
+        summary: "Clave bloqueada; pausado",
+      };
+    case "second_factor":
+      return {
+        ...base,
+        notifications: [
+          note(
+            p,
+            "No se completó el segundo factor. Se reintenta en la próxima corrida, o corre a mano con --headful --save-session.",
+            false,
+          ),
+        ],
+        summary: "Segundo factor sin completar",
+      };
+    case "captcha":
+      return {
+        ...base,
+        notifications: [
+          note(p, "El banco pidió captcha. Corre a mano con --headful --save-session.", false),
+        ],
+        summary: "Captcha",
+      };
+    case "maintenance":
+      return {
+        ...base,
+        notifications: [note(p, "Sitio en mantención. Se reintenta en la próxima corrida.", false)],
+        summary: "Mantención",
+      };
+    case "timeout":
+      return {
+        ...base,
+        notifications: [
+          note(p, `La corrida superó 15 min y se cortó. Revisa ${logRef}.`, false),
+        ],
+        summary: "Tiempo agotado",
+      };
+    case "interrupted":
+      return { ...base, summary: "Interrumpida" };
+    default:
+      return {
+        ...base,
+        notifications: [note(p, `Falló (${code}). Revisa ${logRef}.`, false)],
+        summary: `Falló (${code})`,
+      };
+  }
+}

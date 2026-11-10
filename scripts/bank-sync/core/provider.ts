@@ -9,6 +9,8 @@
 // Reglas: máximo 1 intento de login por corrida. Sin bypass de 2FA ni captcha.
 import type { BrowserContext, Page } from "playwright";
 
+import type { HumanWaitKind } from "./events.ts";
+
 import type { DateRange, ExternalAccount, ExternalMovement, ProviderId } from "../../../src/lib/sync-engine/types.ts";
 export type {
   DateRange,
@@ -46,6 +48,8 @@ export type ProviderContext = {
   /** true con --connect: el navegador es el Chrome del usuario (sesiones y desafíos los maneja él). */
   readonly connected: boolean;
   readonly includePending: boolean;
+  /** true si se cargó una sesión guardada (--save-session con archivo existente; no con --connect) */
+  readonly restoredSession?: boolean;
   readonly log: Logger;
   readonly capture: Capture;
   /** Registra PII (nombre del titular, RUT, números de cuenta) para enmascararla en logs y capturas. */
@@ -60,6 +64,8 @@ export type ProviderContext = {
     done: () => Promise<boolean>;
     timeoutMs?: number;
     pollMs?: number;
+    /** Tipo de paso manual (por defecto "manual"); lo usan los eventos de --json-events. */
+    kind?: HumanWaitKind;
   }): Promise<void>;
 };
 export type ProviderNote = {

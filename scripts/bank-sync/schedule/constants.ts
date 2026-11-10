@@ -1,0 +1,57 @@
+// Constantes del agendador (LaunchAgent de macOS). Puro.
+import { join } from "node:path";
+
+export const LAUNCHD_LABEL = "cl.moneytor.bank-sync";
+export const SCHEDULABLE_PROVIDERS = ["bancochile", "falabella"] as const;
+export type SchedulableProviderId = (typeof SCHEDULABLE_PROVIDERS)[number];
+export const SCHEDULE_LABELS: Record<SchedulableProviderId, string> = {
+  bancochile: "Banco de Chile",
+  falabella: "Banco Falabella",
+};
+export function isSchedulableProvider(v: string): v is SchedulableProviderId {
+  return (SCHEDULABLE_PROVIDERS as readonly string[]).includes(v);
+}
+
+export const DEFAULT_TIMES = "09:30,21:00";
+export const MAX_TIMES_PER_DAY = 4;
+export const DEFAULT_KEEP_DAYS = 14;
+export const CHILD_TIMEOUT_MS = 15 * 60_000;
+export const LAUNCHD_LOG_MAX_BYTES = 1_000_000;
+export const BIN = {
+  launchctl: "/bin/launchctl",
+  security: "/usr/bin/security",
+  osascript: "/usr/bin/osascript",
+} as const;
+export const SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
+
+export type SchedulePaths = {
+  dir: string;
+  config: string;
+  state: string;
+  lock: string;
+  logsDir: string;
+  launchdOut: string;
+  launchdErr: string;
+  plist: string;
+};
+
+export function schedulePaths(repoRoot: string, home: string): SchedulePaths {
+  const dir = join(repoRoot, ".bank-sync");
+  const logsDir = join(dir, "logs");
+  return {
+    dir,
+    config: join(dir, "schedule.json"),
+    state: join(dir, "state.json"),
+    lock: join(dir, "run.lock"),
+    logsDir,
+    launchdOut: join(logsDir, "launchd.out.log"),
+    launchdErr: join(logsDir, "launchd.err.log"),
+    plist: join(home, "Library", "LaunchAgents", `${LAUNCHD_LABEL}.plist`),
+  };
+}
+
+export function tsxCliPath(repoRoot: string): string {
+  return join(repoRoot, "node_modules/tsx/dist/cli.mjs");
+}
+export const SCHEDULE_ENTRY = "scripts/bank-sync/schedule/cli.ts";
+export const SYNC_ENTRY = "scripts/bank-sync/cli.ts";

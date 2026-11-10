@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { markReported, wasReported } from "./errors.ts";
+import {
+  BankSyncError,
+  codeForExitCode,
+  EXIT_CODES,
+  exitCodeFor,
+  markReported,
+  wasReported,
+} from "./errors.ts";
 
 test("markReported / wasReported", () => {
   const e = new Error("x");
@@ -9,4 +16,21 @@ test("markReported / wasReported", () => {
   assert.equal(wasReported(new Error("x")), false);
   assert.equal(wasReported("texto"), false);
   assert.doesNotThrow(() => markReported(null));
+});
+
+test("exitCodeFor y codeForExitCode", () => {
+  assert.equal(exitCodeFor(new BankSyncError("auth", "x")), 10);
+  assert.equal(exitCodeFor(new BankSyncError("usage", "x")), 2);
+  assert.equal(exitCodeFor(new Error("x")), 1);
+  assert.equal(codeForExitCode(11), "blocked");
+  assert.equal(codeForExitCode(23), "locked");
+  assert.equal(codeForExitCode(0), "ok");
+  assert.equal(codeForExitCode(130), "interrupted");
+  assert.equal(codeForExitCode(99), "unexpected");
+  assert.equal(codeForExitCode(null), "unexpected");
+});
+
+test("EXIT_CODES no repite valores", () => {
+  const values = Object.values(EXIT_CODES);
+  assert.equal(new Set(values).size, values.length);
 });

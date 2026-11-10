@@ -14,6 +14,8 @@ import { connectScriptDb, describeDatabase, scriptDatabaseUrl } from "./db.ts";
 import { planSync } from "./engine.ts";
 import type { LinkedAccount } from "./engine.ts";
 import { BankSyncError, markReported } from "./errors.ts";
+import { EMPTY_COUNTS, summarizePlan } from "./events.ts";
+import type { BankSyncEvent, RunSummary } from "./events.ts";
 import { DEFAULT_FX_BANDS } from "./fx.ts";
 import type { FxBands } from "./fx.ts";
 import { promptAccountLinks } from "./link.ts";
@@ -100,8 +102,8 @@ function classify(externals: ExternalAccount[], links: AccountLinkRow[]): Classi
 export async function runSync(
   opts: RunOptions,
   provider: BankProvider,
-  deps?: { env?: NodeJS.ProcessEnv; redactor?: Redactor },
-): Promise<void> {
+  deps?: { env?: NodeJS.ProcessEnv; redactor?: Redactor; emit?: (e: BankSyncEvent) => void },
+): Promise<RunSummary> {
   const env = deps?.env ?? process.env;
   const redactor = deps?.redactor ?? createRedactor();
   const log = createLogger(redactor, { debug: env.BANK_SYNC_DEBUG === "1" });
@@ -156,6 +158,7 @@ export async function runSync(
       log,
       capture,
       redactor,
+      emit: deps?.emit,
     });
     const { ctx } = created;
     dispose = created.dispose;
@@ -215,6 +218,7 @@ export async function runSync(
       }
     }
 
+    const unlinkedAccounts = classified.filter((c) => !c.link).length;
     // Cuentas de moneytor ya enlazadas a otra cuenta de ESTE proveedor: no se sugieren.
     const takenAccountIds = new Set(
       classified.flatMap((c) => (c.link ? [c.link.accountId] : [])),
@@ -246,7 +250,13 @@ export async function runSync(
       log.info("No hay cuentas enlazadas: no hay nada que sincronizar. Usa --link (o --relink).");
       await dispose({ success: true });
       success = true;
-      return;
+      return {
+        committed: common.commit,
+        counts: EMPTY_COUNTS,
+        written: null,
+        reviewFingerprints: [],
+        unlinkedAccounts,
+      };
     }
 
     const items: { account: LinkedAccount; movement: ExternalMovement }[] = [];
@@ -327,7 +337,13 @@ export async function runSync(
     if (!common.commit) {
       out("Ensayo (dry-run): no se escribió nada. Agrega --commit para escribir.");
       success = true;
-      return;
+      return {
+        committed: false,
+        counts: plan.counts,
+        written: null,
+        reviewFingerprints: summarizePlan(opts.providerId, plan),
+        unlinkedAccounts,
+      };
     }
 
     const result = await commitPlan(db, userId, opts.providerId, range, plan);
@@ -355,6 +371,22 @@ export async function runSync(
     }
     if (result.categoriesCreated > 0) out(`Se creó la categoría «${UNCATEGORIZED_CATEGORY_NAME}».`);
     success = true;
+    return {
+      committed: true,
+      counts: plan.counts,
+      written:
+        result.importId !== null || result.linked > 0
+          ? {
+              importCreated: result.importId !== null,
+              created: result.created,
+              linked: result.linked,
+              transfers: result.transfers,
+              converted: result.converted,
+            }
+          : null,
+      reviewFingerprints: summarizePlan(opts.providerId, plan),
+      unlinkedAccounts,
+    };
   } catch (e) {
     if (created?.isBrowserOpen()) {
       log.error(e instanceof Error ? e.message : String(e));

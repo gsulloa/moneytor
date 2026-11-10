@@ -9,7 +9,26 @@ export type BankSyncErrorCode =
   | "maintenance"
   | "provider"
   | "conflict"
-  | "db";
+  | "db"
+  | "locked";
+
+/** Código de salida por tipo de error: 0 = ok, 1 = inesperado, 2 = uso. */
+export const EXIT_CODES: Readonly<Record<BankSyncErrorCode, number>> = {
+  usage: 2,
+  config: 3,
+  user_not_found: 4,
+  auth: 10,
+  blocked: 11,
+  second_factor: 12,
+  captcha: 13,
+  maintenance: 14,
+  provider: 20,
+  conflict: 21,
+  db: 22,
+  locked: 23,
+};
+export const EXIT_UNEXPECTED = 1;
+export const EXIT_INTERRUPTED = 130; // Ctrl-C en prompt.ts
 
 export class BankSyncError extends Error {
   readonly code: BankSyncErrorCode;
@@ -29,4 +48,20 @@ export function markReported(e: unknown): void {
 
 export function wasReported(e: unknown): boolean {
   return e !== null && typeof e === "object" && reported.has(e);
+}
+
+export function exitCodeFor(e: unknown): number {
+  return e instanceof BankSyncError ? EXIT_CODES[e.code] : EXIT_UNEXPECTED;
+}
+
+export function codeForExitCode(
+  n: number | null,
+): BankSyncErrorCode | "ok" | "unexpected" | "interrupted" {
+  if (n === 0) return "ok";
+  if (n === EXIT_INTERRUPTED) return "interrupted";
+  if (n === null) return "unexpected";
+  for (const [code, value] of Object.entries(EXIT_CODES)) {
+    if (value === n) return code as BankSyncErrorCode;
+  }
+  return "unexpected";
 }

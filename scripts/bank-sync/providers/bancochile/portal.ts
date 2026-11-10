@@ -85,6 +85,7 @@ export async function loginWithBrowser(
         return s === "login_form" || s === "home";
       },
       timeoutMs: HUMAN_WAIT_MS,
+      kind: "captcha",
     });
   };
 
@@ -162,6 +163,7 @@ export async function loginWithBrowser(
           done: async () => BCH_HOME_URL_RE.test(page.url()),
           timeoutMs: HUMAN_WAIT_MS,
           pollMs: 2_000,
+          kind: "second_factor",
         });
       }
       await sleep(POLL_MS);

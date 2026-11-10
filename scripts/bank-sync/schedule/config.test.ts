@@ -1,0 +1,40 @@
+import assert from "node:assert/strict";
+import { statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { BankSyncError } from "../core/errors.ts";
+import { readConfig, writeConfig } from "./config.ts";
+import type { ScheduleConfig } from "./config.ts";
+import { tmpDir } from "./test-helpers.ts";
+
+const config: ScheduleConfig = {
+  version: 1,
+  email: "a@b.cl",
+  providers: ["bancochile", "falabella"],
+  times: ["09:30", "21:00"],
+  keepDays: 14,
+  nodePath: "/usr/local/bin/node",
+  tsxCli: "/repo/node_modules/tsx/dist/cli.mjs",
+  installedAt: "2026-11-10T12:00:00.000Z",
+};
+
+test("roundtrip con modo 0600", () => {
+  const p = join(tmpDir(), ".bank-sync", "schedule.json");
+  writeConfig(p, config);
+  assert.deepEqual(readConfig(p), config);
+  assert.equal(statSync(p).mode & 0o777, 0o600);
+});
+
+test("inexistente: null", () => {
+  assert.equal(readConfig(join(tmpDir(), "no.json")), null);
+});
+
+test("inválido: lanza config", () => {
+  const p = join(tmpDir(), "schedule.json");
+  writeFileSync(p, JSON.stringify({ ...config, times: ["25:00"] }));
+  assert.throws(() => readConfig(p), (e) => e instanceof BankSyncError && e.code === "config");
+  writeFileSync(p, JSON.stringify({ ...config, providers: ["bancochile", "bancochile"] }));
+  assert.throws(() => readConfig(p), BankSyncError);
+  writeFileSync(p, "{");
+  assert.throws(() => readConfig(p), BankSyncError);
+});

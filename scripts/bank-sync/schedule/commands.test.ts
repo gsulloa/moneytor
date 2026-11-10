@@ -1,0 +1,181 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { BankSyncError } from "../core/errors.ts";
+import { install, resume, status, uninstall } from "./commands.ts";
+import type { CommandDeps, InstallOptions } from "./commands.ts";
+import { readConfig, writeConfig } from "./config.ts";
+import { emptyState, providerState, readState, setPause, writeState } from "./state.ts";
+import { createFakeRunner, tmpDir } from "./test-helpers.ts";
+
+function setup(over: Partial<CommandDeps> = {}) {
+  const dir = tmpDir();
+  const repoRoot = join(dir, "repo");
+  const home = join(dir, "home");
+  mkdirSync(join(repoRoot, "scripts/bank-sync"), { recursive: true });
+  mkdirSync(join(repoRoot, "node_modules/tsx/dist"), { recursive: true });
+  writeFileSync(join(repoRoot, "scripts/bank-sync/cli.ts"), "");
+  writeFileSync(join(repoRoot, "node_modules/tsx/dist/cli.mjs"), "");
+  const lines: string[] = [];
+  const runner = createFakeRunner();
+  const deps: CommandDeps = {
+    repoRoot,
+    home,
+    uid: 501,
+    nodePath: "/usr/local/bin/node",
+    platform: "darwin",
+    runner,
+    ask: async () => "",
+    isTty: false,
+    out: (l) => lines.push(l),
+    now: () => new Date("2026-11-10T08:00:00"),
+    isAlive: () => true,
+    ...over,
+  };
+  const paths = {
+    plist: join(home, "Library/LaunchAgents/cl.moneytor.bank-sync.plist"),
+    config: join(repoRoot, ".bank-sync/schedule.json"),
+    state: join(repoRoot, ".bank-sync/state.json"),
+  };
+  return { deps, lines, runner, paths };
+}
+const opts = (o: Partial<InstallOptions> = {}): InstallOptions => ({
+  email: "a@b.cl",
+  at: null,
+  providers: null,
+  keepDays: null,
+  dryRun: false,
+  ...o,
+});
+const rejectsUsage = (p: Promise<unknown>) =>
+  assert.rejects(p, (e) => e instanceof BankSyncError && e.code === "usage");
+
+test("install --dry-run: sin efectos y sin interactive", async () => {
+  const { deps, lines, runner, paths } = setup({ platform: "linux" });
+  const code = await install(opts({ dryRun: true }), deps);
+  assert.equal(code, 0);
+  assert.equal(existsSync(paths.plist), false);
+  assert.equal(existsSync(paths.config), false);
+  const text = lines.join("\n");
+  assert.ok(text.includes("<key>Label</key>"));
+  assert.ok(text.includes("/bin/launchctl bootstrap gui/501"));
+  assert.ok(text.includes("add-generic-password -U -s moneytor.bank-sync.bancochile -a password"));
+  assert.equal(runner.interactives.length, 0);
+  assert.equal(runner.runs.length, 0);
+});
+
+test("install real con fake runner", async () => {
+  const { deps, runner, paths, lines } = setup();
+  await install(opts(), deps);
+  assert.equal(statSync(paths.plist).mode & 0o777, 0o644);
+  assert.equal(statSync(paths.config).mode & 0o777, 0o600);
+  const verbs = runner.runs.map((c) => c.args[0]);
+  assert.deepEqual(verbs, [
+    "find-generic-password",
+    "find-generic-password",
+    "find-generic-password",
+    "find-generic-password",
+    "bootout",
+    "enable",
+    "bootstrap",
+  ]);
+  assert.equal(runner.interactives.length, 0);
+  assert.equal(readConfig(paths.config)?.email, "a@b.cl");
+  assert.ok(lines.join("\n").includes("Agenda instalada"));
+  assert.ok(lines.join("\n").includes("Próxima corrida: hoy a las 09:30"));
+});
+
+test("install: bootstrap fallido lanza config", async () => {
+  const { deps } = setup({
+    runner: createFakeRunner((c) => (c.args[0] === "bootstrap" ? { code: 5, stderr: "boom" } : {})),
+  });
+  await assert.rejects(
+    install(opts(), deps),
+    (e) => e instanceof BankSyncError && e.code === "config" && e.message.includes("(5)"),
+  );
+});
+
+test("install con TTY: guarda credenciales y despausa", async () => {
+  const { deps, runner, paths } = setup({ isTty: true, ask: async () => "s" });
+  writeState(paths.state, setPause(emptyState(), "bancochile", { since: "x", code: "auth" }));
+  await install(opts(), deps);
+  assert.equal(runner.interactives.length, 4);
+  for (const c of runner.interactives) assert.equal(c.args.at(-1), "-w");
+  assert.equal(providerState(readState(paths.state), "bancochile").paused, null);
+});
+
+test("install: errores de uso", async () => {
+  await rejectsUsage(install(opts({ email: null }), setup().deps));
+  await rejectsUsage(install(opts({ at: "25:00" }), setup().deps));
+  await rejectsUsage(install(opts(), setup({ platform: "linux" }).deps));
+});
+
+test("install reutiliza la config previa", async () => {
+  const { deps, paths } = setup();
+  await install(opts({ at: "07:00", providers: ["falabella"], keepDays: 7 }), deps);
+  await install(opts({ email: null }), deps);
+  const c = readConfig(paths.config);
+  assert.deepEqual(c?.times, ["07:00"]);
+  assert.deepEqual(c?.providers, ["falabella"]);
+  assert.equal(c?.keepDays, 7);
+});
+
+test("uninstall", async () => {
+  const { deps, runner, paths } = setup();
+  await install(opts(), deps);
+  writeState(paths.state, emptyState());
+  runner.runs.length = 0;
+  await uninstall({ forgetCredentials: false, dryRun: false }, deps);
+  assert.equal(runner.runs[0].args[0], "bootout");
+  assert.equal(existsSync(paths.plist), false);
+  assert.equal(existsSync(paths.config), false);
+  assert.equal(existsSync(paths.state), false);
+  assert.equal(runner.runs.filter((c) => c.args[0] === "delete-generic-password").length, 0);
+});
+
+test("uninstall --forget-credentials borra 4 credenciales", async () => {
+  const { deps, runner } = setup();
+  await uninstall({ forgetCredentials: true, dryRun: false }, deps);
+  assert.equal(runner.runs.filter((c) => c.args[0] === "delete-generic-password").length, 4);
+});
+
+test("status", async () => {
+  const none = setup();
+  assert.equal(await status(none.deps), 0);
+  assert.ok(none.lines.join("\n").includes("Agenda no instalada"));
+
+  const { deps, lines, paths } = setup({
+    runner: createFakeRunner((c) =>
+      c.args[0] === "print" ? { stdout: "\tstate = not running\n\truns = 2\n\tlast exit code = 0\n" } : {},
+    ),
+  });
+  writeConfig(paths.config, {
+    version: 1,
+    email: "a@b.cl",
+    providers: ["bancochile", "falabella"],
+    times: ["09:30", "21:00"],
+    keepDays: 14,
+    nodePath: "/no/existe/node",
+    tsxCli: "/x",
+    installedAt: "2026-11-10T00:00:00.000Z",
+  });
+  writeState(paths.state, setPause(emptyState(), "bancochile", { since: "2026-11-09T10:00:00Z", code: "auth" }));
+  await status(deps);
+  const text = lines.join("\n");
+  assert.ok(text.includes("Próxima corrida"));
+  assert.ok(text.includes("Pausado"));
+  assert.ok(text.includes("resume bancochile"));
+  assert.ok(text.includes("ATENCIÓN: node no existe"));
+  assert.ok(text.includes("Cargado en launchd: sí"));
+});
+
+test("resume limpia la pausa", async () => {
+  const { deps, lines, paths } = setup();
+  writeState(paths.state, setPause(emptyState(), "bancochile", { since: "x", code: "blocked" }));
+  await resume("bancochile", deps);
+  assert.equal(providerState(readState(paths.state), "bancochile").paused, null);
+  assert.ok(lines.at(-1)?.includes("reanudado"));
+  await resume("bancochile", deps);
+  assert.equal(lines.at(-1), "No estaba pausado.");
+});
