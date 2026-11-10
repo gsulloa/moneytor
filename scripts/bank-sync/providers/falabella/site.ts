@@ -65,6 +65,36 @@ export function antibotError(headful: boolean): BankSyncError {
   );
 }
 
+const BLOCK_TEXTS = /¡Oops, tuvimos un problema|No pudimos conectarnos/i;
+
+export function loginFormMissingError(blockTextSeen: boolean): BankSyncError {
+  return new BankSyncError(
+    "antibot",
+    "Banco Falabella entregó una página sin el formulario de login (posible bloqueo temporal)." +
+      (blockTextSeen ? " La página muestra un mensaje de error del sitio." : "") +
+      " No se envió tu clave; se reintentará en la próxima corrida.",
+  );
+}
+
+/**
+ * Ejecuta un paso ANTERIOR al envío de la clave. Un TimeoutError de Playwright (campo/botón del
+ * login que no aparece) se clasifica como antibot. Nunca se usa para pasos posteriores al envío.
+ */
+export async function guardPreSubmit<T>(
+  step: () => Promise<T>,
+  bodyText: () => Promise<string>,
+): Promise<T> {
+  try {
+    return await step();
+  } catch (e) {
+    if (e instanceof Error && e.name === "TimeoutError") {
+      const text = await bodyText().catch(() => "");
+      throw loginFormMissingError(BLOCK_TEXTS.test(text));
+    }
+    throw e;
+  }
+}
+
 function unexpected(what: string): BankSyncError {
   return new BankSyncError(
     "provider",
@@ -282,26 +312,30 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
       await cookies.click().catch(() => undefined);
     }
 
+    const pre = <R>(step: () => Promise<R>): Promise<R> =>
+      guardPreSubmit(step, () => bodyText(page));
+
     await ctx.humanPause();
-    await drawer.click({ timeout: T.element });
+    await pre(() => drawer.click({ timeout: T.element }));
 
     await ctx.humanPause(300, 900);
     const rut = page
       .getByRole("textbox", { name: FALABELLA.login.rutTextbox.name })
       .or(page.locator(FALABELLA.login.rutCss))
       .first();
-    await rut.click({ timeout: T.element });
-    await rut.pressSequentially(input.rut, { delay: 90 });
+    await pre(() => rut.click({ timeout: T.element }));
+    await pre(() => rut.pressSequentially(input.rut, { delay: 90, timeout: T.element }));
 
     await ctx.humanPause(300, 900);
     const pass = page
       .getByLabel(FALABELLA.login.passwordLabel, { exact: true })
       .or(page.getByRole("textbox", { name: FALABELLA.login.passwordLabel }))
       .first();
-    await pass.click({ timeout: T.element });
-    await pass.pressSequentially(input.password, { delay: 90 });
+    await pre(() => pass.click({ timeout: T.element }));
+    await pre(() => pass.pressSequentially(input.password, { delay: 90, timeout: T.element }));
 
     const submit = page.getByRole("button", { name: FALABELLA.login.submitButton.name });
+    await pre(() => submit.waitFor({ state: "visible", timeout: T.element }));
     const enabled = await poll(
       page,
       async () => ((await submit.isEnabled()) ? true : null),

@@ -454,6 +454,16 @@ La clave se pide oculta. `--link` guarda los enlaces de cuentas aunque no haya `
 tabla; si algo se ve mal, comparte las capturas sanitizadas de `.bank-sync/captures/falabella-<fecha>/`
 (revísalas antes). Recién después corre con `--commit`.
 
+### Página sin formulario de login
+
+Falabella a veces entrega, tras varias visitas seguidas, una página degradada o bloqueada sin el
+formulario de login. Si "Mi Cuenta", el campo RUT, "Clave internet" o "Ingresar" no aparecen (timeout)
+**antes** de enviar la clave, el proveedor falla con `antibot` (exit 15): "Banco Falabella entregó una
+página sin el formulario de login (posible bloqueo temporal). No se envió tu clave; se reintentará en
+la próxima corrida." Si la página muestra "¡Oops, tuvimos un problema" o "No pudimos conectarnos", el
+mensaje lo indica. La agenda notifica y no se pausa. No se reintenta el envío de la clave (máximo un
+login por corrida); los timeouts posteriores al envío conservan su clasificación.
+
 ### Popups después del login
 
 Banco Falabella muestra popups de marketing (`<app-marketing>` con `#background-shadow`) que tapan los clics.
