@@ -94,13 +94,14 @@ Consultas por carga de pantalla (todas filtradas por `user_id`, agregadas en SQL
 |---|---|---|
 | Shell, login, navegación | 0 | Prerender estático (`cacheComponents`), sale de la CDN. |
 | Sesión (`requireUser`) | 0 (≈1 llamada a Neon Auth cada ~5 min) | El proxy valida la cookie JWT localmente; la re-emisión periódica consulta `neon_auth` en la misma base, así que también cuenta como actividad de cómputo. |
-| `/dashboard` | 4 | Saldos, resumen del periodo, presupuestos y últimos 5 movimientos. Q2 = `db.batch` (resumen del periodo + categorías activas, una sola petición HTTP); +1 solo la primera vez si hay que sembrar categorías. |
+| `/dashboard` | 4 | Saldos, resumen del periodo, presupuestos y últimos 5 movimientos. Q2 = `db.batch` con 3 sentencias (resumen del periodo, categorías activas y conteo de pendientes por categorizar; una sola petición HTTP); +1 solo la primera vez si hay que sembrar categorías. |
 | `/cuentas` | 1 | `listAccountsQuery` (saldo calculado en SQL). |
 | `/movimientos` (incluye transferencias) | 3 | Cuentas, categorías y página de 50 por cursor. |
 | `/movimientos/importar` | 3 | Cuentas, categorías y últimas 10 importaciones. Confirmar una importación: 4 (cuentas, categorías, duplicados, una sentencia de inserción en bloque). Exportación de banco: vista previa 5 (en paralelo: cuentas+enlace, categorías, historial agregado, `external_id` existentes, ventana ±3 días); confirmar 5 + 1 sentencia. |
+| `/movimientos/por-categorizar` | 4 | En paralelo: categorías, página de 50 por cursor, agregado de pendientes (conteo y grupos por `(type, note)`) e historial agregado. |
 | `/categorias` | 1 (3 la primera vez: select, seed y select) | `listCategories`. |
 | `/presupuestos` | 2 | Categorías y presupuestos con progreso en una sola consulta. |
-| Mutación (Server Action) | 1–2 (+ diagnóstico solo si falla) + las consultas de la página re-renderizada por `revalidatePath` | Movimiento o transferencia: lectura de moneda + sentencia única. |
+| Mutación (Server Action) | 1–2 (+ diagnóstico solo si falla) + las consultas de la página re-renderizada por `revalidatePath` | Movimiento o transferencia: lectura de moneda + sentencia única. Categorizar o deshacer: 1 sentencia. |
 | `pnpm bank-sync` (local) | ~8 por corrida (+1 transacción con `--commit`) | Despierta Neon una vez; uso manual y esporádico, no pasa por Vercel. |
 
 - **Sin polling:** el grep `setInterval|setTimeout|router.refresh|next/image|<img|remotePatterns` sobre `src`, y `crons` en `vercel.json`, no devuelven resultados (al momento de MT-10; la única coincidencia de `next/image` es el matcher de `src/proxy.ts`, que excluye `_next/image`).
@@ -195,6 +196,17 @@ Además de la plantilla, `/movimientos/importar` reconoce la exportación «Movi
 - **Motor compartido**: `src/lib/sync-engine/` (`planSync`, categorización, fx, texto) es el mismo de la CLI de bank-sync. Las lecturas (`src/server/bank-imports.ts`, todas filtradas por `user_id`, en un solo `Promise.all`) y la escritura son propias de la web (neon-http).
 - **Escritura**: una sola sentencia (`bankImportSql`) con `guard` (cuenta destino, categorías, enlaces y conversiones del usuario) y una aserción de integridad (conteos distintos de lo planeado provocan un error 22P02 que revierte todo). Crea la fila de `imports`, el enlace `account_links` (`santander-es:cc:<last4>`, el mismo de la CLI), las categorías «Por categorizar» faltantes, los movimientos nuevos (`source = import:santander-es`) y las conversiones D9.
 - **Deshacer**: igual que en bank-sync: `undoImportSql` borra lo creado y restaura las conversiones; los movimientos solo enlazados conservan su enlace.
+
+## Bandeja por categorizar
+
+Pantalla `/movimientos/por-categorizar` (y filtro «Sin categoría» en `/movimientos`, `?category=none`).
+
+- **Pendiente**: `type in ('income','expense') and (category_id is null or lower(categories.name) = lower('Por categorizar'))`, con el join a `categories` filtrado por `user_id`. Mismo predicado (`uncategorizedSql`, `src/server/transactions.ts`) en la bandeja, el conteo del dashboard y el filtro.
+- **Categorizar**: sentencia única `WITH cat AS (... FOR SHARE) UPDATE transactions t ... FROM cat, transactions prev ... RETURNING t.id, prev.category_id`. La categoría debe ser del usuario, activa, de un kind igual al del movimiento y distinta de «Por categorizar»; las transferencias y los ids ajenos simplemente no se actualizan. `prev` es un self-join que devuelve la categoría anterior (snapshot previo de la sentencia).
+- **Deshacer**: otra sentencia única. Restaura solo si la fila sigue en la categoría asignada y el destino es `null` o una «Por categorizar» del usuario del mismo kind; no sirve como vía genérica para escribir categorías.
+- **Grupos por comercio**: un `GROUP BY (type, note)` en SQL da el conteo y hasta 200 ids por fila; `buildMerchantGroups` (`src/lib/categorize-inbox.ts`) los fusiona por `type|merchantKey(note)` (no se puede en SQL porque `merchantKey` quita diacríticos y tokens con dígitos). Se muestran los 10 mayores con ≥ 2 movimientos.
+- **Sugerencia**: solo desde el historial (`buildCategorizer` de `src/lib/sync-engine`, sin reglas), calculada en el servidor; al cliente solo viaja el `suggestionId`.
+- **Límite**: 200 ids por acción; un grupo mayor se categoriza en tandas.
 
 ## Presupuestos
 

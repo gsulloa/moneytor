@@ -1,4 +1,4 @@
-import { ArrowLeftRight } from "lucide-react";
+import { ArrowLeftRight, CircleEllipsis } from "lucide-react";
 import { CategoryIcon } from "@/components/categories/category-icon";
 import { Badge } from "@/components/ui/badge";
 import { formatMoney } from "@/lib/money";
@@ -51,12 +51,12 @@ export function TransactionRowSummary({ transaction: t }: { transaction: Transac
           aria-hidden="true"
           className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted"
         >
-          <ArrowLeftRight className="size-5" />
+          {isTransfer ? <ArrowLeftRight className="size-5" /> : <CircleEllipsis className="size-5" />}
         </span>
       )}
       <div className="min-w-0 flex-1">
         <p className="flex items-center gap-2 truncate font-medium">
-          {t.category ? t.category.name : "Transferencia"}
+          {t.category ? t.category.name : isTransfer ? "Transferencia" : "Sin categoría"}
           {t.category?.archived ? <Badge variant="outline">Archivada</Badge> : null}
           {origin ? <Badge variant="secondary">{origin}</Badge> : null}
         </p>
