@@ -1,6 +1,7 @@
 // Lógica pura del proveedor Banco Falabella: sin Playwright ni red. Normaliza lo que lee `site.ts`
 // del DOM renderizado (el sitio cifra sus APIs, así que no hay JSON que interceptar).
 import { createHash } from "node:crypto";
+import { addDays } from "../../../../src/lib/periods.ts";
 import { isValidIsoDate } from "../../../../src/lib/transactions.ts";
 import { BankSyncError } from "../../core/errors.ts";
 import type { DateRange, ExternalAccount, ExternalMovement } from "../../core/provider.ts";
@@ -373,15 +374,51 @@ export function normalizeCmrRows(
   return { movements, warnings };
 }
 
-/** Fechas de facturación (textos originales, asc.) que cubren el rango (D-F10). */
+/**
+ * Fechas de facturación (textos originales, asc.) cuyo periodo se cruza con el rango (D-F10), más SIEMPRE
+ * la facturación más reciente: las compras recientes pueden estar solo en el estado de cuenta más nuevo,
+ * aunque su fecha de facturación quede fuera del rango pedido.
+ */
 export function pickBillingDates(texts: string[], range: DateRange): string[] {
   const parsed = texts
     .map((text) => ({ text, iso: parseDmy(text) }))
     .filter((p): p is { text: string; iso: string } => p.iso !== null)
     .sort((a, b) => (a.iso < b.iso ? -1 : a.iso > b.iso ? 1 : 0));
   return parsed
-    .filter((p, i) => p.iso >= range.from && (i === 0 || parsed[i - 1].iso <= range.to))
+    .filter(
+      (p, i) =>
+        i === parsed.length - 1 || (p.iso >= range.from && (i === 0 || parsed[i - 1].iso <= range.to)),
+    )
     .map((p) => p.text);
+}
+
+export type CmrGap = { from: string; to: string };
+
+/**
+ * Hueco entre el estado de cuenta más reciente publicado y el primer día de «Últimos movimientos»
+ * (ciclo cerrado pero estado de cuenta aún no publicado). Solo si se cruza con el rango pedido.
+ * `from` es el fin del estado de cuenta (su fecha de facturación o su fila más nueva, el mayor) y
+ * `to` el día anterior al primero de «Últimos movimientos».
+ */
+export function detectCmrGap(
+  ultimosPosted: readonly CmrRow[],
+  latest: { billing: string; rows: readonly CmrRow[] } | null,
+  range: DateRange,
+): CmrGap | null {
+  if (!latest) return null;
+  const dates = (rows: readonly CmrRow[]) =>
+    rows.map((r) => parseDmy(r.date)).filter((d): d is string => d !== null);
+  const first = dates(ultimosPosted).sort()[0];
+  if (!first) return null;
+  const ends = [parseDmy(latest.billing), ...dates(latest.rows)].filter(
+    (d): d is string => d !== null,
+  );
+  if (ends.length === 0) return null;
+  const end = ends.sort()[ends.length - 1];
+  const to = addDays(first, -1);
+  if (end >= to) return null;
+  if (end > range.to || to < range.from) return null;
+  return { from: end, to };
 }
 
 /** Ante ids repetidos conserva el de menor cuota actual (sin cuotas = 1); empate, el primero. */

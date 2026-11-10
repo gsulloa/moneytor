@@ -18,6 +18,7 @@ import {
   parseInstallments,
   parseProductLinks,
   parseSortvalueDate,
+  detectCmrGap,
   pickBillingDates,
   pickCcPeriods,
   productFromText,
@@ -309,8 +310,9 @@ test("pickBillingDates", () => {
   );
   assert.deepEqual(
     pickBillingDates(["25/10/2026", "25/09/2026"], { from: "2026-10-26", to: "2026-11-07" }),
-    [],
+    ["25/10/2026"], // siempre la facturación más reciente, aunque su fecha quede fuera del rango
   );
+  assert.deepEqual(pickBillingDates([], RANGE), []);
   assert.deepEqual(pickBillingDates(["xx", "25/10/2026", "31/02/2026"], RANGE), ["25/10/2026"]);
 });
 
@@ -349,4 +351,21 @@ test("isAntibotBlock: 403 o texto de la página de error", () => {
   assert.equal(isAntibotBlock({ status: 200, text: "Mi Cuenta  Hazte cliente" }), false);
   assert.equal(isAntibotBlock({ status: null, text: "Sitio en mantención" }), false);
   assert.equal(isAntibotBlock({ status: 503, text: "" }), false);
+});
+
+test("detectCmrGap: estado de cuenta 19/10 y últimos desde 05/11", () => {
+  const row = (date: string) => ({ date, description: "X", person: "Titular", total: "$1", installments: "01/01" });
+  const ultimos = [row("09/11/2026"), row("05/11/2026"), row("07/11/2026")];
+  const latest = { billing: "19/10/2026", rows: [row("14/10/2026"), row("18/10/2026")] };
+  const range = { from: "2026-10-11", to: "2026-11-10" };
+  assert.deepEqual(detectCmrGap(ultimos, latest, range), { from: "2026-10-19", to: "2026-11-04" });
+  // El hueco no se cruza con el rango pedido
+  assert.equal(detectCmrGap(ultimos, latest, { from: "2026-11-05", to: "2026-11-10" }), null);
+  assert.equal(detectCmrGap(ultimos, latest, { from: "2026-10-01", to: "2026-10-18" }), null);
+  // Sin hueco: el estado de cuenta llega hasta el día anterior a «Últimos movimientos»
+  assert.equal(detectCmrGap(ultimos, { billing: "04/11/2026", rows: [] }, range), null);
+  assert.equal(detectCmrGap(ultimos, { billing: "25/10/2026", rows: [row("04/11/2026")] }, range), null);
+  // Sin estado de cuenta o sin filas en «Últimos movimientos»: no se puede afirmar nada
+  assert.equal(detectCmrGap(ultimos, null, range), null);
+  assert.equal(detectCmrGap([], latest, range), null);
 });

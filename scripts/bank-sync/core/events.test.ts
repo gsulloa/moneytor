@@ -11,6 +11,26 @@ import {
 import type { BankSyncEvent } from "./events.ts";
 import type { SyncPlan } from "../../../src/lib/sync-engine/engine.ts";
 
+test("result sin missingLinked (eventos antiguos) se interpreta como lista vacía", () => {
+  const line =
+    EVENT_PREFIX +
+    JSON.stringify({
+      v: 1,
+      type: "result",
+      provider: "bancochile",
+      summary: {
+        committed: false,
+        counts: EMPTY_COUNTS,
+        written: null,
+        reviewFingerprints: [],
+        unlinkedAccounts: 0,
+      },
+    });
+  const ev = parseEventLine(line);
+  assert.ok(ev && ev.type === "result");
+  assert.deepEqual(ev.summary.missingLinked, []);
+});
+
 test("roundtrip de los 3 tipos de evento", () => {
   const events: BankSyncEvent[] = [
     { v: 1, type: "waiting_human", provider: "bancochile", kind: "second_factor", timeoutSec: 180 },
@@ -24,6 +44,8 @@ test("roundtrip de los 3 tipos de evento", () => {
         written: { importCreated: true, created: 2, linked: 0, transfers: 1, converted: 0 },
         reviewFingerprints: ["abc"],
         unlinkedAccounts: 0,
+        missingLinked: [],
+        warnings: [],
       },
     },
     { v: 1, type: "error", provider: null, code: "auth", exitCode: 10 },

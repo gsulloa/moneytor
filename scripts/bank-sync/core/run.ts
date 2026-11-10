@@ -12,6 +12,7 @@ import { createCapture } from "./capture.ts";
 import { createProviderContext } from "./context.ts";
 import { connectScriptDb, describeDatabase, scriptDatabaseUrl } from "./db.ts";
 import { planSync } from "./engine.ts";
+import { findMissingLinked, missingLinkedWarning } from "./expected.ts";
 import type { LinkedAccount } from "./engine.ts";
 import { BankSyncError, markReported } from "./errors.ts";
 import { EMPTY_COUNTS, summarizePlan } from "./events.ts";
@@ -218,7 +219,12 @@ export async function runSync(
       }
     }
 
+    const providerWarnings = (): string[] => [...(provider.warnings?.() ?? [])];
     const unlinkedAccounts = classified.filter((c) => !c.link).length;
+    // Enlazadas que el banco no listó hoy: se avisa fuerte y la corrida termina como parcial.
+    const missing = findMissingLinked(externals, links);
+    const missingLinked = missing.map((m) => m.accountName);
+    for (const m of missing) log.warn(missingLinkedWarning(m));
     // Cuentas de moneytor ya enlazadas a otra cuenta de ESTE proveedor: no se sugieren.
     const takenAccountIds = new Set(
       classified.flatMap((c) => (c.link ? [c.link.accountId] : [])),
@@ -256,6 +262,8 @@ export async function runSync(
         written: null,
         reviewFingerprints: [],
         unlinkedAccounts,
+        missingLinked,
+        warnings: providerWarnings(),
       };
     }
 
@@ -333,6 +341,8 @@ export async function runSync(
     out(renderSummary(plan.counts, false));
     const uncategorized = plan.creates.filter((c) => c.category.via === "respaldo").length;
     out(renderUncategorizedHint(uncategorized, { hasRules, committed: false }));
+    for (const m of missing) out(`AVISO: ${missingLinkedWarning(m)}`);
+    for (const w of providerWarnings()) out(`AVISO: ${mask(w)}`);
 
     if (!common.commit) {
       out("Ensayo (dry-run): no se escribió nada. Agrega --commit para escribir.");
@@ -343,6 +353,8 @@ export async function runSync(
         written: null,
         reviewFingerprints: summarizePlan(opts.providerId, plan),
         unlinkedAccounts,
+        missingLinked,
+        warnings: providerWarnings(),
       };
     }
 
@@ -370,6 +382,8 @@ export async function runSync(
       out(renderUncategorizedHint(uncategorized, { hasRules, committed: true }));
     }
     if (result.categoriesCreated > 0) out(`Se creó la categoría «${UNCATEGORIZED_CATEGORY_NAME}».`);
+    for (const m of missing) out(`AVISO: ${missingLinkedWarning(m)}`);
+    for (const w of providerWarnings()) out(`AVISO: ${mask(w)}`);
     success = true;
     return {
       committed: true,
@@ -386,6 +400,8 @@ export async function runSync(
           : null,
       reviewFingerprints: summarizePlan(opts.providerId, plan),
       unlinkedAccounts,
+      missingLinked,
+      warnings: providerWarnings(),
     };
   } catch (e) {
     if (created?.isBrowserOpen()) {

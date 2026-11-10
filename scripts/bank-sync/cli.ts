@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { buildHelp, findParamCollisions, parseCli, resolveCaptureDir } from "./core/args.ts";
 import { runChromeCommand } from "./core/chrome.ts";
-import { BankSyncError, exitCodeFor, wasReported } from "./core/errors.ts";
+import { BankSyncError, EXIT_CODES, exitCodeFor, wasReported } from "./core/errors.ts";
 import { formatEvent } from "./core/events.ts";
 import type { BankSyncEvent } from "./core/events.ts";
 import { acquireLock, lockPath, readLock, releaseLock } from "./core/lock.ts";
@@ -135,6 +135,12 @@ async function main(argv: string[], redactor: ReturnType<typeof createRedactor>)
     } catch {
       // nunca falla por esto
     }
+  }
+  if (summary.missingLinked.length > 0) {
+    process.stderr.write(
+      `Corrida parcial: no se encontraron cuentas enlazadas en el banco (${summary.missingLinked.join(", ")}). Salida ${EXIT_CODES.partial}.\n`,
+    );
+    return EXIT_CODES.partial;
   }
   return 0;
 }

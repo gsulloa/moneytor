@@ -52,10 +52,12 @@ pnpm bank-sync <proveedor> --help   # incluye los parámetros del proveedor
 | 13 | `captcha` | El banco pidió captcha. |
 | 14 | `maintenance` | Sitio del banco en mantención. |
 | 15 | `antibot` | El sitio bloqueó el navegador (anti-bot, p. ej. Banco Falabella con 403 sin ventana). No es un bloqueo de clave: la agenda no pausa. |
+| 16 | `network` | No se pudo cargar el sitio del banco (falla de red, `net::ERR_ABORTED`, timeouts, HTTP 5xx) ni tras 1 reintento. La agenda notifica pero no pausa. |
 | 20 | `provider` | Error del proveedor (la página cambió, datos inválidos). |
 | 21 | `conflict` | Conflicto al escribir. |
 | 22 | `db` | Error de base de datos. |
 | 23 | `locked` | Hay otra corrida de bank-sync en curso (`.bank-sync/run.lock`). |
+| 24 | `partial` | La corrida terminó, pero una cuenta **enlazada** no apareció en el banco (p. ej. una tarjeta que no cargó): sus movimientos no se sincronizaron. Lo encontrado sí se escribe. La agenda notifica pero no pausa. El evento `result` (`--json-events`) trae `summary.missingLinked` con los nombres. |
 | 130 | interrupted | Ctrl-C en un prompt. |
 
 ## Flujo recomendado
@@ -281,7 +283,7 @@ polling en Vercel o Neon: todo corre en tu Mac. Wise y Santander España no se a
 | Mac dormido | launchd corre al despertar los horarios perdidos (los junta en una sola corrida). Si el Mac estaba **apagado**, no corre. |
 | Mi Pass | Al empezar a esperar la aprobación llega una notificación con sonido, antes de que corran los 180 s. |
 | Modo del navegador | Por banco, guardado en `schedule.json` (`modes`): `falabella: headful`, `bancochile: headless` por defecto. Se cambia con `install --headful <lista>` / `--headless <lista>` (ids separados por coma); `install --dry-run` y `status` muestran el modo efectivo. |
-| Pausa | `auth` y `blocked` pausan ese banco: las corridas siguientes lo saltan sin reintentar (no se bloquea la clave). `second_factor`, `captcha`, `maintenance` y `antibot` no pausan. |
+| Pausa | `auth` y `blocked` pausan ese banco: las corridas siguientes lo saltan sin reintentar (no se bloquea la clave). `second_factor`, `captcha`, `maintenance`, `antibot`, `network` y `partial` no pausan. |
 | Ítems en revisión | Se notifican solo los que no se habían visto (huella `sha256(proveedor\|cuenta\|id)` truncada; no se guardan glosas). |
 | Timeout | 15 min por banco; al vencer se corta el proceso y se notifica. |
 | Desinstalar | Quita el agente, `schedule.json`, `state.json` y el lock. Conserva logs, sesiones y, salvo `--forget-credentials`, el Llavero. |
@@ -339,6 +341,8 @@ Título: `moneytor · <banco>`.
 | Captcha | Corre a mano con `--headful --save-session`. | no |
 | Anti-bot (`antibot`) | El sitio bloqueó el navegador; se reintenta en la próxima corrida (sin pausa). | no |
 | Mantención | Se reintenta en la próxima corrida. | no |
+| Falla de red (`network`) | No se pudo cargar el sitio; se reintenta en la próxima corrida (sin pausa). | no |
+| Corrida parcial (`partial`) | Sincronización parcial: no se encontró una cuenta enlazada (nombre). Sus movimientos no se sincronizaron. | sí |
 | Timeout | La corrida superó 15 min y se cortó. | no |
 | Otro error | Falló (código). Revisa el log. | no |
 | Sin credenciales / Llavero bloqueado | Corre `install` / se reintenta en la próxima corrida. | no |
@@ -485,6 +489,17 @@ Los selectores y tiempos están en `providers/falabella/selectors.ts` (`overlay`
 - Los pendientes de confirmación solo entran con `--include-pending` (con la fecha de hoy; pueden
   duplicarse cuando el banco los confirme).
 
+La CMR lee «Últimos movimientos» más todos los estados de cuenta facturados cuyo periodo se cruza con el rango y,
+**siempre**, el más reciente (aunque su fecha de facturación quede fuera del rango: las compras recientes pueden
+estar solo ahí). Los duplicados entre vistas se descartan por id dentro del proveedor.
+
+**Hueco de la CMR:** a veces el ciclo ya cerró pero el estado de cuenta aún no se publica, así que ninguna vista
+del banco muestra esos días. Si el estado de cuenta más reciente termina antes del primer día de «Últimos
+movimientos» menos 1 y ese hueco se cruza con el rango, se avisa («el banco no muestra movimientos entre DD-MM y
+DD-MM (estado de cuenta aún no publicado)…») y el aviso va en `summary.warnings` del evento `result`. **No** cambia
+el código de salida ni marca `partial` (no es un error tuyo ni del script) y la agenda no notifica por él. Las
+compras se leerán cuando Falabella publique el estado de cuenta; las ya sincronizadas siguen en moneytor.
+
 ### Identificadores
 
 El banco no entrega ids: se usa un hash estable. Cuenta: fecha y hora, monto, glosa y saldo. CMR:
@@ -499,6 +514,21 @@ enmascaran en logs, tabla y capturas; la base guarda la glosa completa.
 
 Los selectores están en `scripts/bank-sync/providers/falabella/selectors.ts` (y los scripts de
 página en `dom-scripts.ts`). Regenera las fixtures con `--capture` (ver `fixtures/SOURCE.md`).
+
+### Navegación y detección de productos
+
+- **Navegación:** las cargas del sitio (home y verificación de sesión) se reintentan **una vez** ante fallas
+  transitorias (`net::ERR_ABORTED`, `ERR_CONNECTION_RESET`, timeouts, HTTP 5xx) con una pausa de 2–4 s. Si
+  falla de nuevo termina con `network` (salida 16), no con «inesperado». Nunca se reintenta el envío de la clave
+  (máximo 1 intento de login por corrida). Si la sesión guardada no sirvió, se vacían las cookies de ese contexto
+  (no las de tu Chrome con `--connect`) antes del login, para que una redirección por cookies vencidas no aborte
+  la navegación. La verificación de sesión espera como máximo 15 s.
+- **Productos:** después del login el home carga por partes. `listAccounts` espera red quieta (acotado), cierra
+  popups, abre «Mostrar otros productos» si está y sondea los links de producto hasta que la lista no cambie por
+  ~2 s (tope ~15 s). Los tiempos están en `selectors.ts` (`timeouts.productsSettle`, `productsStableMs`).
+- **Cuentas esperadas (todos los proveedores):** si una cuenta ya **enlazada** no aparece en el banco, la corrida
+  avisa con «No se encontró «…», que está enlazada: sus movimientos no se sincronizaron en esta corrida», escribe
+  igual lo encontrado y termina con `partial` (salida 24). Una cuenta no enlazada que falta no avisa.
 
 ### Errores frecuentes
 
