@@ -5,13 +5,18 @@ import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { NAV_ITEMS } from "./nav-items";
 
-export function NavLinks({ variant }: { variant: "sidebar" | "bottom" }) {
-  const pathname = usePathname();
-
+/** Presentacional: `pathname = null` renderiza los links sin estado activo (fallback de Suspense). */
+export function NavList({
+  variant,
+  pathname,
+}: {
+  variant: "sidebar" | "bottom";
+  pathname: string | null;
+}) {
   return (
     <ul className={variant === "sidebar" ? "flex flex-col gap-1" : "grid grid-cols-5"}>
       {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
-        const active = pathname === href || pathname.startsWith(href + "/");
+        const active = pathname !== null && (pathname === href || pathname.startsWith(href + "/"));
         return (
           <li key={href}>
             <Link
@@ -34,4 +39,9 @@ export function NavLinks({ variant }: { variant: "sidebar" | "bottom" }) {
       })}
     </ul>
   );
+}
+
+export function NavLinks({ variant }: { variant: "sidebar" | "bottom" }) {
+  const pathname = usePathname();
+  return <NavList variant={variant} pathname={pathname} />;
 }
