@@ -10,6 +10,7 @@ import {
   collectNewCategories,
   confirmImportRequestSchema,
   decodeCsvBytes,
+  importRowCountLabel,
   excelSerialToIso,
   isTooFarInFuture,
   markDuplicates,
@@ -412,4 +413,12 @@ test("plantilla documenta los alias de nota", () => {
   const doc = IMPORT_COLUMN_DOCS.find((d) => d.column === "Nota");
   assert.ok(doc);
   for (const alias of NOTE_HEADER_ALIASES) assert.ok(doc.rules.includes(alias), alias);
+});
+
+test("importRowCountLabel distingue tickets de movimientos", () => {
+  assert.equal(importRowCountLabel("receipts-sync:mercadona 2026-01-01..2026-01-31", 3), "3 tickets");
+  assert.equal(importRowCountLabel("receipts-sync:mercadona 2026-01-01..2026-01-31", 1), "1 ticket");
+  assert.equal(importRowCountLabel("extracto.xlsx", 1), "1 movimiento");
+  assert.equal(importRowCountLabel("extracto.xlsx", 5), "5 movimientos");
+  assert.equal(importRowCountLabel("bank-sync:falabella 2026-01-01..2026-01-31", 2), "2 movimientos");
 });
