@@ -504,7 +504,7 @@ de `/movimientos` (sin ítem nuevo en la navegación en v1).
 r.user_id = $userId` y devuelve `receiptId` (a lo sumo uno por el índice único). Sin consulta extra.
 Las filas con ticket muestran un icono `ReceiptText` (lucide) que enlaza a `/tickets/<id>`.
 
-### 7.2 `/tickets` — listado y resumen mensual (2 consultas en paralelo + presupuestos)
+### 7.2 `/tickets` — listado y resumen mensual (3 consultas en paralelo; 1 al paginar)
 
 Listado por cursor `(purchased_on, id)` de 50 (+1), `?cursor=YYYY-MM-DD_<uuid>` validado con zod:
 
@@ -624,7 +624,7 @@ se dibujan solo los del tipo más frecuente y se avisa.
 | Pantalla | Viajes a la DB |
 |---|---|
 | `/movimientos` | sin cambio (3; el join va en la consulta existente) |
-| `/tickets` | 3 en paralelo (listado, resumen mensual, presupuestos) |
+| `/tickets` | 3 en paralelo (listado, resumen mensual, presupuestos); 1 al paginar con `?cursor` |
 | `/tickets/[id]` | 1 |
 | `/tickets/productos` | 1 |
 | `/tickets/productos/[key]` | 2 en paralelo |

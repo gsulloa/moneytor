@@ -101,7 +101,9 @@ Consultas por carga de pantalla (todas filtradas por `user_id`, agregadas en SQL
 | `/movimientos/por-categorizar` | 4 | En paralelo: categorías, página de 50 por cursor, agregado de pendientes (conteo y grupos por `(type, note)`) e historial agregado. |
 | `/categorias` | 1 (3 la primera vez: select, seed y select) | `listCategories`. |
 | `/presupuestos` | 2 | Categorías y presupuestos con progreso en una sola consulta. |
-| `/tickets` | 1 | Listado de 50 tickets por cursor `(purchased_on, id)` con conteo de líneas y unidades agregado en SQL. (R6 agrega el resumen mensual y el presupuesto: 3 en paralelo.) |
+| `/tickets` | 3 (1 al paginar) | En paralelo: listado de 50 por cursor `(purchased_on, id)`, resumen de 12 meses agregado en SQL (gasto, visitas, ticket medio y máximo por ventana) y presupuestos con progreso (`listBudgetsQuery`). Con `?cursor` solo el listado. |
+| `/tickets/productos` | 1 | Top 50 productos por gasto o visitas en el rango (máx. 366 días), agregado en SQL. |
+| `/tickets/productos/[key]` | 2 | En paralelo: últimos 100 precios (con conteos por tipo en ventana) y gasto mensual de 12 meses del producto. |
 | `/tickets/[id]` | 1 | Cabecera, movimiento y cuenta enlazados y líneas en una consulta (`json_agg`). |
 | Mutación (Server Action) | 1–2 (+ diagnóstico solo si falla) + las consultas de la página re-renderizada por `revalidatePath` | Movimiento o transferencia: lectura de moneda + sentencia única. Categorizar o deshacer: 1 sentencia. |
 | `pnpm bank-sync` (local) | ~8 por corrida (+1 transacción con `--commit`) | Despierta Neon una vez; uso manual y esporádico, no pasa por Vercel. |

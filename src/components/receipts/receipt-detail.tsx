@@ -17,6 +17,7 @@ import {
   merchantLabel,
   paymentMethodLabel,
   pluralize,
+  productHref,
   type ReceiptDetail as ReceiptDetailData,
 } from "@/lib/receipts";
 import { buildMovimientosHref } from "@/lib/transactions";
@@ -83,7 +84,12 @@ export function ReceiptDetail({ receipt }: { receipt: ReceiptDetailData }) {
                   <TableRow key={it.lineNo}>
                     <TableCell className="text-right tabular-nums">{it.quantity}</TableCell>
                     <TableCell className="whitespace-normal">
-                      {it.description}
+                      <Link
+                        href={productHref(it.productKey)}
+                        className="underline-offset-4 hover:underline"
+                      >
+                        {it.description}
+                      </Link>
                       {it.weightG !== null ? (
                         <span className="block text-xs text-muted-foreground">
                           {formatWeightKg(it.weightG)}
