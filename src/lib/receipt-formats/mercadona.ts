@@ -1,5 +1,6 @@
 // Parser del ticket digital de Mercadona (filas de texto del PDF). Puro y síncrono.
-// Acepta la plantilla en castellano y en catalán/valenciano, con o sin columna `Cnt.` (docs/receipts.md §2).
+// Acepta la plantilla en castellano y en catalán/valenciano, con o sin columna `Cnt.` y con o sin columna `TOTAL`
+// en la tabla de IVA (docs/receipts.md §2).
 // Lee NIF, dirección, teléfono, OP, tarjeta, AUT, AID y marca solo para ubicarse: nunca los devuelve.
 import { parseMoneyInput } from "../money.ts";
 import { normalizeDescription } from "../sync-engine/text.ts";
@@ -33,6 +34,10 @@ const VAT_ROW_RE = new RegExp(
   `^(\\d{1,2})%\\s+(${AMT})${EUR}\\s+(${AMT})${EUR}\\s+(${AMT})${EUR}$`,
 );
 const VAT_TOTAL_RE = new RegExp(`^TOTAL\\s+(${AMT})${EUR}\\s+(${AMT})${EUR}\\s+(${AMT})${EUR}$`);
+// Variante sin columna TOTAL en la tabla de IVA (#87): `IVA BASE IMPONIBLE (€) CUOTA (€)`.
+const VAT_HEADER_TOTAL_COL_RE = /\sTOTAL(?:\s|$)/;
+const VAT_ROW_NO_TOTAL_RE = new RegExp(`^(\\d{1,2})%\\s+(${AMT})${EUR}\\s+(${AMT})${EUR}$`);
+const VAT_TOTAL_NO_TOTAL_RE = new RegExp(`^TOTAL\\s+(${AMT})${EUR}\\s+(${AMT})${EUR}$`);
 const PRODUCT_TEXT_RE = new RegExp(`^(\\d+)\\s+(.+?)(?:\\s+(${AMT}))?\\s+(${AMT})${EUR}$`);
 const PRODUCT_NO_AMOUNT_RE = /^(\d+)\s+(.+)$/; // solo cabecera de granel
 const WEIGHT_RE = new RegExp(
@@ -327,17 +332,27 @@ function parse(rows: ReceiptRow[], today: string): ReceiptParseResult {
   const paymentMethod: ReceiptPaymentMethod =
     CARD_LABELS.has(medio) ? "card" : CASH_LABELS.has(medio) ? "cash" : "other";
 
+  const vatHasTotalCol = VAT_HEADER_TOTAL_COL_RE.test(texts[v]);
+  const vatRowRe = vatHasTotalCol ? VAT_ROW_RE : VAT_ROW_NO_TOTAL_RE;
+  const vatTotalRe = vatHasTotalCol ? VAT_TOTAL_RE : VAT_TOTAL_NO_TOTAL_RE;
   const rates = new Set<number>();
   let k = v + 1;
   while (k < texts.length) {
-    const m = VAT_ROW_RE.exec(texts[k]);
+    const m = vatRowRe.exec(texts[k]);
     if (!m) break;
     rates.add(Number(m[1]) * 100);
     k++;
   }
-  const vatTotalMatch = k < texts.length ? VAT_TOTAL_RE.exec(texts[k]) : null;
+  const vatTotalMatch = k < texts.length ? vatTotalRe.exec(texts[k]) : null;
   if (rates.size === 0 || !vatTotalMatch) return fail(["Tabla de IVA no reconocida."]);
-  const vatTotalMinor = amountMinor(vatTotalMatch[3]);
+  let vatTotalMinor: number | null;
+  if (vatHasTotalCol) {
+    vatTotalMinor = amountMinor(vatTotalMatch[3]);
+  } else {
+    const b = amountMinor(vatTotalMatch[1]);
+    const c = amountMinor(vatTotalMatch[2]);
+    vatTotalMinor = b === null || c === null ? null : b + c;
+  }
   const itemVat = rates.size === 1 ? [...rates][0] : null;
 
   const { items, errors } = parseProducts(rows.slice(h + 1, t), rows[h]);
