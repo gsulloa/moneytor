@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { BankSyncError } from "../core/errors.ts";
+import { buildScheduleHelp, parseScheduleArgs } from "./args.ts";
+
+const usageErr = (e: unknown) => e instanceof BankSyncError && e.code === "usage";
+
+test("subcomandos", () => {
+  assert.deepEqual(parseScheduleArgs([]), { kind: "help" });
+  assert.deepEqual(parseScheduleArgs(["--help"]), { kind: "help" });
+  assert.deepEqual(parseScheduleArgs(["status"]), { kind: "status" });
+  assert.deepEqual(parseScheduleArgs(["run"]), { kind: "run" });
+  assert.deepEqual(parseScheduleArgs(["run-now", "--no-notify", "--dry-run"]), {
+    kind: "run-now",
+    noNotify: true,
+    dryRun: true,
+  });
+  assert.deepEqual(parseScheduleArgs(["uninstall", "--forget-credentials"]), {
+    kind: "uninstall",
+    forgetCredentials: true,
+    dryRun: false,
+  });
+  assert.deepEqual(parseScheduleArgs(["resume", "falabella"]), {
+    kind: "resume",
+    provider: "falabella",
+  });
+  assert.deepEqual(parseScheduleArgs(["install", "-h"]), { kind: "help" });
+});
+
+test("install: opciones", () => {
+  assert.deepEqual(
+    parseScheduleArgs([
+      "install",
+      "--email",
+      "a@b.cl",
+      "--at",
+      "07:00",
+      "--providers",
+      "falabella",
+      "--keep-days",
+      "7",
+      "--dry-run",
+    ]),
+    {
+      kind: "install",
+      options: {
+        email: "a@b.cl",
+        at: "07:00",
+        providers: ["falabella"],
+        keepDays: 7,
+        dryRun: true,
+      },
+    },
+  );
+  const bare = parseScheduleArgs(["install"]);
+  assert.equal(bare.kind === "install" && bare.options.email, null);
+});
+
+test("errores de uso", () => {
+  assert.throws(() => parseScheduleArgs(["nada"]), usageErr);
+  assert.throws(() => parseScheduleArgs(["resume", "wise"]), usageErr);
+  assert.throws(() => parseScheduleArgs(["resume"]), usageErr);
+  assert.throws(() => parseScheduleArgs(["install", "--keep-days", "0"]), usageErr);
+  assert.throws(() => parseScheduleArgs(["install", "--keep-days", "91"]), usageErr);
+  assert.throws(() => parseScheduleArgs(["install", "--providers", "wise"]), usageErr);
+  assert.throws(() => parseScheduleArgs(["status", "--nope"]), usageErr);
+});
+
+test("la ayuda lista los 5 subcomandos y omite run", () => {
+  const h = buildScheduleHelp();
+  for (const s of ["install", "uninstall", "status", "run-now", "resume"]) assert.ok(h.includes(s));
+  assert.ok(!/^\s+run\s/m.test(h));
+});

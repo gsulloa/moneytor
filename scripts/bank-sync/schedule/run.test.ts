@@ -1,0 +1,210 @@
+import assert from "node:assert/strict";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { EMPTY_COUNTS, formatEvent } from "../core/events.ts";
+import { acquireLock } from "../core/lock.ts";
+import type { ScheduleConfig } from "./config.ts";
+import type { Notification } from "./notify.ts";
+import { runScheduled } from "./run.ts";
+import type { ScheduledRunDeps } from "./run.ts";
+import { providerState, readState } from "./state.ts";
+import { createFakeRunner, createFakeSpawner, tmpDir } from "./test-helpers.ts";
+import type { ChildSpec } from "./system.ts";
+
+const config: ScheduleConfig = {
+  version: 1,
+  email: "a@b.cl",
+  providers: ["bancochile", "falabella"],
+  times: ["09:30", "21:00"],
+  keepDays: 14,
+  nodePath: "/fake/node",
+  tsxCli: "/fake/tsx/cli.mjs",
+  installedAt: "2026-11-10T12:00:00.000Z",
+};
+
+const resultEvent = (provider: "bancochile" | "falabella") =>
+  formatEvent({
+    v: 1,
+    type: "result",
+    provider,
+    summary: {
+      committed: true,
+      counts: EMPTY_COUNTS,
+      written: null,
+      reviewFingerprints: [],
+      unlinkedAccounts: 0,
+    },
+  });
+
+function setup(over: Partial<ScheduledRunDeps> = {}) {
+  const dir = tmpDir();
+  const notes: Notification[] = [];
+  const order: string[] = [];
+  const base: ScheduledRunDeps = {
+    repoRoot: dir,
+    home: dir,
+    config,
+    runner: createFakeRunner((c) => {
+      const account = c.args[4];
+      return { stdout: account === "rut" ? "12345678-9\n" : "s3cr3t!\n" };
+    }),
+    spawnChild: createFakeSpawner(() => ({})),
+    notify: async (n) => {
+      notes.push(n);
+      order.push(`notify:${n.message}`);
+    },
+    now: () => new Date("2026-11-10T12:30:00.000Z"),
+    pid: 4242,
+    isAlive: () => true,
+    env: { NODE_ENV: "test" },
+    randomToken: () => "tok-1",
+    clock: () => "09:30:00",
+    ...over,
+  };
+  return { dir, notes, order, deps: base };
+}
+
+const providerOf = (s: ChildSpec) => s.args[2];
+const logOf = (dir: string) => {
+  const logs = join(dir, ".bank-sync", "logs");
+  const f = readdirSync(logs).find((n) => /^\d{4}-\d{2}-\d{2}\.log$/.test(n));
+  return readFileSync(join(logs, f as string), "utf8");
+};
+
+test("orden y continuidad: auth en el primero no detiene al segundo", async () => {
+  const spawner = createFakeSpawner((spec, i) =>
+    i === 0 ? { exitCode: 10 } : (spec.onStderrLine(resultEvent("falabella")), { exitCode: 0 }),
+  );
+  const { dir, deps } = setup({ spawnChild: spawner });
+  const code = await runScheduled("scheduled", deps);
+  assert.equal(code, 1);
+  assert.deepEqual(spawner.calls.map(providerOf), ["bancochile", "falabella"]);
+  const state = readState(join(dir, ".bank-sync", "state.json"));
+  assert.equal(providerState(state, "bancochile").paused?.code, "auth");
+  assert.equal(providerState(state, "falabella").paused, null);
+  assert.equal(providerState(state, "falabella").lastRun?.code, "ok");
+  assert.equal(state.lastRun?.trigger, "scheduled");
+});
+
+test("pausa: la segunda corrida no lanza el hijo pausado", async () => {
+  const first = createFakeSpawner((_s, i) => (i === 0 ? { exitCode: 10 } : {}));
+  const s1 = setup({ spawnChild: first });
+  await runScheduled("scheduled", s1.deps);
+
+  const second = createFakeSpawner(() => ({}));
+  const notes: Notification[] = [];
+  await runScheduled("scheduled", {
+    ...s1.deps,
+    spawnChild: second,
+    notify: async (n) => void notes.push(n),
+  });
+  assert.deepEqual(second.calls.map(providerOf), ["falabella"]);
+  assert.equal(notes.filter((n) => n.title.includes("Banco de Chile")).length, 0);
+  assert.ok(logOf(s1.dir).includes("Pausado desde"));
+});
+
+test("credenciales faltantes: no se lanza el hijo y se notifica", async () => {
+  const spawner = createFakeSpawner(() => ({}));
+  const { notes, deps } = setup({
+    spawnChild: spawner,
+    runner: createFakeRunner((c) =>
+      c.args[2] === "moneytor.bank-sync.falabella" && c.args[4] === "password"
+        ? { code: 44 }
+        : { stdout: "valor-largo\n" },
+    ),
+  });
+  await runScheduled("scheduled", deps);
+  assert.deepEqual(spawner.calls.map(providerOf), ["bancochile"]);
+  assert.ok(notes.some((n) => n.message.startsWith("Faltan credenciales en el Llavero")));
+});
+
+test("env aislado y args del hijo", async () => {
+  const spawner = createFakeSpawner(() => ({}));
+  const { deps } = setup({
+    spawnChild: spawner,
+    env: {
+      NODE_ENV: "test",
+      FALABELLA_PASSWORD: "x",
+      FALABELLA_RUT: "y",
+      PATH: "/bin",
+      BANCOCHILE_PASSWORD: "viejo",
+    },
+  });
+  await runScheduled("scheduled", deps);
+  const first = spawner.calls[0];
+  assert.equal(first.command, "/fake/node");
+  assert.equal(first.env.BANCOCHILE_PASSWORD, "s3cr3t!");
+  assert.equal(first.env.FALABELLA_PASSWORD, undefined);
+  assert.equal(first.env.FALABELLA_RUT, undefined);
+  assert.equal(first.env.BANK_SYNC_LOCK_TOKEN, "tok-1");
+  assert.equal(first.env.PATH, "/bin");
+  assert.equal(first.args[0], "/fake/tsx/cli.mjs");
+  for (const f of ["--commit", "--save-session", "--json-events"]) assert.ok(first.args.includes(f));
+  const second = spawner.calls[1];
+  assert.equal(second.env.BANCOCHILE_PASSWORD, undefined);
+  assert.equal(second.env.FALABELLA_PASSWORD, "s3cr3t!");
+});
+
+test("el log no contiene la clave ni el RUT", async () => {
+  const spawner = createFakeSpawner((spec) => {
+    spec.onStdoutLine("clave s3cr3t! rut 12.345.678-9");
+    spec.onStderrLine("otra vez s3cr3t! y 12345678-9");
+    return {};
+  });
+  const { dir, deps } = setup({ spawnChild: spawner });
+  await runScheduled("scheduled", deps);
+  const log = logOf(dir);
+  assert.ok(log.includes("[bancochile]"));
+  assert.ok(!log.includes("s3cr3t!"));
+  assert.ok(!log.includes("12.345.678-9"));
+  assert.ok(!log.includes("12345678-9"));
+});
+
+test("Mi Pass: la notificación sale antes de que el hijo termine", async () => {
+  const { order, deps } = setup();
+  deps.spawnChild = createFakeSpawner(async (spec, i) => {
+    if (i === 0) {
+      spec.onStderrLine(
+        formatEvent({
+          v: 1,
+          type: "waiting_human",
+          provider: "bancochile",
+          kind: "second_factor",
+          timeoutSec: 180,
+        }),
+      );
+      await new Promise((r) => setTimeout(r, 10));
+      order.push("exit");
+    }
+    return {};
+  });
+  await runScheduled("scheduled", deps);
+  assert.equal(order[0], "notify:Aprueba el ingreso en Mi Pass en tu celular (tienes 3 min).");
+  assert.equal(order[1], "exit");
+});
+
+test("lock tomado: no hay hijos ni notificaciones", async () => {
+  const spawner = createFakeSpawner(() => ({}));
+  const { dir, notes, deps } = setup({ spawnChild: spawner });
+  acquireLock(
+    join(dir, ".bank-sync", "run.lock"),
+    { pid: 99, token: "otro", owner: "manual", startedAt: new Date().toISOString() },
+    { isAlive: () => true },
+  );
+  const code = await runScheduled("scheduled", {
+    ...deps,
+    now: () => new Date(),
+  });
+  assert.equal(code, 0);
+  assert.equal(spawner.calls.length, 0);
+  assert.equal(notes.length, 0);
+  assert.equal(readState(join(dir, ".bank-sync", "state.json")).lastRun?.skipped, "locked");
+  assert.equal(existsSync(join(dir, ".bank-sync", "run.lock")), true);
+});
+
+test("lock liberado al terminar", async () => {
+  const { dir, deps } = setup();
+  await runScheduled("run-now", deps);
+  assert.equal(existsSync(join(dir, ".bank-sync", "run.lock")), false);
+});
