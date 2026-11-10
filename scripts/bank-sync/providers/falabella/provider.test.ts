@@ -232,3 +232,77 @@ test("listAccounts antes de login falla", async () => {
   const { site } = fakeSite();
   await rejectsCode(provider(site).listAccounts(makeCtx().ctx), "provider");
 });
+
+test("CMR: compras solo presentes en el estado de cuenta más reciente se leen (hueco)", async () => {
+  const head =
+    "<thead><tr><th>Fecha de compras</th><th>Descripción</th><th>Persona</th><th>Monto total</th><th>Cuotas</th><th>Cuota a pagar</th></tr></thead>";
+  const recent = `<table>${head}<tbody>
+    <tr><td>02/11/2026</td><td>COMPRA OKM EL PARQUE</td><td>Titular</td><td>$12.000</td><td>01/01</td><td>$12.000</td></tr>
+    <tr><td>03/11/2026</td><td>AMAZON PRIME</td><td>Titular</td><td>$5.990</td><td>01/01</td><td>$5.990</td></tr>
+    <tr><td>04/11/2026</td><td>SUBWAY</td><td>Titular</td><td>$7.500</td><td>01/01</td><td>$7.500</td></tr>
+  </tbody></table>`;
+  const older = `<table>${head}<tbody>
+    <tr><td>14/10/2026</td><td>COMPRA ANTIGUA</td><td>Titular</td><td>$9.000</td><td>01/01</td><td>$9.000</td></tr>
+  </tbody></table>`;
+  const { site, stats } = fakeSite();
+  site.openCmr = async () => extractCmrTables(readFixture("cmr-ultimos.html"));
+  site.cmrBillingOptions = async () => ["22/10/2026", "22/09/2026"];
+  site.cmrBillingTables = async (b) => {
+    stats.billingCalls.push(b);
+    return extractCmrTables(b === "22/10/2026" ? recent : older);
+  };
+  const p = provider(site);
+  const c = makeCtx();
+  await p.login(c.ctx, { rut: "12.345.678-5", password: "clave-secreta" });
+  const accounts = await p.listAccounts(c.ctx);
+  const cmr = accounts.find((a) => a.kind === "credit_card");
+  assert.ok(cmr);
+  const range = { from: "2026-11-01", to: "2026-11-10" };
+  const moves = await p.fetchMovements(c.ctx, cmr, range);
+  assert.deepEqual(stats.billingCalls, ["22/10/2026"]);
+  for (const d of ["COMPRA OKM EL PARQUE", "AMAZON PRIME", "SUBWAY"]) {
+    assert.ok(moves.some((m) => m.description.includes(d)), d);
+  }
+  assert.equal(new Set(moves.map((m) => m.externalId)).size, moves.length);
+});
+
+test("CMR: hueco entre el estado de cuenta 19/10 y «Últimos movimientos» desde 05/11 avisa sin fallar", async () => {
+  const head =
+    "<thead><tr><th>Fecha de compras</th><th>Descripción</th><th>Persona</th><th>Monto total</th><th>Cuotas</th><th>Cuota a pagar</th></tr></thead>";
+  const ultimos = `<table>${head}<tbody>
+    <tr><td>05/11/2026</td><td>COMPRA UNO</td><td>Titular</td><td>$1.000</td><td>01/01</td><td>$1.000</td></tr>
+    <tr><td>09/11/2026</td><td>COMPRA DOS</td><td>Titular</td><td>$2.000</td><td>01/01</td><td>$2.000</td></tr>
+  </tbody></table>`;
+  const facturado = `<table>${head}<tbody>
+    <tr><td>14/10/2026</td><td>COMPRA VIEJA</td><td>Titular</td><td>$3.000</td><td>01/01</td><td>$3.000</td></tr>
+    <tr><td>18/10/2026</td><td>COMPRA VIEJA DOS</td><td>Titular</td><td>$4.000</td><td>01/01</td><td>$4.000</td></tr>
+  </tbody></table>`;
+  const { site } = fakeSite();
+  site.openCmr = async () => extractCmrTables(ultimos);
+  site.cmrBillingOptions = async () => ["19/10/2026"];
+  site.cmrBillingTables = async () => extractCmrTables(facturado);
+  const p = provider(site);
+  const c = makeCtx();
+  await p.login(c.ctx, { rut: "12.345.678-5", password: "clave-secreta" });
+  const accounts = await p.listAccounts(c.ctx);
+  const cmr = accounts.find((a) => a.kind === "credit_card");
+  assert.ok(cmr);
+  const moves = await p.fetchMovements(c.ctx, cmr, { from: "2026-10-11", to: "2026-11-10" });
+  assert.equal(moves.length, 4);
+  const w = p.warnings?.() ?? [];
+  assert.equal(w.length, 1);
+  assert.match(w[0], /el banco no muestra movimientos entre 19-10 y 04-11 \(estado de cuenta aún no publicado\)/);
+  assert.match(w[0], /siguen en moneytor/);
+  assert.ok(c.logs.some((l) => l.includes("entre 19-10 y 04-11")));
+});
+
+test("CMR sin hueco: no hay avisos", async () => {
+  const f = await runFlow();
+  const { site } = fakeSite();
+  const p = provider(site);
+  const c = makeCtx();
+  await p.login(c.ctx, { rut: "12.345.678-5", password: "x" });
+  for (const a of await p.listAccounts(c.ctx)) await p.fetchMovements(c.ctx, a, RANGE);
+  assert.deepEqual(p.warnings?.() ?? [], []);
+  assert.ok(f.accounts.length > 0);
+});

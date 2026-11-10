@@ -87,5 +87,7 @@ export interface BankProvider {
   ): Promise<ExternalMovement[]>;
   /** Actividades que el proveedor no importó o mandó a revisión, para listarlas en el resumen */
   notes?(): readonly ProviderNote[];
+  /** Avisos no fatales de la corrida (p. ej. datos que el banco aún no publica); van al resumen y no cambian la salida. */
+  warnings?(): readonly string[];
 }
 export type ProviderFactory = () => BankProvider;

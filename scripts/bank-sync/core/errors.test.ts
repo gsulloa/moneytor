@@ -32,6 +32,13 @@ test("exitCodeFor y codeForExitCode", () => {
   assert.equal(codeForExitCode(null), "unexpected");
 });
 
+test("códigos network y partial", () => {
+  assert.equal(exitCodeFor(new BankSyncError("network", "x")), 16);
+  assert.equal(exitCodeFor(new BankSyncError("partial", "x")), 24);
+  assert.equal(codeForExitCode(16), "network");
+  assert.equal(codeForExitCode(24), "partial");
+});
+
 test("EXIT_CODES no repite valores", () => {
   const values = Object.values(EXIT_CODES);
   assert.equal(new Set(values).size, values.length);

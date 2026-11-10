@@ -91,5 +91,9 @@ export const FALABELLA = {
     afterResponse: 1_500,
     optionalClick: 5_000,
     existingSession: 10_000,
+    sessionCheckNavigation: 15_000,
+    networkIdle: 8_000,
+    productsSettle: 15_000,
+    productsStableMs: 2_000,
   },
 } as const;

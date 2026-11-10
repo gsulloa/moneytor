@@ -8,10 +8,12 @@ export type BankSyncErrorCode =
   | "captcha"
   | "maintenance"
   | "antibot"
+  | "network"
   | "provider"
   | "conflict"
   | "db"
-  | "locked";
+  | "locked"
+  | "partial";
 
 /** Código de salida por tipo de error: 0 = ok, 1 = inesperado, 2 = uso. */
 export const EXIT_CODES: Readonly<Record<BankSyncErrorCode, number>> = {
@@ -24,10 +26,12 @@ export const EXIT_CODES: Readonly<Record<BankSyncErrorCode, number>> = {
   captcha: 13,
   maintenance: 14,
   antibot: 15,
+  network: 16,
   provider: 20,
   conflict: 21,
   db: 22,
   locked: 23,
+  partial: 24, // corrida terminada, pero una cuenta enlazada no apareció en el banco
 };
 export const EXIT_UNEXPECTED = 1;
 export const EXIT_INTERRUPTED = 130; // Ctrl-C en prompt.ts

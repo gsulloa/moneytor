@@ -11,6 +11,7 @@ import type {
 } from "../../core/provider.ts";
 import {
   classifyCmrTables,
+  detectCmrGap,
   dedupeMovements,
   filterRange,
   holderNamesFromGlosas,
@@ -36,6 +37,7 @@ export function createFalabellaProvider(deps: FalabellaProviderDeps = {}): BankP
   let loginAttempted = false;
   let products = new Map<string, ProductLink>();
   let cmrRefs: string[] = [];
+  const warned: string[] = [];
   const now = deps.now ?? (() => new Date());
   const todayCl = () => todayInTimeZone("America/Santiago", now());
 
@@ -109,6 +111,8 @@ export function createFalabellaProvider(deps: FalabellaProviderDeps = {}): BankP
       return links.map((l) => l.account);
     },
 
+    warnings: () => warned,
+
     async fetchMovements(
       ctx: ProviderContext,
       account: ExternalAccount,
@@ -159,6 +163,14 @@ export function createFalabellaProvider(deps: FalabellaProviderDeps = {}): BankP
         for (const b of billings) {
           const tables = await s.cmrBillingTables(b);
           facturados.push({ billing: b, tables, rows: classifyCmrTables(tables).posted });
+        }
+        const latest = facturados[facturados.length - 1];
+        const gap = detectCmrGap(ultimos.posted, latest ?? null, range);
+        if (gap) {
+          const dm = (iso: string) => `${iso.slice(8, 10)}-${iso.slice(5, 7)}`;
+          const msg = `${account.name}: el banco no muestra movimientos entre ${dm(gap.from)} y ${dm(gap.to)} (estado de cuenta aún no publicado). Se leerán cuando Falabella lo publique; las compras ya sincronizadas antes siguen en moneytor.`;
+          ctx.log.warn(msg);
+          if (!warned.includes(msg)) warned.push(msg);
         }
         const allRows = [
           ...ultimos.pending,

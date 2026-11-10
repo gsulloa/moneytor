@@ -34,6 +34,8 @@ const resultEvent = (provider: "bancochile" | "falabella") =>
       written: null,
       reviewFingerprints: [],
       unlinkedAccounts: 0,
+      missingLinked: [],
+      warnings: [],
     },
   });
 

@@ -4,6 +4,8 @@
 import type { Frame, Page } from "playwright";
 import { z } from "zod";
 import { BankSyncError } from "../../core/errors.ts";
+import { gotoWithRetry } from "../../core/nav.ts";
+import { readUntilStable } from "../../core/stable.ts";
 import type { Logger, ProviderContext } from "../../core/provider.ts";
 import {
   BODY_TEXT,
@@ -211,12 +213,22 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
     );
   }
 
+  // Tras una sesión que no sirvió: cookies vencidas pueden redirigir y abortar el goto del home.
+  // Se vacían las cookies del contexto propio (nunca las del Chrome del usuario con --connect) y se
+  // corta cualquier navegación en curso antes del login normal.
+  async function resetBeforeLogin(): Promise<void> {
+    const { context, page } = await ctx.browser();
+    if (!ctx.connected) await context.clearCookies().catch(() => undefined);
+    await page.goto("about:blank").catch(() => undefined);
+  }
+
   // Con --connect (Chrome del usuario) o con una sesión guardada restaurada: si ya hay sesión, no se ingresa la clave.
   // NO VERIFICADO con el sitio real en headless (BS-13): loggedInUrl y la persistencia de cookies están por confirmar.
   async function reuseOpenSession(): Promise<boolean> {
     const page = await getPage();
+    // Un solo intento y con tope corto: si falla, se entra con clave (no vale la pena esperar 30 s).
     await page
-      .goto(FALABELLA.urls.loggedInUrl, { waitUntil: "domcontentloaded", timeout: T.navigation })
+      .goto(FALABELLA.urls.loggedInUrl, { waitUntil: "domcontentloaded", timeout: T.sessionCheckNavigation })
       .catch(() => null);
     const ok = await poll(page, async () => ((await isLoggedIn()) ? true : null), T.existingSession);
     if (ok) {
@@ -227,6 +239,7 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
       );
       return true;
     }
+    await resetBeforeLogin();
     ctx.log.info(
       ctx.connected
         ? "Banco Falabella: no hay sesión abierta en tu Chrome; se ingresa con RUT y clave (1 intento)."
@@ -238,9 +251,11 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
   async function loginInner(input: { rut: string; password: string }): Promise<void> {
     if ((ctx.connected || ctx.restoredSession === true) && (await reuseOpenSession())) return;
     const page = await getPage();
-    const resp = await page.goto(FALABELLA.urls.home, {
-      waitUntil: "domcontentloaded",
-      timeout: T.navigation,
+    const resp = await gotoWithRetry(page, FALABELLA.urls.home, {
+      timeoutMs: T.navigation,
+      pause: () => ctx.humanPause(2_000, 4_000),
+      log: ctx.log,
+      what: "Banco Falabella",
     });
     const drawer = page
       .getByRole("button", { name: FALABELLA.login.openDrawerButton.name })
@@ -377,6 +392,8 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
     async productLinkTexts() {
       const page = await getPage();
       if (!(await isLoggedIn())) await goHome();
+      // El home carga los productos por partes: se espera red quieta (acotada) y se cierran avisos.
+      await page.waitForLoadState("networkidle", { timeout: T.networkIdle }).catch(() => undefined);
       await dismissOverlays();
       const more = page
         .getByRole("button", { name: FALABELLA.home.moreProductsName })
@@ -394,7 +411,32 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
           );
         }
       }
-      return evalJson(page, PRODUCT_LINK_TEXTS, stringsSchema, "links de producto");
+      const settled = await readUntilStable<string[]>({
+        read: async () => {
+          const texts = await evalJson(page, PRODUCT_LINK_TEXTS, stringsSchema, "links de producto");
+          return parseProductLinks(texts).length > 0 ? texts : null;
+        },
+        key: (texts) =>
+          parseProductLinks(texts)
+            .map((l) => l.account.ref)
+            .sort()
+            .join("|"),
+        stableMs: T.productsStableMs,
+        timeoutMs: T.productsSettle,
+        everyMs: 500,
+        sleep: (ms) => page.waitForTimeout(ms),
+        now: () => Date.now(),
+      });
+      if (!settled.stable) {
+        ctx.log.warn(
+          "Banco Falabella: la lista de productos no terminó de estabilizarse; se usa la última lectura.",
+        );
+      }
+      // Si nunca hubo lectura válida, se devuelve la lectura cruda y el proveedor reporta el error.
+      return (
+        settled.value ??
+        (await evalJson(page, PRODUCT_LINK_TEXTS, stringsSchema, "links de producto"))
+      );
     },
 
     async openCc(ref) {

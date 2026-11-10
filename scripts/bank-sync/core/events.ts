@@ -21,6 +21,10 @@ export type RunSummary = {
   } | null;
   reviewFingerprints: string[]; // ordenadas y únicas
   unlinkedAccounts: number;
+  /** Enlazadas que el proveedor no listó (nombre de la cuenta en moneytor): corrida parcial. */
+  missingLinked: string[];
+  /** Avisos no fatales del proveedor (no cambian el código de salida). */
+  warnings: string[];
 };
 export type BankSyncEvent =
   | { v: 1; type: "waiting_human"; provider: ProviderId; kind: HumanWaitKind; timeoutSec: number }
@@ -83,6 +87,8 @@ const eventSchema = z.discriminatedUnion("type", [
         .nullable(),
       reviewFingerprints: z.array(z.string()),
       unlinkedAccounts: count,
+      missingLinked: z.array(z.string()).default([]),
+      warnings: z.array(z.string()).default([]),
     }),
   }),
   z.object({

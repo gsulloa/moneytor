@@ -149,6 +149,38 @@ export function decideOutcome(
         ],
         summary: "Bloqueo anti-bot del sitio",
       };
+    case "network":
+      return {
+        ...base,
+        notifications: [
+          note(
+            p,
+            "No se pudo cargar el sitio del banco (falla de red). No se pausa: se reintenta en la próxima corrida.",
+            false,
+          ),
+        ],
+        summary: "Falla de red",
+      };
+    case "partial": {
+      const names = o.result?.missingLinked ?? [];
+      const list = names.length > 0 ? `: ${names.join(", ")}` : "";
+      const fresh = o.result
+        ? o.result.reviewFingerprints.filter((f) => !new Set(prevSeen).has(f)).length
+        : 0;
+      const notifications = [
+        note(
+          p,
+          `Sincronización parcial: no se encontró una cuenta enlazada${list}. Sus movimientos no se sincronizaron. Detalle en ${logRef}.`,
+          true,
+        ),
+      ];
+      if (fresh > 0) {
+        notifications.push(
+          note(p, `${plural(fresh, "movimiento nuevo", "movimientos nuevos")} en revisión. Detalle en ${logRef}.`, false),
+        );
+      }
+      return { ...base, notifications, summary: "Parcial: cuenta enlazada no encontrada" };
+    }
     case "second_factor":
       return {
         ...base,

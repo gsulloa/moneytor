@@ -21,6 +21,8 @@ const result = (over: Partial<RunSummary> = {}): RunSummary => ({
   written: null,
   reviewFingerprints: [],
   unlinkedAccounts: 0,
+  missingLinked: [],
+  warnings: [],
   ...over,
 });
 const written = (w: Partial<NonNullable<RunSummary["written"]>>) => ({
@@ -178,4 +180,33 @@ test("antibot: notifica sin sonido y no pausa (distinto de blocked)", () => {
   assert.equal(d.notifications[0].sound, false);
   const b = decideOutcome(outcome({ provider: "falabella", exitCode: 11 }), [], ctx);
   assert.notEqual(b.pause, null);
+});
+
+test("network notifica y no pausa", () => {
+  const d = decideOutcome(outcome({ exitCode: 16 }), [], ctx);
+  assert.equal(d.code, "network");
+  assert.equal(d.pause, null);
+  assert.equal(d.notifications.length, 1);
+  assert.match(d.notifications[0].message, /falla de red/);
+  assert.equal(d.summary, "Falla de red");
+});
+
+test("partial (salida 24) notifica con las cuentas faltantes y no pausa", () => {
+  const d = decideOutcome(
+    outcome({ exitCode: 24, result: result({ missingLinked: ["CMR Mastercard Elite 1599"] }) }),
+    [],
+    ctx,
+  );
+  assert.equal(d.code, "partial");
+  assert.equal(d.pause, null);
+  assert.equal(d.notifications[0].sound, true);
+  assert.match(d.notifications[0].message, /CMR Mastercard Elite 1599/);
+  assert.deepEqual(d.seenReviews, []);
+});
+
+test("partial sin evento de resultado igual notifica", () => {
+  const d = decideOutcome(outcome({ exitCode: 24 }), [], ctx);
+  assert.equal(d.code, "partial");
+  assert.equal(d.notifications.length, 1);
+  assert.equal(d.pause, null);
 });
