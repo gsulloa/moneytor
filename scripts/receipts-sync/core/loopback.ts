@@ -63,8 +63,15 @@ export async function startLoopback(): Promise<{
             resolve(r.code);
             return { status: 200, html: page("Autorización completada. Ya puedes cerrar esta pestaña.") };
           }
-          reject(new BankSyncError("auth", `No se pudo autorizar: ${r.error}`));
-          return { status: 400, html: page(`No se pudo autorizar: ${r.error}`) };
+          if (r.fatal) {
+            reject(new BankSyncError("auth", `No se pudo autorizar: ${r.error}`));
+            return { status: 400, html: page(`No se pudo autorizar: ${r.error}`) };
+          }
+          // Petición ajena o sin state válido: se responde 400 y se sigue esperando el callback real.
+          return {
+            status: 400,
+            html: page("Solicitud no válida. Vuelve a la pestaña de autorización de Google."),
+          };
         };
       });
     },

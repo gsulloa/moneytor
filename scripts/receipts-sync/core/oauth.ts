@@ -58,18 +58,21 @@ export function buildAuthUrl(p: {
 export function parseCallback(
   url: string,
   expectedState: string,
-): { ok: true; code: string } | { ok: false; error: string } {
+): { ok: true; code: string } | { ok: false; error: string; fatal: boolean } {
   let u: URL;
   try {
     u = new URL(url, "http://127.0.0.1");
   } catch {
-    return { ok: false, error: "callback inválido" };
+    return { ok: false, error: "callback inválido", fatal: false };
   }
-  if (u.searchParams.get("state") !== expectedState) return { ok: false, error: "state no coincide" };
+  if (u.searchParams.get("state") !== expectedState) return { ok: false, error: "state no coincide", fatal: false };
   const err = u.searchParams.get("error");
-  if (err) return { ok: false, error: `Google respondió: ${err.replace(/[^\w.-]/g, "").slice(0, 60)}` };
+  if (err) {
+    // Solo un error con el state correcto aborta; cualquier otra petición se ignora.
+    return { ok: false, error: `Google respondió: ${err.replace(/[^\w.-]/g, "").slice(0, 60)}`, fatal: true };
+  }
   const code = u.searchParams.get("code");
-  if (!code) return { ok: false, error: "falta el code en el callback" };
+  if (!code) return { ok: false, error: "falta el code en el callback", fatal: false };
   return { ok: true, code };
 }
 

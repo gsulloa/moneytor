@@ -112,11 +112,12 @@ test("createGmailSource: paginación, adjunto y header", async () => {
     }
     return { status: 200, body: { internalDate: "1767614400000", payload: { mimeType: "text/plain" } } };
   });
-  const r = await source.listReceipts(RANGE);
+  const got: { sourceId: string; text: string }[] = [];
+  const r = await source.listReceipts(RANGE, async (a) => {
+    got.push({ sourceId: a.sourceId, text: new TextDecoder().decode(a.bytes) });
+  });
   assert.equal(r.messages, 2);
-  assert.equal(r.attachments.length, 1);
-  assert.equal(r.attachments[0].sourceId, "gmail:m1:A1");
-  assert.equal(new TextDecoder().decode(r.attachments[0].bytes), "Hello");
+  assert.deepEqual(got, [{ sourceId: "gmail:m1:A1", text: "Hello" }]);
   assert.ok(urls.some((u) => u.startsWith(`${GMAIL_API}/messages/m1/attachments/A1`)));
   assert.ok(headers.every((h) => h === `Bearer ${TOKEN}`));
 });
@@ -127,7 +128,7 @@ test("createGmailSource: reintento único en 503", async () => {
     (_url, n) => (n === 1 ? { status: 503, body: {} } : { status: 200, body: {} }),
     { sleeps },
   );
-  const r = await source.listReceipts(RANGE);
+  const r = await source.listReceipts(RANGE, async () => {});
   assert.equal(r.messages, 0);
   assert.equal(sleeps.length, 1);
 });
@@ -135,7 +136,7 @@ test("createGmailSource: reintento único en 503", async () => {
 test("createGmailSource: errores", async () => {
   const fail = async (h: Handler) => {
     const { source } = makeSource(h);
-    return source.listReceipts(RANGE).then(
+    return source.listReceipts(RANGE, async () => {}).then(
       () => null,
       (e: unknown) => e,
     );
