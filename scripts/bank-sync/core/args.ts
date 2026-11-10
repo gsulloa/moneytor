@@ -23,6 +23,7 @@ export const COMMON_OPTIONS = {
   relink: { type: "boolean" },
   "include-pending": { type: "boolean" },
   "save-session": { type: "boolean" },
+  "json-events": { type: "boolean" },
   help: { type: "boolean", short: "h" },
 } as const;
 export const MAX_SYNC_RANGE_DAYS = 365;
@@ -38,6 +39,7 @@ export type CommonArgs = {
   relink: boolean;
   includePending: boolean;
   saveSession: boolean;
+  jsonEvents: boolean;
   connect: string | null; // URL CDP normalizada (loopback) o null
 };
 export type ParsedCli =
@@ -182,6 +184,7 @@ export function parseCli(
       relink: values.relink === true,
       includePending: values["include-pending"] === true,
       saveSession: values["save-session"] === true,
+      jsonEvents: values["json-events"] === true,
       connect,
     },
     providerValues,
@@ -216,6 +219,7 @@ export function buildHelp(
     "  --connect [url]        Usa TU Chrome abierto con pnpm bank-sync chrome (por defecto http://127.0.0.1:9222; solo direcciones locales).",
     "                         Pestaña propia que se cierra al terminar. No se combina con --headful ni --save-session.",
     "  --capture <carpeta>    Guarda respuestas crudas sanitizadas. Debe estar dentro de .bank-sync/ o fuera del repo.",
+    "  --json-events          Emite eventos JSON por stderr (lo usa pnpm bank-sync:schedule).",
     "  -h, --help             Muestra esta ayuda (con <proveedor>, incluye sus parámetros).",
   ];
   if (provider) {
@@ -229,6 +233,7 @@ export function buildHelp(
     "",
     "Otros comandos:",
     "  pnpm bank-sync chrome [--port <n>]   Abre Google Chrome con un perfil dedicado y depuración local para --connect.",
+    "  pnpm bank-sync:schedule <install|uninstall|status|run-now|resume>   Corridas programadas en macOS (ver docs).",
     "",
     "No pases contraseñas como argumento: quedan en el historial del shell. Usa la variable de entorno o deja que el script la pida.",
     "Base de datos: DATABASE_URL_UNPOOLED o DATABASE_URL (se lee .env.local si existe).",

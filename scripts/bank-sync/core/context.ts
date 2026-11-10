@@ -1,8 +1,10 @@
 // Contexto que el core entrega a los proveedores (helpers de navegador, pausas, 2FA, capturas).
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { connectBrowser, launchBrowser } from "./browser.ts";
 import type { BrowserHandle } from "./browser.ts";
 import { BankSyncError } from "./errors.ts";
+import type { BankSyncEvent } from "./events.ts";
 import type { Capture, DateRange, Logger, ProviderContext, ProviderId } from "./provider.ts";
 import type { Redactor } from "./sanitize.ts";
 
@@ -21,6 +23,7 @@ export function createProviderContext(opts: {
   log: Logger;
   capture: Capture;
   redactor: Redactor;
+  emit?: (e: BankSyncEvent) => void;
 }): {
   ctx: ProviderContext;
   dispose(opts: { success: boolean }): Promise<void>;
@@ -29,6 +32,11 @@ export function createProviderContext(opts: {
 } {
   let handle: Promise<BrowserHandle> | null = null;
   let disposed = false;
+  const sessionFile = opts.saveSession
+    ? join(opts.repoRoot, ".bank-sync/sessions", `${opts.providerId}.json`)
+    : null;
+  const restoredSession =
+    opts.connect === null && sessionFile !== null && existsSync(sessionFile);
 
   const ctx: ProviderContext = {
     providerId: opts.providerId,
@@ -36,6 +44,7 @@ export function createProviderContext(opts: {
     headful: opts.headful || opts.connect !== null,
     connected: opts.connect !== null,
     includePending: opts.includePending,
+    restoredSession,
     log: opts.log,
     capture: opts.capture,
     redact: (...values) => opts.redactor.addPii(...values),
@@ -44,9 +53,6 @@ export function createProviderContext(opts: {
         if (opts.connect !== null) {
           handle = connectBrowser({ url: opts.connect, log: opts.log });
         } else {
-          const sessionFile = opts.saveSession
-            ? join(opts.repoRoot, ".bank-sync/sessions", `${opts.providerId}.json`)
-            : null;
           handle = launchBrowser({ headful: opts.headful, sessionFile, log: opts.log });
         }
       }
@@ -55,9 +61,16 @@ export function createProviderContext(opts: {
     async humanPause(minMs = 800, maxMs = 2000) {
       await sleep(minMs + Math.random() * Math.max(0, maxMs - minMs));
     },
-    async waitForHuman({ message, done, timeoutMs = 120_000, pollMs = 2_000 }) {
+    async waitForHuman({ message, done, timeoutMs = 120_000, pollMs = 2_000, kind }) {
       const seconds = Math.round(timeoutMs / 1000);
       opts.log.info(`${message} (esperando hasta ${seconds} s)`);
+      opts.emit?.({
+        v: 1,
+        type: "waiting_human",
+        provider: opts.providerId,
+        kind: kind ?? "manual",
+        timeoutSec: seconds,
+      });
       const deadline = Date.now() + timeoutMs;
       while (Date.now() < deadline) {
         if (await done()) return;

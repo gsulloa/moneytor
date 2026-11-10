@@ -201,25 +201,32 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
     );
   }
 
-  // Solo con --connect: si el Chrome del usuario ya tiene sesión, no se ingresa la clave.
-  async function reuseConnectedSession(): Promise<boolean> {
+  // Con --connect (Chrome del usuario) o con una sesión guardada restaurada: si ya hay sesión, no se ingresa la clave.
+  // NO VERIFICADO con el sitio real en headless (BS-13): loggedInUrl y la persistencia de cookies están por confirmar.
+  async function reuseOpenSession(): Promise<boolean> {
     const page = await getPage();
     await page
       .goto(FALABELLA.urls.loggedInUrl, { waitUntil: "domcontentloaded", timeout: T.navigation })
       .catch(() => null);
     const ok = await poll(page, async () => ((await isLoggedIn()) ? true : null), T.existingSession);
     if (ok) {
-      ctx.log.info("Banco Falabella: sesión ya abierta en tu Chrome; no se ingresa la clave.");
+      ctx.log.info(
+        ctx.connected
+          ? "Banco Falabella: sesión ya abierta en tu Chrome; no se ingresa la clave."
+          : "Banco Falabella: sesión guardada vigente; no se ingresa la clave.",
+      );
       return true;
     }
     ctx.log.info(
-      "Banco Falabella: no hay sesión abierta en tu Chrome; se ingresa con RUT y clave (1 intento).",
+      ctx.connected
+        ? "Banco Falabella: no hay sesión abierta en tu Chrome; se ingresa con RUT y clave (1 intento)."
+        : "Banco Falabella: la sesión guardada no sirvió; se ingresa con RUT y clave (1 intento).",
     );
     return false;
   }
 
   async function loginInner(input: { rut: string; password: string }): Promise<void> {
-    if (ctx.connected && (await reuseConnectedSession())) return;
+    if ((ctx.connected || ctx.restoredSession === true) && (await reuseOpenSession())) return;
     const page = await getPage();
     const resp = await page.goto(FALABELLA.urls.home, {
       waitUntil: "domcontentloaded",
@@ -317,6 +324,7 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
         message: `Completa el ${label} de Banco Falabella en el navegador`,
         done: isLoggedIn,
         timeoutMs: T.secondFactor,
+        kind: outcome,
       });
       return;
     }
@@ -330,6 +338,7 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
           "No se pudo confirmar el ingreso. Si el banco pide un paso adicional, complétalo en el navegador",
         done: isLoggedIn,
         timeoutMs: T.manualFallback,
+        kind: "manual",
       });
       return;
     }
