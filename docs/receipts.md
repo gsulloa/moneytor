@@ -1,9 +1,8 @@
 # Tickets de compra (Mercadona desde Gmail)
 
-> **Estado:** diseño cerrado, **sin implementar**. Origen: issue #68. Las piezas se construyen en
-> el orden de [Plan de implementación](#11-plan-de-implementación). Lo marcado **POR VERIFICAR**
-> depende de pasos del usuario ([sección 10](#10-por-verificar-requiere-al-usuario)).
-> R2 (parser puro) implementado en #72.
+> **Estado:** diseño cerrado. Implementado: R1 schema (#77), R2 parser (#78) y R3 CLI en dry-run
+> (#73). Pendiente: R4–R6. Origen: issue #68. Lo marcado **POR VERIFICAR** depende de pasos del
+> usuario ([sección 10](#10-por-verificar-requiere-al-usuario)).
 
 ## 1. Objetivo y flujo
 
@@ -132,6 +131,9 @@ Se revisan con las muestras de [§10.3](#10-por-verificar-requiere-al-usuario).
 - Importes negativos (descuentos, devoluciones) ⇒ `review`; cualquier otra fila desconocida también.
 - Bloque de pago estricto: exactamente una fila `<MEDIO> <importe>` entre `TOTAL (€)` y la tabla de IVA
   (`TARJETA BANCARIA` → `card`, `EFECTIVO` → `cash`, otro → `other`); pago dividido o cambio ⇒ `review`.
+- Un importe negativo solo cuenta como token propio: `PACK 2-0,50` es descripción, no descuento.
+- En el respaldo por texto con `Cnt. = 1`, un número distinto del importe es parte de la descripción
+  (`1 FANTA 0,33 1,20`).
 
 ### Trampas
 
@@ -273,6 +275,10 @@ agregan sin tocar el parser.
    con `q = from:(<REMITENTE — POR VERIFICAR>) has:attachment filename:pdf after:<epoch> before:<epoch>`.
    `after`/`before` en **segundos epoch** (inicio de `since` y día siguiente a `until` en
    Europe/Madrid) para evitar la ambigüedad de zona horaria de `after:YYYY/MM/DD`.
+   Mientras el remitente esté POR VERIFICAR, la query es
+   `mercadona has:attachment filename:pdf after:<epoch> before:<epoch>` (sin `from:`); el filtro real
+   es el nombre del adjunto más el parser. El remitente se fija en `GMAIL_SEARCH` de
+   `scripts/receipts-sync/core/gmail.ts`.
 2. Por cada mensaje: `GET …/messages/<id>?format=full` y se recorren las `parts` buscando
    `filename` que cumpla `attachmentNameRe` y `mimeType = application/pdf`.
 3. `GET …/messages/<id>/attachments/<attachmentId>` → `data` en base64url → `Uint8Array`.
@@ -829,3 +835,42 @@ Todas cumplen `pnpm check` en verde y las reglas de Seguridad y Bancos de `CLAUD
   - `/tickets/productos/<key>` muestra la línea de precio y el gasto mensual del producto; un `key`
     inexistente ⇒ 404.
   - Ninguna agregación en JS (solo formato); sin librerías de gráficos nuevas en `package.json`.
+
+## 12. Uso
+
+**Requisitos:** macOS (Llavero), Node 24 y un `.env.local` en la raíz del repo (ignorado por git) con
+`DATABASE_URL`, `GMAIL_OAUTH_CLIENT_ID` y `GMAIL_OAUTH_CLIENT_SECRET`. Nunca pongas estos valores en
+issues ni en el repo.
+
+**Cliente OAuth (una vez):** en <https://console.cloud.google.com/> crea el proyecto
+`moneytor-receipts`; habilita **Gmail API**; en la pantalla de consentimiento (Google Auth Platform)
+elige **External**, nombre y email de soporte, y el scope `.../auth/gmail.readonly`; crea un cliente
+tipo **App de escritorio**; en «Público» publica la app (In production, sin pedir verificación).
+
+**Comandos**
+
+```bash
+pnpm receipts-sync auth                                   # una vez: abre el navegador y guarda el refresh token en el Llavero
+pnpm receipts-sync mercadona --email <email>              # dry-run con el rango por defecto
+pnpm receipts-sync mercadona --email <email> --since 2026-01-01 --until 2026-03-31
+```
+
+`auth` acepta «Google no ha verificado esta app» (*Configuración avanzada → Ir a …*) y el permiso de
+solo lectura. El token se guarda con `security -i` por stdin (nunca en argv) bajo el servicio
+`moneytor.receipts-sync.gmail`. Sin `--since`, el rango parte 7 días antes del último ticket guardado
+(o 30 días atrás si no hay ninguno). Máximo 500 correos por corrida.
+
+**Salida:** una tabla `Fecha | Tienda | Total | Líneas | Acción` y un resumen. Acciones:
+
+- `create`: ticket nuevo que `--commit` guardaría.
+- `skip:existing`: ya está en la base (mismo comercio y número de factura).
+- `skip:duplicado`: el mismo ticket llegó en dos correos.
+- `review: …`: el PDF no se pudo leer o el parser lo rechazó (motivo enmascarado).
+
+`--commit` llega con R4 (#74); por ahora la CLI nunca escribe en la base de datos.
+
+**Códigos de salida:** 2 uso, 3 configuración, 4 usuario no encontrado, 10 autorización (ejecuta
+`pnpm receipts-sync auth`), 16 red, 23 otra corrida en curso (lock `.bank-sync/receipts-sync.lock`).
+
+**Revocar:** `security delete-generic-password -s moneytor.receipts-sync.gmail -a refresh_token` y
+quitar el acceso en <https://myaccount.google.com/permissions>.

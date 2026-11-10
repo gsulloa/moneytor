@@ -284,3 +284,38 @@ function SAMPLE(): FixtureProductRow[] {
     { qty: "1", desc: "PATATAS 2 KG.", amount: "2,99" },
   ];
 }
+
+test("guion dentro de la descripción no es un descuento", () => {
+  for (const layout of LAYOUTS) {
+    const r = okParse(
+      mercadonaRows(
+        single(
+          [{ qty: "1", desc: "PACK 2-0,50", amount: "1,20" }],
+          "1,20",
+          ["10", "1,09", "0,11", "1,20"],
+          layout,
+        ),
+      ),
+    );
+    assert.equal(r.items[0].description, "PACK 2-0,50");
+    assert.equal(r.totalMinor, 120);
+  }
+});
+
+test("descripción que termina en número decimal con Cnt. = 1", () => {
+  for (const layout of LAYOUTS) {
+    const r = okParse(
+      mercadonaRows(
+        single(
+          [{ qty: "1", desc: "FANTA 0,33", amount: "1,20" }],
+          "1,20",
+          ["10", "1,09", "0,11", "1,20"],
+          layout,
+        ),
+      ),
+    );
+    assert.equal(r.items[0].description, "FANTA 0,33");
+    assert.equal(r.items[0].unitPriceMinor, null);
+    assert.equal(r.items[0].quantity, 1);
+  }
+});

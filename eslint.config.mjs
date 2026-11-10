@@ -3,7 +3,7 @@ import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
 
 const MSG =
-  "Los scripts de bank-sync corren fuera de Next: no importes server-only, src/server/* ni getDb(); usa scripts/bank-sync/core/db.ts y repo.ts.";
+  "Los scripts (bank-sync, receipts-sync) corren fuera de Next: no importes server-only, src/server/* ni getDb(); usa scripts/bank-sync/core/db.ts y repo.ts.";
 
 const eslintConfig = defineConfig([
   ...nextVitals,

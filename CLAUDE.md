@@ -36,6 +36,7 @@ Drizzle ORM + drizzle-kit, zod, Neon Auth (Google). Deploy en Vercel Hobby.
 | `pnpm db:migrate` | Aplica migraciones |
 | `pnpm db:studio` | Drizzle Studio |
 | `pnpm bank-sync` | Sincronización local de bancos (dry-run por defecto; `--commit` escribe). Ver `docs/bank-sync.md` |
+| `pnpm receipts-sync` | Tickets de compra desde Gmail (`auth` una vez; `mercadona --email …` en dry-run). Ver `docs/receipts.md` |
 
 ## Pipeline de agentes
 
