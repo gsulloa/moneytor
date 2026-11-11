@@ -72,7 +72,7 @@ export function deleteArgs(p: SchedulableProviderId, account: CredentialField["a
 export const KEYCHAIN_NOT_FOUND = 44;
 
 export type CredentialsResult =
-  | { ok: true; env: Record<string, string>; secrets: string[]; pii: string[] }
+  | { ok: true; env: Record<string, string>; secrets: string[] }
   | { ok: false; reason: "missing"; missing: string[] }
   | { ok: false; reason: "keychain_error"; exitCode: number };
 
@@ -82,7 +82,6 @@ export async function readCredentials(
 ): Promise<CredentialsResult> {
   const env: Record<string, string> = {};
   const secrets: string[] = [];
-  const pii: string[] = [];
   const missing: string[] = [];
   for (const f of CREDENTIAL_FIELDS[p]) {
     const r = await runner.run(findArgs(p, f.account, true));
@@ -97,10 +96,10 @@ export async function readCredentials(
       continue;
     }
     env[f.env] = value;
-    (f.secret ? secrets : pii).push(value);
+    if (f.secret) secrets.push(value);
   }
   if (missing.length > 0) return { ok: false, reason: "missing", missing };
-  return { ok: true, env, secrets, pii };
+  return { ok: true, env, secrets };
 }
 
 export async function hasCredential(

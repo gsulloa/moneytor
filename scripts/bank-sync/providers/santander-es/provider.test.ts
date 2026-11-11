@@ -5,14 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createCapture } from "../../core/capture.ts";
-import { createRedactor } from "../../core/sanitize.ts";
+import { createSecretScrubber } from "../../core/secrets.ts";
 import { BankSyncError } from "../../core/errors.ts";
 import type { ProviderContext } from "../../core/provider.ts";
 import { SAN_ACCOUNTS_URL, SAN_MORE_LINK_NAME, SAN_MSG, SAN_NEVER_CLICK, SAN_ORIGIN } from "./config.ts";
 import { createSantanderEsProvider } from "./index.ts";
 
 const IBAN = "ES0000000000000000004242";
-const HOLDER = "Juana Pérez Soto";
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const fx = (name: string): Json =>
   JSON.parse(readFileSync(`scripts/bank-sync/providers/santander-es/fixtures/${name}`, "utf8"));
@@ -74,7 +73,6 @@ function setup(opts: { connected?: boolean; p1?: unknown; gp?: unknown; realDir?
     }),
   };
   // el offset va en la query: la respuesta fake la parsea con URL
-  const redacted: string[] = [];
   const captured: unknown[] = [];
   const logs: string[] = [];
   let browserCalls = 0;
@@ -92,25 +90,25 @@ function setup(opts: { connected?: boolean; p1?: unknown; gp?: unknown; realDir?
       error: (m: string) => logs.push(m),
       debug: (m: string) => logs.push(m),
     },
-    redact: (...v: string[]) => redacted.push(...v),
+    secret: () => {},
     browser: async () => {
       browserCalls++;
       return { page };
     },
   } as unknown as ProviderContext;
   if (opts.realDir) {
-    const redactor = createRedactor();
-    const c = ctx as unknown as { redact: unknown; capture: unknown };
-    c.redact = (...v: string[]) => redactor.addPii(...v);
+    const scrubber = createSecretScrubber();
+    const c = ctx as unknown as { secret: unknown; capture: unknown };
+    c.secret = (...v: string[]) => scrubber.addSecret(...v);
     c.capture = createCapture({
       dir: opts.realDir,
       providerId: "santander-es" as never,
-      redactor,
+      scrubber,
       log: { info() {}, warn() {}, error() {}, debug() {} } as never,
     });
   }
   const provider = createSantanderEsProvider({ pause: async () => {} });
-  return { provider, ctx, clicked, redacted, captured, logs, browserCalls: () => browserCalls };
+  return { provider, ctx, clicked, captured, logs, browserCalls: () => browserCalls };
 }
 
 async function run(s: ReturnType<typeof setup>, range: { from: string; to: string }) {
@@ -140,9 +138,6 @@ test("flujo feliz: p1 + p2 con un clic y sin PII en capturas", async () => {
   assert.equal(out?.date, "2026-10-30");
   assert.ok(movements.some((m) => m.date === "2026-09-30" && m.amountMinor === BigInt(29400)));
   assert.deepEqual(s.clicked, [SAN_MORE_LINK_NAME]);
-  assert.ok(s.redacted.includes(IBAN));
-  assert.ok(s.redacted.includes(HOLDER));
-  assert.ok(s.redacted.includes("JUAN EJEMPLO"));
   const caps = JSON.stringify(s.captured);
   assert.ok(!caps.includes(IBAN));
   assert.ok(!caps.includes("Juana"));
@@ -182,7 +177,7 @@ test("solo se clica el link permitido", async () => {
   assert.ok(s.clicked.every((n) => !(SAN_NEVER_CLICK as readonly string[]).includes(n)));
 });
 
-test("con redactor y captura reales, los nombres de contraparte no llegan a disco", async () => {
+test("con captura real, el IBAN completo no llega a disco", async () => {
   const dir = mkdtempSync(join(tmpdir(), "san-cap-"));
   const s = setup({ realDir: dir });
   await run(s, { from: "2026-09-01", to: "2026-10-31" });
@@ -193,7 +188,6 @@ test("con redactor y captura reales, los nombres de contraparte no llegan a disc
   assert.ok(files.some((f) => f.includes("transactions-1")));
   for (const f of files) {
     const body = readFileSync(join(dir, runDirs[0], f), "utf8");
-    assert.ok(!/juan ejemplo/i.test(body), f);
     assert.ok(!body.includes(IBAN), f);
   }
 });

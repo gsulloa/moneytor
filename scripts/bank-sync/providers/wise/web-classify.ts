@@ -27,7 +27,6 @@ import {
   isOutgoingTransfer,
   namedJar,
   parseWiseAmount,
-  stripTags,
 } from "./web-parse.ts";
 import type { WalletAccount, WiseActivity, WiseAmount } from "./web-parse.ts";
 
@@ -55,12 +54,11 @@ export type SkipReason =
   | "ambiguous_source"
   | "no_detail";
 export type Classified =
-  | { kind: "skip"; reason: SkipReason; currency?: string; pii?: string[] }
+  | { kind: "skip"; reason: SkipReason; currency?: string }
   | {
       kind: "legs";
       legs: WebItem[];
       recipient: ExternalAccount | null;
-      pii: string[];
       fundingVia?: "detalle" | "moneda" | "preferido" | "respaldo";
       funding?: "balance" | "external";
       noDetail?: boolean;
@@ -96,10 +94,6 @@ export function recipientAccountOf(rinfo: RecipientInfo, currency: string): Exte
 
 function isCard(a: WiseActivity): boolean {
   return a.resource?.type === "CARD_TRANSACTION" || a.type === "CARD_TRANSACTION";
-}
-
-function piiList(...values: (string | null | undefined)[]): string[] {
-  return values.filter((v): v is string => !!v && v.length >= 4);
 }
 
 export function classifyActivity(a: WiseActivity, ctx: ClassifyCtx): Classified {
@@ -143,7 +137,6 @@ export function classifyActivity(a: WiseActivity, ctx: ClassifyCtx): Classified 
     kind: "legs",
     legs: items,
     recipient: null,
-    pii: [],
     ...(badSecondary ? { badSecondary: true } : {}),
     ...extra,
   });
@@ -192,7 +185,6 @@ export function classifyActivity(a: WiseActivity, ctx: ClassifyCtx): Classified 
           ...counterOf(counter, target.currency),
         }),
       ],
-      { pii: !jar ? piiList(name) : [] },
     );
   }
 
@@ -260,7 +252,6 @@ export function classifyActivity(a: WiseActivity, ctx: ClassifyCtx): Classified 
         });
         return legs([leg], {
           recipient: rec,
-          pii: piiList(name, stripTags(a.shortTitle ?? "")),
           funding: "external",
           fundingVia: "moneda",
           noDetail: true,
@@ -268,7 +259,7 @@ export function classifyActivity(a: WiseActivity, ctx: ClassifyCtx): Classified 
         });
       }
       const acc = standardOf(primary.currency) ?? standardOf(sec.currency);
-      if (!acc) return { kind: "skip", reason: "no_detail", pii: piiList(name) };
+      if (!acc) return { kind: "skip", reason: "no_detail" };
       const amountMinor = acc.currency === primary.currency ? primary.minor : sec.minor;
       const reason = `Sin detalle de Wise: envío de ${amountText(a.secondaryAmount)} → ${amountText(a.primaryAmount)} sin destinatario identificable; revísalo en wise.com y vuelve a correr`;
       return legs(
@@ -281,7 +272,7 @@ export function classifyActivity(a: WiseActivity, ctx: ClassifyCtx): Classified 
             reviewReason: reason,
           }),
         ],
-        { pii: piiList(name), noDetail: true, review: reason },
+        { noDetail: true, review: reason },
       );
     }
     const found = detail ? extractTransferAmounts(detail) : { source: null, target: null };
@@ -346,10 +337,8 @@ export function classifyActivity(a: WiseActivity, ctx: ClassifyCtx): Classified 
       cross && pf.fee && pf.fee.currency === paidSource.currency
         ? ` - COMISION WISE ${formatWiseAmount(pf.fee)}`
         : "";
-    const pii = piiList(...(rinfo?.pii ?? []), name, stripTags(a.shortTitle ?? ""));
     const common = {
       recipient,
-      pii,
       fundingVia,
       funding,
       noDetail,
@@ -375,7 +364,6 @@ export function classifyActivity(a: WiseActivity, ctx: ClassifyCtx): Classified 
         return {
           kind: "skip",
           reason: ownership === "third_party" ? "bridge_third_party" : "bridge_no_recipient",
-          pii,
         };
       }
       return legs([leg], common);
@@ -425,9 +413,7 @@ export function classifyActivity(a: WiseActivity, ctx: ClassifyCtx): Classified 
     description: describeActivity(a, direction, primary, secondary),
     ...(name ? { counterparty: { name } } : {}),
   };
-  return legs([mk(acc.ref, movement)], {
-    pii: a.resource?.type === "TRANSFER" ? piiList(name) : [],
-  });
+  return legs([mk(acc.ref, movement)]);
 }
 
 const SKIP_REASON_TEXT: Record<
@@ -456,7 +442,6 @@ export function normalizeActivities(
 ): {
   items: WebItem[];
   recipients: ExternalAccount[];
-  pii: string[];
   warnings: string[];
   stats: { bridge: number; balance: number };
   notes: ProviderNote[];
@@ -464,7 +449,6 @@ export function normalizeActivities(
   const items: WebItem[] = [];
   const seen = new Set<string>();
   const recipients = new Map<string, ExternalAccount>();
-  const pii = new Set<string>();
   const c = {
     unknownStatus: 0,
     noAmount: 0,
@@ -530,7 +514,6 @@ export function normalizeActivities(
               : SKIP_REASON_TEXT[r.reason],
         });
       }
-      for (const p of r.pii ?? []) pii.add(p);
       if (r.reason === "no_amount") c.noAmount++;
       else if (r.reason === "no_date") c.noDate++;
       else if (r.reason === "no_direction") c.noDirection++;
@@ -570,7 +553,6 @@ export function normalizeActivities(
     }
     if (r.recipient && r.ownership === "unknown") unknownOwner.add(r.recipient.ref);
     if (r.recipient && !recipients.has(r.recipient.ref)) recipients.set(r.recipient.ref, r.recipient);
-    for (const p of r.pii) pii.add(p);
   }
 
   const warnings: string[] = [];
@@ -625,7 +607,6 @@ export function normalizeActivities(
   return {
     items,
     recipients: [...recipients.values()].sort((x, y) => (x.ref < y.ref ? -1 : x.ref > y.ref ? 1 : 0)),
-    pii: [...pii],
     warnings,
     stats: { bridge: c.bridge, balance: c.balance },
     notes,

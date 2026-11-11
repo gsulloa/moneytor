@@ -237,33 +237,14 @@ export function nextCartolaPage(raw: unknown): number | null {
 // Cliente y productos
 // ---------------------------------------------------------------------------------------------
 
-export function parseDataInicial(raw: unknown): {
-  names: string[];
-  rut: string | null;
-  email: string | null;
-  nombreCompleto: string | null;
-} {
+export function parseDataInicial(raw: unknown): { nombreCompleto: string | null } {
   const d = validate(dataInicialSchema, raw, "datos del cliente");
-  const n = collapse(d.nombre ?? "");
-  const p = collapse(d.apellidoPaterno ?? "");
-  const m = collapse(d.apellidoMaterno ?? "");
   const full = collapse(d.nombreCompleto ?? "");
-  const names = new Set<string>();
-  for (const v of [full, collapse(`${n} ${p} ${m}`), collapse(`${p} ${m} ${n}`)]) {
-    if (v) names.add(v);
-  }
-  for (const v of [p, m]) if (v.replace(/[^A-Za-zÁÉÍÓÚÑáéíóúñ]/g, "").length >= 4) names.add(v);
-  return {
-    names: [...names],
-    rut: d.rutApoderado?.trim() || null,
-    email: d.email?.trim() || null,
-    nombreCompleto: full || null,
-  };
+  return { nombreCompleto: full || null };
 }
 
 export type BchProducts = {
   holder: BchHolder;
-  pii: string[];
   checking: BchCheckingMeta[];
   cards: BchCardMeta[];
   ignored: { creditLines: number; others: number };
@@ -285,9 +266,6 @@ export function parseProducts(raw: unknown, fallbackName: string | null): BchPro
     nombreCompleto: r.nombre ?? fallbackName ?? "",
     rut: r.rut ?? "",
   };
-  const pii: string[] = [];
-  if (r.rut) pii.push(r.rut);
-  if (r.nombre) pii.push(r.nombre);
   const used = new Map<string, number>();
   const uniqueLast4 = (kind: string, last4: string): string => {
     const key = `${kind}:${last4}`;
@@ -308,7 +286,6 @@ export function parseProducts(raw: unknown, fallbackName: string | null): BchPro
   let creditLines = 0;
   let others = 0;
   for (const p of r.productos) {
-    if (p.numero) pii.push(p.numero);
     if (p.codigo === "CTD") {
       if (!p.numero || seenNumero.has(p.numero)) continue;
       seenNumero.add(p.numero);
@@ -327,7 +304,6 @@ export function parseProducts(raw: unknown, fallbackName: string | null): BchPro
       const tipoTarjeta = m ? m[2] : label.trim();
       const nombreTarjeta = m ? m[4] : label;
       const baseLast4 = m ? m[3] : last4Of(p.mascara, p.numero);
-      if (m && m[4]) pii.push(m[4]);
       const l4 = uniqueLast4("tc", baseLast4);
       cards.push({
         refClp: `bancochile:tc:${l4}:CLP`,
@@ -346,7 +322,7 @@ export function parseProducts(raw: unknown, fallbackName: string | null): BchPro
       others++;
     }
   }
-  return { holder, pii, checking, cards, ignored: { creditLines, others } };
+  return { holder, checking, cards, ignored: { creditLines, others } };
 }
 
 export function bchAccounts(p: BchProducts): ExternalAccount[] {
@@ -539,13 +515,8 @@ export function assignCardExternalIds(rows: CardRow[]): ExternalMovement[] {
   return rows.map((r, i) => ({ externalId: ids[i], ...r.movement }));
 }
 
-function distinctNames(values: (string | null | undefined)[]): string[] {
-  return [...new Set(values.map((v) => collapse(v ?? "")).filter(Boolean))];
-}
-
 export function normalizeUnbilled(raw: unknown): {
   fechaFacturacionAnterior: string | null;
-  holderNames: string[];
   rows: { NAC: CardRow[]; INT: CardRow[] };
 } {
   const r = validate(noFactSchema, raw, "no facturados");
@@ -591,10 +562,6 @@ export function normalizeUnbilled(raw: unknown): {
   return {
     fechaFacturacionAnterior:
       r.fechaFacturacionAnterior != null ? epochToChileDate(r.fechaFacturacionAnterior) : null,
-    holderNames: distinctNames([
-      r.tarjetaHabiente,
-      ...(r.listaMovNoFactur ?? []).map((m) => m.nombreTarjetaHabiente),
-    ]),
     rows,
   };
 }
@@ -632,10 +599,9 @@ function rowDate(row: FactRow): string | null {
 
 const CREDIT_RE = /\b(ABONO|DEVOLUCION|REVERSO|NOTA DE CREDITO|ANULACION)\b/;
 
-export function normalizeBilledNacional(raw: unknown): { rows: CardRow[]; holderNames: string[] } {
+export function normalizeBilledNacional(raw: unknown): { rows: CardRow[] } {
   const r = validate(factNacSchema, raw, "estado de cuenta nacional");
   const rows: CardRow[] = [];
-  const names: (string | null | undefined)[] = [];
   const sections = [
     r.seccionOperaciones,
     r.seccionCargosImpuestosAbonos,
@@ -644,7 +610,6 @@ export function normalizeBilledNacional(raw: unknown): { rows: CardRow[]; holder
   ];
   for (const sec of sections) {
     for (const t of sec?.transaccionesTarjetas ?? []) {
-      names.push(t.nombreTitular);
       if (t.totales === true || t.montoTransaccion == null) continue;
       const date = rowDate(t);
       if (!date) continue;
@@ -688,21 +653,18 @@ export function normalizeBilledNacional(raw: unknown): { rows: CardRow[]; holder
       });
     }
   }
-  return { rows, holderNames: distinctNames(names) };
+  return { rows };
 }
 
 export function normalizeBilledInternacional(raw: unknown): {
   rows: CardRow[];
-  holderNames: string[];
   skippedNoDate: number;
 } {
   const r = validate(factIntSchema, raw, "estado de cuenta internacional");
   const rows: CardRow[] = [];
-  const names: (string | null | undefined)[] = [];
   let skippedNoDate = 0;
   for (const sec of [r.seccionPagos, r.seccionCompras, r.seccionComisiones]) {
     for (const t of sec?.transaccionesTarjetas ?? []) {
-      names.push(t.nombreTitular);
       const grupo = (t.grupo ?? "").trim();
       if (t.totales === true || /^total/i.test(grupo) || t.montoDolar == null) continue;
       const date = rowDate(t);
@@ -736,7 +698,7 @@ export function normalizeBilledInternacional(raw: unknown): {
       });
     }
   }
-  return { rows, holderNames: distinctNames(names), skippedNoDate };
+  return { rows, skippedNoDate };
 }
 
 /** El facturado gana sobre el no facturado cuando comparten externalId. */

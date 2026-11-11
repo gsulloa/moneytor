@@ -6,13 +6,14 @@ import { connectScriptDb, describeDatabase, scriptDatabaseUrl } from "../bank-sy
 import { BankSyncError, exitCodeFor } from "../bank-sync/core/errors.ts";
 import { createLogger, writeOut } from "../bank-sync/core/logger.ts";
 import { findUserIdByEmail } from "../bank-sync/core/repo.ts";
-import { createRedactor } from "../bank-sync/core/sanitize.ts";
+import { createSecretScrubber } from "../bank-sync/core/secrets.ts";
+import type { SecretScrubber } from "../bank-sync/core/secrets.ts";
 import { buildSuggestHelp, parseSuggestCli } from "./core/args.ts";
 import { createCodexRunner } from "./core/codex.ts";
 import { renderSuggestionSummary, renderSuggestionTable } from "./core/render.ts";
 import { suggestPending } from "./core/suggest.ts";
 
-async function main(argv: string[], redactor: ReturnType<typeof createRedactor>): Promise<number> {
+async function main(argv: string[], scrubber: SecretScrubber): Promise<number> {
   const cwd = process.cwd();
   if (!existsSync(join(cwd, "scripts/categorize-suggest/cli.ts"))) {
     process.stderr.write("Error: ejecuta `pnpm categorize-suggest` desde la raíz del repo.\n");
@@ -31,8 +32,7 @@ async function main(argv: string[], redactor: ReturnType<typeof createRedactor>)
     return 0;
   }
   const { email, commit, limit, redo } = parsed;
-  redactor.allow(email);
-  const log = createLogger(redactor, { debug: process.env.BANK_SYNC_DEBUG === "1" });
+  const log = createLogger(scrubber, { debug: process.env.BANK_SYNC_DEBUG === "1" });
   const url = scriptDatabaseUrl(process.env);
   log.info(`Base de datos: ${describeDatabase(url)}`);
   const { db, close } = connectScriptDb(url);
@@ -44,7 +44,6 @@ async function main(argv: string[], redactor: ReturnType<typeof createRedactor>)
         `No existe un usuario de moneytor con el email ${email}. No se escribió nada.`,
       );
     }
-    const mask = (s: string) => redactor.text(s);
     const r = await suggestPending(db, userId, {
       limit,
       redo,
@@ -53,7 +52,7 @@ async function main(argv: string[], redactor: ReturnType<typeof createRedactor>)
     });
     if (r.status === "empty") {
       writeOut(
-        redactor,
+        scrubber,
         redo
           ? "No hay movimientos pendientes."
           : "No hay movimientos pendientes sin propuesta.",
@@ -61,13 +60,13 @@ async function main(argv: string[], redactor: ReturnType<typeof createRedactor>)
       return 0;
     }
     if (r.status === "failed") {
-      writeOut(redactor, `AVISO: No se generaron propuestas: ${r.error} No se escribió nada.`);
+      writeOut(scrubber, `AVISO: No se generaron propuestas: ${r.error} No se escribió nada.`);
       return 1;
     }
-    writeOut(redactor, renderSuggestionTable(r.rows, mask));
-    writeOut(redactor, renderSuggestionSummary(r, { committed: commit }));
+    writeOut(scrubber, renderSuggestionTable(r.rows));
+    writeOut(scrubber, renderSuggestionSummary(r, { committed: commit }));
     if (!commit) {
-      writeOut(redactor, "Ensayo (dry-run): no se escribió nada. Agrega --commit para escribir.");
+      writeOut(scrubber, "Ensayo (dry-run): no se escribió nada. Agrega --commit para escribir.");
     }
     return 0;
   } catch (e) {
@@ -78,13 +77,13 @@ async function main(argv: string[], redactor: ReturnType<typeof createRedactor>)
   }
 }
 
-const redactor = createRedactor();
-main(process.argv.slice(2), redactor)
+const scrubber = createSecretScrubber();
+main(process.argv.slice(2), scrubber)
   .then((code) => {
     process.exitCode = code;
   })
   .catch((e: unknown) => {
-    const msg = redactor.text(e instanceof Error ? e.message : String(e));
+    const msg = scrubber.text(e instanceof Error ? e.message : String(e));
     if (e instanceof BankSyncError) {
       process.stderr.write(
         e.code === "usage" ? `Error: ${msg}\nUsa --help para ver las opciones.\n` : `Error: ${msg}\n`,

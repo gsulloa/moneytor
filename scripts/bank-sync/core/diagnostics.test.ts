@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { createDiagnostics, describeAge, safeUrlPath } from "./diagnostics.ts";
 import type { Logger } from "./provider.ts";
-import { createRedactor } from "./sanitize.ts";
+import { createSecretScrubber } from "./secrets.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -28,8 +28,8 @@ function logger(): Logger & { warns: string[] } {
 }
 const now = () => new Date(2026, 10, 11, 9, 30, 0);
 const mode = (p: string) => statSync(p).mode & 0o777;
-function make(root: string, log = logger()) {
-  return createDiagnostics({ root, providerId: "falabella", redactor: createRedactor(), log, now });
+function make(root: string, log = logger(), scrubber = createSecretScrubber()) {
+  return createDiagnostics({ root, providerId: "falabella", scrubber, log, now });
 }
 
 test("save escribe meta.json y page.txt en la carpeta del caso", async () => {
@@ -55,18 +55,22 @@ test("permisos: carpeta 0700 y archivos 0600", async () => {
   for (const f of ["meta.json", "page.txt", "screenshot.png"]) assert.equal(mode(join(dir, f)), 0o600);
 });
 
-test("page.txt y meta.json salen redactados", async () => {
+test("page.txt y meta.json muestran el texto tal cual y ocultan secretos", async () => {
   const root = tmp();
-  const shown = (await make(root).save({
+  const scrubber = createSecretScrubber();
+  scrubber.addSecret("hunter22xyz");
+  const shown = (await make(root, logger(), scrubber).save({
     name: "caso",
-    meta: { title: "Cliente 11.111.111-1" },
-    text: "RUT 11.111.111-1 y correo persona@example.com",
+    meta: { title: "Cliente 11.111.111-1", password: "otra" },
+    text: "RUT 11.111.111-1 y correo persona@example.com clave hunter22xyz",
   })) as string;
   const page = readFileSync(join(root, shown, "page.txt"), "utf8");
-  assert.ok(!page.includes("11.111.111-1"));
-  assert.ok(!page.includes("persona@example.com"));
+  assert.ok(page.includes("11.111.111-1"));
+  assert.ok(page.includes("persona@example.com"));
+  assert.ok(!page.includes("hunter22xyz"));
   const meta = readFileSync(join(root, shown, "meta.json"), "utf8");
-  assert.ok(!meta.includes("11.111.111-1"));
+  assert.ok(meta.includes("11.111.111-1"));
+  assert.equal(JSON.parse(meta).password, "***");
 });
 
 test("screenshot.png solo existe si hay bytes", async () => {

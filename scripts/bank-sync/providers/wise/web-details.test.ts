@@ -81,15 +81,6 @@ test("detail-bridge: montos, financiamiento y destinatario", () => {
   assert.equal(r.bankName, "BANCO SANTANDER S.A.");
   assert.equal(r.ownedByCustomer, true);
   assert.equal(r.holderName, "Titular Ficticio");
-  for (const v of [
-    "Titular Ficticio",
-    "ES9121000418450200054242",
-    "BSCHESMMXXX",
-    "titular@example.invalid",
-    "ES91 2100 0418 4502 0005 4242",
-  ]) {
-    assert.ok(r.pii.includes(v), v);
-  }
 });
 
 test("tolerancia de la extracción", () => {

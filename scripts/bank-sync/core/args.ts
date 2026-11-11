@@ -221,7 +221,7 @@ export function buildHelp(
     "  --save-session         Guarda la sesión del navegador en .bank-sync/sessions/ (permisos 0600).",
     "  --connect [url]        Usa TU Chrome abierto con pnpm bank-sync chrome (por defecto http://127.0.0.1:9222; solo direcciones locales).",
     "                         Pestaña propia que se cierra al terminar. No se combina con --headful ni --save-session.",
-    "  --capture <carpeta>    Guarda respuestas crudas sanitizadas. Debe estar dentro de .bank-sync/ o fuera del repo.",
+    "  --capture <carpeta>    Guarda respuestas crudas (sin secretos; con datos personales, no las compartas). Debe estar dentro de .bank-sync/ o fuera del repo.",
     "  --json-events          Emite eventos JSON por stderr (lo usa pnpm bank-sync:schedule).",
     "  --no-suggest           No pide propuestas de categoría a Codex (también MONEYTOR_SUGGEST=0).",
     "  -h, --help             Muestra esta ayuda (con <proveedor>, incluye sus parámetros).",

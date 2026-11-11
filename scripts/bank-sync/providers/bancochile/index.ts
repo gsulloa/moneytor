@@ -26,7 +26,6 @@ import {
   parseConfig,
   parseDataInicial,
   parseProducts,
-  rutLoginVariants,
   scrubForCapture,
   selectBillingPeriods,
 } from "./parse.ts";
@@ -84,9 +83,7 @@ export function createBancoChileProvider(deps: BancoChileProviderDeps = {}): Ban
     cc.unbilled ??= (async () => {
       const raw = await c.noFacturados(card);
       await ctx.capture.save(`no-facturados-${card.last4}`, scrubForCapture(raw));
-      const u = normalizeUnbilled(raw);
-      ctx.redact(...u.holderNames);
-      return u;
+      return normalizeUnbilled(raw);
     })();
     const unbilled = await cc.unbilled;
 
@@ -114,7 +111,6 @@ export function createBancoChileProvider(deps: BancoChileProviderDeps = {}): Ban
                 scrubForCapture(raw),
               );
               const n = normalizeBilledNacional(raw);
-              ctx.redact(...n.holderNames);
               rows.push(...n.rows);
             }
             return rows;
@@ -130,7 +126,6 @@ export function createBancoChileProvider(deps: BancoChileProviderDeps = {}): Ban
                 scrubForCapture(raw),
               );
               const n = normalizeBilledInternacional(raw);
-              ctx.redact(...n.holderNames);
               if (n.skippedNoDate > 0) {
                 ctx.log.warn(`${n.skippedNoDate} movimientos internacionales sin fecha se omitieron.`);
               }
@@ -221,7 +216,6 @@ export function createBancoChileProvider(deps: BancoChileProviderDeps = {}): Ban
       }
       loginAttempted = true;
       const rut = normalizeRut(creds.rut ?? "");
-      ctx.redact(rut, rutLoginVariants(rut).compact, creds.rut ?? "");
       const transport = await openSession(ctx, rut, creds.password ?? "");
       client = createBchClient({
         transport,
@@ -230,7 +224,6 @@ export function createBancoChileProvider(deps: BancoChileProviderDeps = {}): Ban
       });
       const raw = await client.dataInicial();
       const d = parseDataInicial(raw);
-      ctx.redact(...d.names, d.rut ?? "", d.email ?? "");
       await ctx.capture.save("data-inicial", scrubForCapture(raw));
       nombreCompleto = d.nombreCompleto;
     },
@@ -242,7 +235,6 @@ export function createBancoChileProvider(deps: BancoChileProviderDeps = {}): Ban
       const c: BchClient = client;
       const raw = await c.productos();
       const p = parseProducts(raw, nombreCompleto);
-      ctx.redact(...p.pii);
       await ctx.capture.save("productos", scrubForCapture(raw));
       products = p;
       holder = p.holder;

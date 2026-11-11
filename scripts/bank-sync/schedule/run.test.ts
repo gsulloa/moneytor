@@ -148,9 +148,9 @@ test("env aislado y args del hijo", async () => {
   assert.equal(second.env.FALABELLA_PASSWORD, "s3cr3t!");
 });
 
-test("el log no contiene la clave ni el RUT", async () => {
+test("el log muestra glosa y RUT tal cual pero oculta la clave", async () => {
   const spawner = createFakeSpawner((spec) => {
-    spec.onStdoutLine("clave s3cr3t! rut 12.345.678-9");
+    spec.onStdoutLine("TRANSF. DE JUANA PEREZ SOTO rut 12.345.678-9 clave s3cr3t!");
     spec.onStderrLine("otra vez s3cr3t! y 12345678-9");
     return {};
   });
@@ -158,9 +158,10 @@ test("el log no contiene la clave ni el RUT", async () => {
   await runScheduled("scheduled", deps);
   const log = logOf(dir);
   assert.ok(log.includes("[bancochile]"));
+  assert.ok(log.includes("JUANA PEREZ SOTO"));
+  assert.ok(log.includes("12.345.678-9"));
+  assert.ok(log.includes("12345678-9"));
   assert.ok(!log.includes("s3cr3t!"));
-  assert.ok(!log.includes("12.345.678-9"));
-  assert.ok(!log.includes("12345678-9"));
 });
 
 test("Mi Pass: la notificación sale antes de que el hijo termine", async () => {

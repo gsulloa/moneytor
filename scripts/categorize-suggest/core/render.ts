@@ -16,16 +16,16 @@ function truncate(s: string, max: number): string {
   return s.length <= max ? s : `${s.slice(0, max - 1)}…`;
 }
 
-export function renderSuggestionTable(rows: SuggestRowView[], mask: (s: string) => string): string {
+export function renderSuggestionTable(rows: SuggestRowView[]): string {
   if (rows.length === 0) return "";
   const cells = [
     ["Fecha", "Glosa", "Propuesta", "Confianza", "Motivo"],
     ...rows.map((r) => [
       formatIsoDmy(r.occurredAt),
-      truncate(mask(r.note), 40),
+      truncate(r.note, 40),
       r.ownTransfer ? "Traspaso propio" : (r.categoryName ?? "—"),
       CONFIDENCE[r.confidence] ?? r.confidence,
-      truncate(mask(r.reason), 60),
+      truncate(r.reason, 60),
     ]),
   ];
   const widths = cells[0].map((_, i) => Math.max(...cells.map((row) => row[i].length)));

@@ -29,7 +29,7 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 function makeCtx() {
   const logs: string[] = [];
   const saves: { name: string; data: unknown }[] = [];
-  const redacted: string[] = [];
+  const secrets: string[] = [];
   const push = (m: string) => void logs.push(m);
   const ctx = {
     providerId: "wise",
@@ -42,7 +42,7 @@ function makeCtx() {
       enabled: true,
       save: async (name: string, data: unknown) => void saves.push({ name, data }),
     },
-    redact: (...v: string[]) => void redacted.push(...v),
+    secret: (...v: string[]) => void secrets.push(...v),
     browser: async () => {
       throw new Error("sin navegador");
     },
@@ -51,7 +51,7 @@ function makeCtx() {
       throw new Error("sin 2FA manual");
     },
   } as ProviderContext;
-  return { ctx, logs, saves, redacted };
+  return { ctx, logs, saves, secrets };
 }
 
 function makeFetch() {
@@ -231,7 +231,6 @@ test("no se filtran token ni PII en logs ni capturas", async () => {
   const dump = JSON.stringify(f.saves);
   assert.ok(!dump.includes(TOKEN));
   for (const k of ["address", "dateOfBirth", "senderAccount"]) assert.ok(!dump.includes(k), k);
-  assert.ok(f.redacted.includes("Oliver Wilson"));
   const names = new Set(f.saves.map((s) => s.name));
   for (const n of ["profiles", "balances", "statement-eur", "statement-clp", "statement-usd"]) {
     assert.ok(names.has(n), n);
@@ -286,7 +285,7 @@ test("--mode api sin token y con TTY lo pide oculto", async () => {
   });
   const c = makeCtx();
   await p.login(c.ctx, { mode: "api" });
-  assert.ok(c.redacted.includes(TOKEN));
+  assert.ok(c.secrets.includes(TOKEN));
 });
 
 test("--mode inválido es config", async () => {

@@ -99,7 +99,7 @@ test("parseTransactionsPage", () => {
 });
 
 test("normalizeMovements", () => {
-  const { movements, invalid, pii } = normalizeMovements(rows("transactions-p1.json"), "EUR");
+  const { movements, invalid } = normalizeMovements(rows("transactions-p1.json"), "EUR");
   assert.equal(invalid, 0);
   assert.equal(movements.length, 5);
   const [out, inn, shop, fee, refund] = movements;
@@ -113,8 +113,6 @@ test("normalizeMovements", () => {
   assert.equal(refund.direction, "in");
   assert.equal(refund.amountMinor, BigInt(6000));
   assert.ok(movements.every((m) => m.status === "posted"));
-  assert.ok(pii.includes("JUAN EJEMPLO"));
-  assert.ok(!pii.some((n) => n.includes("WISE")));
 });
 
 test("normalizeMovements: id de respaldo estable y por índice; dedup entre páginas", () => {

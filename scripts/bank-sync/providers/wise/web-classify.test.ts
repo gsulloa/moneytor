@@ -4,7 +4,6 @@ import { test } from "node:test";
 import { planSync } from "../../core/engine.ts";
 import type { LinkedAccount } from "../../core/engine.ts";
 import type { DateRange, ExternalAccount } from "../../core/provider.ts";
-import { createRedactor } from "../../core/sanitize.ts";
 import { hasTransferHint } from "../../core/text.ts";
 import { normalizeActivities } from "./web-classify.ts";
 import type { WebItem } from "./web-classify.ts";
@@ -257,7 +256,6 @@ test("puente a un tercero (ownedByCustomer false): no se importa ni se ofrece", 
   assert.equal(r.recipients.length, 0);
   assert.ok(!r.items.some((i) => i.movement.externalId.startsWith("TRANSFER:7000001")));
   assert.ok(r.warnings.some((w) => w.includes("terceros")));
-  assert.ok(r.pii.includes("Titular Ficticio"));
   assert.ok(!r.warnings.some((w) => w.includes("Titular")));
 });
 
@@ -452,32 +450,6 @@ test("de punta a punta con el motor: puente y carga al jar", () => {
   const motive = "monto exacto entre monedas (informado por Wise)";
   assert.equal(reasons.split(motive).length - 1, 2, reasons);
   assert.ok(!reasons.includes("tasa"), reasons);
-});
-
-test("sanitización de logs: sin nombre, IBAN ni email", () => {
-  const combined = normalizeActivities([...acts, paidWithBalance], {
-    range: R,
-    accounts,
-    details: new Map([
-      ["7000001", bridge()],
-      ["7000009", balanceBundle()],
-    ]),
-  });
-  const r = createRedactor();
-  r.addPii(...combined.pii);
-  const texts = [
-    ...combined.items.map((i) => i.movement.description),
-    ...combined.warnings,
-    ...combined.recipients.map((x) => x.name),
-  ];
-  for (const t of texts) {
-    const out = r.text(t);
-    for (const bad of ["Titular Ficticio", "Titular", "Ficticio", "ES91", "BSCHESMMXXX", "titular@example.invalid"]) {
-      assert.ok(!out.includes(bad), `${bad} en «${out}»`);
-    }
-  }
-  assert.ok(combined.pii.includes("Titular Ficticio"));
-  assert.ok(!combined.warnings.join(" ").includes("Titular"));
 });
 
 // --- BS-11 (#54) ---

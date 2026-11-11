@@ -7,7 +7,7 @@ import type { Diagnostics } from "./diagnostics.ts";
 import { BankSyncError } from "./errors.ts";
 import type { BankSyncEvent } from "./events.ts";
 import type { Capture, DateRange, Logger, ProviderContext, ProviderId } from "./provider.ts";
-import type { Redactor } from "./sanitize.ts";
+import type { SecretScrubber } from "./secrets.ts";
 
 function safeMtime(path: string): Date | null {
   try {
@@ -32,7 +32,7 @@ export function createProviderContext(opts: {
   log: Logger;
   capture: Capture;
   diagnostics?: Diagnostics;
-  redactor: Redactor;
+  scrubber: SecretScrubber;
   emit?: (e: BankSyncEvent) => void;
 }): {
   ctx: ProviderContext;
@@ -61,7 +61,7 @@ export function createProviderContext(opts: {
     diagnostics: opts.diagnostics,
     log: opts.log,
     capture: opts.capture,
-    redact: (...values) => opts.redactor.addPii(...values),
+    secret: (...values) => opts.scrubber.addSecret(...values),
     async browser() {
       if (!handle) {
         if (opts.connect !== null) {

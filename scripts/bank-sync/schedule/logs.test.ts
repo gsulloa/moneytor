@@ -30,7 +30,7 @@ test("rotateLogs borra viejos y trunca los de launchd", () => {
   assert.equal(statSync(join(dir, "launchd.err.log")).size, 0);
 });
 
-test("openRunLog redacta y usa modo 0600", () => {
+test("openRunLog oculta secretos y usa modo 0600", () => {
   const dir = join(tmpDir(), "logs");
   const log = openRunLog(dir, "2026-11-10", (s) => s.replaceAll("s3cr3t", "****"), () => "10:00:00");
   log.line("bancochile", "clave s3cr3t");

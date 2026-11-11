@@ -3,7 +3,7 @@ import { acquireLock, readLock, releaseLock } from "../core/lock.ts";
 import type { BankSyncErrorCode } from "../core/errors.ts";
 import { parseEventLine } from "../core/events.ts";
 import type { RunSummary } from "../core/events.ts";
-import { createRedactor } from "../core/sanitize.ts";
+import { createSecretScrubber } from "../core/secrets.ts";
 import { todayInTimeZone } from "../../../src/lib/periods.ts";
 import { modeFor } from "./config.ts";
 import type { ScheduleConfig } from "./config.ts";
@@ -55,12 +55,11 @@ export async function runScheduled(
   const today = todayInTimeZone("America/Santiago", startedAt);
   rotateLogs(paths.logsDir, today, config.keepDays);
 
-  const redactor = createRedactor();
-  redactor.allow(config.email);
-  const log = openRunLog(paths.logsDir, today, (s) => redactor.text(s), deps.clock);
+  const scrubber = createSecretScrubber();
+  const log = openRunLog(paths.logsDir, today, (s) => scrubber.text(s), deps.clock);
   const say = (scope: string, text: string) => {
     log.line(scope, text);
-    deps.echo?.(redactor.text(`[${scope}] ${text}`));
+    deps.echo?.(scrubber.text(`[${scope}] ${text}`));
   };
 
   say("agenda", `Inicio (${trigger}); proveedores: ${config.providers.join(", ")}`);
@@ -140,8 +139,7 @@ export async function runScheduled(
         failed = true;
         continue;
       }
-      redactor.addSecret(...creds.secrets);
-      redactor.addPii(...creds.pii);
+      scrubber.addSecret(...creds.secrets);
 
       const env: NodeJS.ProcessEnv = { ...deps.env };
       for (const k of Object.keys(env)) if (CREDENTIAL_ENV_RE.test(k)) delete env[k];

@@ -9,7 +9,8 @@ import { formatEvent } from "./core/events.ts";
 import type { BankSyncEvent } from "./core/events.ts";
 import { acquireLock, lockPath, readLock, releaseLock } from "./core/lock.ts";
 import { PENDING_UNIT, PROVIDERS } from "./core/registry.ts";
-import { createRedactor } from "./core/sanitize.ts";
+import { createSecretScrubber } from "./core/secrets.ts";
+import type { SecretScrubber } from "./core/secrets.ts";
 import { runSync } from "./core/run.ts";
 import type { BankProvider, ProviderId } from "./core/provider.ts";
 import { isSchedulableProvider, SCHEDULE_LABELS } from "./schedule/constants.ts";
@@ -31,7 +32,7 @@ function hhmm(iso: string): string {
   return `${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-async function main(argv: string[], redactor: ReturnType<typeof createRedactor>): Promise<number> {
+async function main(argv: string[], scrubber: SecretScrubber): Promise<number> {
   const cwd = process.cwd();
   if (!existsSync(join(cwd, "scripts/bank-sync/cli.ts"))) {
     process.stderr.write("Error: ejecuta `pnpm bank-sync` desde la raíz del repo.\n");
@@ -77,7 +78,6 @@ async function main(argv: string[], redactor: ReturnType<typeof createRedactor>)
 
   providerIdForEvents = parsed.providerId;
   jsonEvents = parsed.common.jsonEvents;
-  redactor.allow(parsed.common.email);
   const common = {
     ...parsed.common,
     capture: parsed.common.capture ? resolveCaptureDir(parsed.common.capture, cwd) : null,
@@ -117,7 +117,7 @@ async function main(argv: string[], redactor: ReturnType<typeof createRedactor>)
         today,
       },
       provider,
-      { redactor, emit: jsonEvents ? emitEvent : undefined },
+      { scrubber, emit: jsonEvents ? emitEvent : undefined },
     );
   } finally {
     if (!isWrapperChild) releaseLock(path, token);
@@ -145,8 +145,8 @@ async function main(argv: string[], redactor: ReturnType<typeof createRedactor>)
   return 0;
 }
 
-const redactor = createRedactor();
-main(process.argv.slice(2), redactor)
+const scrubber = createSecretScrubber();
+main(process.argv.slice(2), scrubber)
   .then((code) => {
     process.exitCode = code;
   })
@@ -166,12 +166,12 @@ main(process.argv.slice(2), redactor)
       process.exitCode = exitCodeFor(e);
       emitError(e);
       if (debug && e instanceof Error && !(e instanceof BankSyncError) && e.stack) {
-        process.stderr.write(`${redactor.text(e.stack)}\n`);
+        process.stderr.write(`${scrubber.text(e.stack)}\n`);
       }
       return;
     }
     if (e instanceof BankSyncError) {
-      const msg = redactor.text(e.message);
+      const msg = scrubber.text(e.message);
       if (e.code === "usage") {
         process.stderr.write(`Error: ${msg}\nUsa --help para ver las opciones.\n`);
       } else {
@@ -181,9 +181,9 @@ main(process.argv.slice(2), redactor)
       emitError(e);
       return;
     }
-    const msg = redactor.text(e instanceof Error ? e.message : String(e));
+    const msg = scrubber.text(e instanceof Error ? e.message : String(e));
     process.stderr.write(`Error inesperado: ${msg}\n`);
-    if (debug && e instanceof Error && e.stack) process.stderr.write(`${redactor.text(e.stack)}\n`);
+    if (debug && e instanceof Error && e.stack) process.stderr.write(`${scrubber.text(e.stack)}\n`);
     process.exitCode = exitCodeFor(e);
     emitError(e);
   });

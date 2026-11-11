@@ -4,10 +4,18 @@ import { z } from "zod";
 import { APP_TIME_ZONE, addDays, rangeDays } from "../../../../src/lib/periods.ts";
 import { BankSyncError } from "../../core/errors.ts";
 import type { DateRange, ExternalAccount } from "../../core/provider.ts";
-import { IBAN_RE, maskTail } from "../../core/sanitize.ts";
 import { normalizeDescription } from "../../core/text.ts";
 import { accountRef, decimalToMinor, minorToDecimal, wiseDate } from "./parse.ts";
 import { holderNameMatches } from "./web-details.ts";
+
+const IBAN_RE = /\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?\b/g;
+
+/** "****" + últimos `keep` caracteres alfanuméricos; si hay ≤ keep → "****". */
+function maskTail(value: string, keep = 4): string {
+  const alnum = value.replace(/[^a-zA-Z0-9]/g, "");
+  if (alnum.length <= keep) return "****";
+  return `****${alnum.slice(-keep)}`;
+}
 
 export const WISE_WEB_ORIGIN = "https://wise.com";
 export const ACTIVITY_PAGE_SIZE = 50;

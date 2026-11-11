@@ -4,7 +4,7 @@
 //   1. Crear `providers/<id>/index.ts` que exporte `create<X>Provider(): BankProvider`
 //      (una instancia nueva por corrida; puede guardar estado de sesión en su closure).
 //   2. Poner los normalizadores puros en `providers/<id>/parse.ts`, con tests y fixtures
-//      sanitizadas en `providers/<id>/fixtures/`.
+//      con valores inventados en `providers/<id>/fixtures/`.
 //   3. Reemplazar el `null` de su entrada en `core/registry.ts`.
 // Reglas: máximo 1 intento de login por corrida. Sin bypass de 2FA ni captcha.
 import type { BrowserContext, Page } from "playwright";
@@ -25,7 +25,7 @@ export type ProviderParamSpec = {
   name: string; // clave en Credentials, p. ej. "rut"
   flag: string; // "--rut" (sin short flags)
   env?: string; // "FALABELLA_RUT"
-  secret: boolean; // se enmascara siempre; prompt oculto; advertencia si llega por argumento
+  secret: boolean; // se oculta siempre en la salida; prompt oculto; advertencia si llega por argumento
   required: boolean;
   prompt?: string; // si falta y es obligatorio, se pregunta (oculto si secret) cuando hay TTY
   description: string; // para --help
@@ -53,12 +53,12 @@ export type ProviderContext = {
   readonly restoredSession?: boolean;
   readonly log: Logger;
   readonly capture: Capture;
-  /** Diagnóstico sanitizado siempre activo para fallos previos al login (.bank-sync/diagnostics/). */
+  /** Diagnóstico siempre activo para fallos previos al login (.bank-sync/diagnostics/). */
   readonly diagnostics?: Diagnostics;
   /** mtime del archivo de sesión restaurado (no se lee su contenido); null/undefined si no hay. */
   readonly restoredSessionSavedAt?: Date | null;
-  /** Registra PII (nombre del titular, RUT, números de cuenta) para enmascararla en logs y capturas. */
-  redact(...values: string[]): void;
+  /** Registra secretos obtenidos durante la corrida (tokens, firmas) para que nunca aparezcan en logs, capturas ni diagnósticos. Los params `secret` se registran solos. */
+  secret(...values: string[]): void;
   /** Navegador Playwright perezoso, una instancia por corrida. El core lo cierra (y guarda la sesión con --save-session). */
   browser(): Promise<BrowserSession>;
   /** Pausa aleatoria entre minMs y maxMs (por defecto 800–2000 ms). */

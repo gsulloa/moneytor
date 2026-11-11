@@ -44,7 +44,6 @@ export type SanAccount = {
   ref: string;
   alias: string;
   currency: string;
-  nationalId: string | null;
 };
 
 export function parseGp(json: unknown): { accounts: SanAccount[]; creditCount: number } | null {
@@ -69,7 +68,6 @@ export function parseGp(json: unknown): { accounts: SanAccount[]; creditCount: n
       ref: accountRef(iban),
       alias: str(access?.alias) ?? "Cuenta",
       currency,
-      nationalId: str(acc.accountId) ?? str(ident?.nationalIdentification),
     });
   }
   const creditCount =
@@ -145,9 +143,8 @@ export function counterpartyOf(description: string): string | null {
 export function normalizeMovements(
   rows: SanRow[],
   currency: string,
-): { movements: ExternalMovement[]; invalid: number; pii: string[] } {
+): { movements: ExternalMovement[]; invalid: number } {
   const movements: ExternalMovement[] = [];
-  const pii: string[] = [];
   const seenIds = new Set<string>();
   const dupIdx = new Map<string, number>();
   let invalid = 0;
@@ -181,13 +178,10 @@ export function normalizeMovements(
       raw: row,
     };
     const name = counterpartyOf(description);
-    if (name) {
-      movement.counterparty = { name };
-      if (!/\bWISE\b/.test(name)) pii.push(name);
-    }
+    if (name) movement.counterparty = { name };
     movements.push(movement);
   }
-  return { movements, invalid, pii };
+  return { movements, invalid };
 }
 
 export function filterRange(ms: ExternalMovement[], range: DateRange): ExternalMovement[] {

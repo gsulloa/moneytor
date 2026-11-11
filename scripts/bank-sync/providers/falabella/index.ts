@@ -14,7 +14,6 @@ import {
   detectCmrGap,
   dedupeMovements,
   filterRange,
-  holderNamesFromGlosas,
   normalizeCcRows,
   normalizeCmrRows,
   normalizeRut,
@@ -80,7 +79,6 @@ export function createFalabellaProvider(deps: FalabellaProviderDeps = {}): BankP
       }
       loginAttempted = true;
       const rut = normalizeRut(creds.rut ?? "");
-      ctx.redact(creds.rut ?? "", rut.formatted, rut.compact);
       const s = (deps.site ?? createPlaywrightSite)(ctx);
       await s.login({
         rut: FALABELLA.rutTypingFormat === "dash" ? rut.formatted : rut.compact,
@@ -94,8 +92,6 @@ export function createFalabellaProvider(deps: FalabellaProviderDeps = {}): BankP
       const s = ready();
       const texts = await s.productLinkTexts();
       const links = parseProductLinks(texts);
-      // Primero se registra la PII (número de cuenta) y recién después se captura.
-      ctx.redact(...links.flatMap((l) => l.sensitive));
       await ctx.capture.save("productos", texts);
       if (links.length === 0) {
         throw new BankSyncError(
@@ -134,9 +130,6 @@ export function createFalabellaProvider(deps: FalabellaProviderDeps = {}): BankP
         for (const sel of selections) {
           periods.push({ label: sel.label, rows: await s.ccRows(sel.option) });
         }
-        ctx.redact(
-          ...holderNamesFromGlosas(periods.flatMap((p) => p.rows.map((r) => r[1]?.text ?? ""))),
-        );
         if (ctx.capture.enabled) {
           for (const p of periods) {
             await ctx.capture.save(`cc-${last4}-${p.label.replace(/[/\s]+/g, "-")}`, p.rows);
@@ -172,12 +165,6 @@ export function createFalabellaProvider(deps: FalabellaProviderDeps = {}): BankP
           ctx.log.warn(msg);
           if (!warned.includes(msg)) warned.push(msg);
         }
-        const allRows = [
-          ...ultimos.pending,
-          ...ultimos.posted,
-          ...facturados.flatMap((f) => f.rows),
-        ];
-        ctx.redact(...holderNamesFromGlosas(allRows.map((r) => r.description)));
         if (ctx.capture.enabled) {
           await ctx.capture.save(`cmr-${last4}-ultimos`, ultimos);
           for (const f of facturados) {

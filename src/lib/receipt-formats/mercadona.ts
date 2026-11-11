@@ -60,8 +60,8 @@ function weightGrams(int: string, dec3: string): number {
   return Number(int) * 1000 + Number(dec3);
 }
 
-function redactRowText(text: string): string {
-  return text.replace(/\d{6,}/g, "******").slice(0, 60);
+function rowSnippet(text: string): string {
+  return text.slice(0, 60);
 }
 
 function fail(errors: string[]): ReceiptParseResult {
@@ -121,7 +121,7 @@ function parseProducts(
 
     if (NEGATIVE_AMOUNT_RE.test(text)) {
       errors.push(
-        `Fila ${n} de productos: descuentos o devoluciones aún no soportados («${redactRowText(text)}»).`,
+        `Fila ${n} de productos: descuentos o devoluciones aún no soportados («${rowSnippet(text)}»).`,
       );
       continue;
     }
@@ -130,7 +130,7 @@ function parseProducts(
     if (w) {
       const prev = drafts[drafts.length - 1];
       if (!prev || prev.rowIndex !== i - 1 || prev.weightG !== null) {
-        errors.push(`Fila ${n} de productos no reconocida («${redactRowText(text)}»).`);
+        errors.push(`Fila ${n} de productos no reconocida («${rowSnippet(text)}»).`);
         continue;
       }
       if (prev.quantity !== 1) {
@@ -216,7 +216,7 @@ function parseProducts(
     }
 
     if (qty === null || desc === null) {
-      errors.push(`Fila ${n} de productos no reconocida («${redactRowText(text)}»).`);
+      errors.push(`Fila ${n} de productos no reconocida («${rowSnippet(text)}»).`);
       continue;
     }
 

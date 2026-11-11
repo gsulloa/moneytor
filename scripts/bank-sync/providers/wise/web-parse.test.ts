@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { BankSyncError } from "../../core/errors.ts";
 import type { DateRange } from "../../core/provider.ts";
-import { createRedactor } from "../../core/sanitize.ts";
 import {
   activityDirection,
   activitySummary,
@@ -286,7 +285,7 @@ test("sanitización de capturas: sin nombres, IBAN, BIC ni email", () => {
     detail: fx("detail-bridge.json"),
   };
   const scrubbed = scrubWebCapture(data, { keepNames: ["EUR Bote"] });
-  const out = JSON.stringify(createRedactor().json(scrubbed));
+  const out = JSON.stringify(scrubbed);
   for (const bad of [
     "Titular Ficticio",
     "Titular",
@@ -299,12 +298,9 @@ test("sanitización de capturas: sin nombres, IBAN, BIC ni email", () => {
   ]) {
     assert.ok(!out.includes(bad), bad);
   }
-  // El redactor puede enmascarar aún más (p. ej. "****"); el scrub ya deja solo los últimos 4.
-  const before = JSON.stringify(scrubbed);
   for (const good of ["EUR Bote", "[contraparte]", "****4242"]) {
-    assert.ok(before.includes(good), good);
+    assert.ok(out.includes(good), good);
   }
-  assert.ok(out.includes("EUR Bote") && out.includes("[contraparte]"));
 });
 
 test("parseWiseMode", () => {

@@ -1,14 +1,14 @@
 // Resolución de parámetros del proveedor: flag → variable de entorno → prompt.
 import { BankSyncError } from "./errors.ts";
 import type { Credentials, Logger, ProviderParamSpec } from "./provider.ts";
-import type { Redactor } from "./sanitize.ts";
+import type { SecretScrubber } from "./secrets.ts";
 
 export async function resolveParams(
   specs: readonly ProviderParamSpec[],
   values: Record<string, string | undefined>,
   deps: {
     env: NodeJS.ProcessEnv;
-    redactor: Redactor;
+    scrubber: SecretScrubber;
     log: Logger;
     promptHidden: (q: string) => Promise<string>;
     promptText: (q: string) => Promise<string>;
@@ -34,7 +34,7 @@ export async function resolveParams(
       );
     }
     if (value !== undefined && spec.secret) {
-      deps.redactor.addSecret(value);
+      deps.scrubber.addSecret(value);
       if (fromFlag) {
         deps.log.warn(
           `Pasaste ${spec.flag} como argumento: queda en el historial del shell. Usa ${spec.env ?? "una variable de entorno"} o deja que el script lo pida.`,
