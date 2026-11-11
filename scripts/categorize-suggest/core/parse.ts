@@ -1,8 +1,18 @@
 // Valida y traduce la respuesta de Codex a ids reales. Puro.
-import { codexOutputSchema } from "./prompt.ts";
+import { REASON_PROMPT_MAX, codexOutputSchema } from "./prompt.ts";
 import type { RefMaps } from "./prompt.ts";
 
 export const REASON_DB_MAX = 160;
+
+/** Motivo de Codex: texto plano de una línea, sin caracteres de control, máx. 120. */
+export function sanitizeReason(reason: string): string {
+  return reason
+    .replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, REASON_PROMPT_MAX)
+    .trim();
+}
 
 export type ParsedSuggestion = {
   transactionId: string;
@@ -53,7 +63,7 @@ export function parseCodexOutput(raw: string, refs: RefMaps): ParseResult {
       transactionId: item.id,
       categoryId,
       confidence: s.confidence,
-      reason: s.reason.trim().slice(0, REASON_DB_MAX),
+      reason: sanitizeReason(s.reason),
       ownTransfer: s.ownTransfer,
     });
   }

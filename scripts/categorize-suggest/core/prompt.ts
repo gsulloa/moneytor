@@ -10,7 +10,6 @@ import type {
   HistoryRow,
 } from "../../../src/lib/sync-engine/categorize.ts";
 import { merchantKey } from "../../../src/lib/sync-engine/text.ts";
-import { ownerNameVariants, sanitizeNoteForPrompt } from "./sanitize.ts";
 
 // occurredAt es solo para la tabla local; NUNCA se copia al payload.
 export type SuggestItem = { id: string; type: EntryKind; note: string; occurredAt: string };
@@ -103,8 +102,6 @@ export type BuildPromptInput = {
   items: SuggestItem[];
   categories: CategoryRef[];
   history: HistoryRow[];
-  ownerName: string | null;
-  mask?: (s: string) => string;
 };
 
 const INSTRUCTIONS = [
@@ -112,10 +109,9 @@ const INSTRUCTIONS = [
   "Para cada ítem de `items`, devuelve una sugerencia con su `ref`.",
   "`categoryRef` debe ser el `ref` de una categoría de `categories` con el mismo `kind` que el ítem, o `null` si no hay base suficiente. Prefiere `null` antes que inventar.",
   "Usa `examples` como referencia de cómo el usuario categorizó glosas parecidas.",
-  "Si la glosa parece un traspaso entre cuentas propias (por ejemplo `TRASPASO A [titular]`, el pago de una tarjeta propia o un envío puente de Wise), usa `ownTransfer: true` y `categoryRef: null`.",
+  "Si la glosa parece un traspaso entre cuentas propias (por ejemplo `TRASPASO A` seguido del nombre del titular, el pago de una tarjeta propia o un envío puente de Wise), usa `ownTransfer: true` y `categoryRef: null`.",
   "`confidence`: `high` solo si la glosa coincide claramente con un ejemplo o con un comercio inequívoco; `medium` si es probable; `low` si es una suposición.",
   `\`reason\`: motivo breve en español, máximo ${REASON_PROMPT_MAX} caracteres.`,
-  "`[titular]` es el dueño de las cuentas; `[persona]` es un tercero. Nunca intentes reconstruir datos enmascarados.",
 ];
 
 export function buildPrompt(input: BuildPromptInput): {
@@ -123,10 +119,6 @@ export function buildPrompt(input: BuildPromptInput): {
   payload: PromptPayload;
   refs: RefMaps;
 } {
-  const variants = ownerNameVariants(input.ownerName);
-  const mask = input.mask ?? ((s: string) => s);
-  const clean = (s: string) => mask(sanitizeNoteForPrompt(s, variants));
-
   const active = input.categories
     .filter((c) => !c.archived && !isUncategorized(c.name))
     .sort((a, b) =>
@@ -146,14 +138,14 @@ export function buildPrompt(input: BuildPromptInput): {
   for (const ex of selectExamples(input.history, input.categories)) {
     const category = refOfCategory.get(ex.categoryId);
     if (!category) continue;
-    examples.push({ note: clean(ex.note), kind: ex.kind, category });
+    examples.push({ note: ex.note, kind: ex.kind, category });
   }
 
   const items: PromptPayload["items"] = [];
   input.items.slice(0, MAX_ITEMS).forEach((it, i) => {
     const ref = `t${i + 1}`;
     refs.items.set(ref, { id: it.id, type: it.type });
-    items.push({ ref, kind: it.type, note: clean(it.note) });
+    items.push({ ref, kind: it.type, note: it.note });
   });
 
   const payload: PromptPayload = { categories, examples, items };

@@ -14,7 +14,7 @@ const items: SuggestItem[] = [
   { id: "bbbbbbbb-0000-4000-8000-000000000002", type: "expense", note: "METRO", occurredAt: "2026-01-02" },
   { id: "bbbbbbbb-0000-4000-8000-000000000003", type: "expense", note: "BUS", occurredAt: "2026-01-03" },
 ];
-const input = { items, categories: cats, history: [], ownerName: null };
+const input = { items, categories: cats, history: [] };
 
 function counting(fn: CodexRunner) {
   const state = { calls: 0, prompts: [] as string[] };

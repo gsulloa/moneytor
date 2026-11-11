@@ -45,15 +45,6 @@ export async function listPendingForSuggestion(
   return out;
 }
 
-/** Nombre del titular: solo para sanear glosas; nunca se imprime ni se envía. */
-export async function findUserDisplayName(db: ScriptDb, userId: string): Promise<string | null> {
-  const rows = await db.execute<{ name: string | null }>(
-    sql`select name from neon_auth."user" where id = ${userId}::uuid limit 1`,
-  );
-  const name = rows[0]?.name;
-  return typeof name === "string" && name.trim() !== "" ? name : null;
-}
-
 export function writeSuggestionsSql(userId: string, rows: ParsedSuggestion[]): SQL {
   const payload = JSON.stringify(
     rows.map((r) => ({

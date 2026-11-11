@@ -69,7 +69,6 @@ test("payload: claves exactas y sin montos ni fechas", () => {
     items,
     categories: cats,
     history: [h("UBER TRIP 1", U1, 3)],
-    ownerName: "Juana Pérez Soto",
   });
   assert.deepEqual(Object.keys(payload).sort(), ["categories", "examples", "items"]);
   for (const i of payload.items) assert.deepEqual(Object.keys(i).sort(), ["kind", "note", "ref"]);
@@ -81,31 +80,19 @@ test("payload: claves exactas y sin montos ni fechas", () => {
   assert.ok(!JSON.stringify(payload).includes("occurredAt"));
 });
 
-test("sin PII ni titular en glosas de ítems y ejemplos", () => {
-  const { prompt } = buildPrompt({
+test("las glosas llegan tal cual, sin enmascarar", () => {
+  const { payload, prompt } = buildPrompt({
     items: [
-      { id: "x", type: "expense", note: "PAGO 11.111.111-1 123456789012 TRASPASO A JUANA PEREZ SOTO", occurredAt: "2026-01-01" },
-      { id: "y", type: "expense", note: "TARJETA 4111 1111 1111 1111 ana@example.com", occurredAt: "2026-01-01" },
+      { id: "x", type: "expense", note: "PAGO DE NETFLIX", occurredAt: "2026-01-01" },
+      { id: "y", type: "expense", note: "TRASPASO A JUANA PEREZ SOTO 11.111.111-1", occurredAt: "2026-01-01" },
     ],
     categories: cats,
-    history: [h("TRASPASO A JUANA PÉREZ SOTO 11.111.111-1", U1, 4), h("CARGO ana@example.com", U2, 2)],
-    ownerName: "Juana Pérez Soto",
+    history: [h("CARGO ana@example.com", U2, 2)],
   });
-  const lower = prompt.toLowerCase();
-  for (const bad of [
-    "11.111.111-1",
-    "111111111",
-    "123456789012",
-    "4111 1111 1111 1111",
-    "ana@example.com",
-    "juana",
-    "perez",
-    "pérez",
-    "soto",
-  ]) {
-    assert.ok(!lower.includes(bad.toLowerCase()), `no debe contener ${bad}`);
-  }
-  assert.ok(prompt.includes("[titular]"));
+  assert.equal(payload.items[0].note, "PAGO DE NETFLIX");
+  assert.equal(payload.items[1].note, "TRASPASO A JUANA PEREZ SOTO 11.111.111-1");
+  assert.equal(payload.examples[0].note, "CARGO ana@example.com");
+  assert.ok(prompt.includes("PAGO DE NETFLIX"));
 });
 
 test("sin UUIDs, refs correctos y categorías excluidas", () => {
@@ -113,10 +100,8 @@ test("sin UUIDs, refs correctos y categorías excluidas", () => {
     items,
     categories: cats,
     history: [],
-    ownerName: "Juana Pérez Soto",
   });
   assert.ok(!/[0-9a-f]{8}-[0-9a-f]{4}-/i.test(prompt));
-  assert.ok(prompt.includes("[titular]"));
   assert.ok(prompt.includes("t1"));
   assert.ok(prompt.includes("c1"));
   assert.equal(refs.items.get("t1")?.id, items[0].id);
@@ -124,17 +109,6 @@ test("sin UUIDs, refs correctos y categorías excluidas", () => {
   assert.ok(!names.includes("Antigua"));
   assert.ok(!names.includes("Por categorizar"));
   assert.equal(refs.categories.size, 3);
-});
-
-test("mask se aplica tras el saneamiento", () => {
-  const { payload } = buildPrompt({
-    items: [{ id: "x", type: "expense", note: "TIENDA SECRETA", occurredAt: "2026-01-01" }],
-    categories: cats,
-    history: [],
-    ownerName: null,
-    mask: (s) => s.replace("SECRETA", "***"),
-  });
-  assert.equal(payload.items[0].note, "TIENDA ***");
 });
 
 test("codexJsonSchema: estricto y sin $schema", () => {

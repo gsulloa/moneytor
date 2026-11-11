@@ -188,7 +188,7 @@ Solo estas tres listas, nada más (datos inventados):
 {
   "categories": [{ "ref": "c1", "name": "Transporte", "kind": "expense" }],
   "examples": [{ "note": "UBER TRIP", "kind": "expense", "category": "c1" }],
-  "items": [{ "ref": "t1", "kind": "expense", "note": "UBER TRIP [titular]" }]
+  "items": [{ "ref": "t1", "kind": "expense", "note": "UBER TRIP 98765" }]
 }
 ```
 
@@ -196,7 +196,7 @@ Solo estas tres listas, nada más (datos inventados):
 - `examples`: hasta 150 glosas del historial.
 - `items`: hasta 200 pendientes.
 
-Toda glosa se sanea antes de enviarse: RUT, tarjetas, IBAN, números de ≥ 9 dígitos y emails enmascarados; el nombre del titular y sus variantes pasan a `[titular]`; los terceros tras «TRANSFERENCIA/TRASPASO… A/DE» pasan a `[persona]`.
+**Las glosas se envían completas, sin enmascarar**, por decisión del usuario (uso personal): pueden incluir nombres, RUT u otros datos que la glosa traiga. Los logs, avisos, errores y la tabla del dry-run siguen enmascarados por el redactor. El `reason` que devuelve Codex se sanea antes de guardarse (una línea, sin caracteres de control, máx. 120).
 
 **No se envía:** email, `userId`, UUIDs, `external_id`, `source`, nombres de cuenta, tipo de cuenta, saldos, montos, monedas ni fechas. Esto es más restrictivo que la propuesta original de #94 (que enviaba monto, moneda, fecha y tipo de cuenta).
 

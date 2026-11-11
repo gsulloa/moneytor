@@ -3,7 +3,7 @@ import type { ScriptDb } from "../../bank-sync/core/db.ts";
 import { listCategoryHistory, listUserCategories } from "../../bank-sync/core/repo.ts";
 import type { CodexRunner } from "./codex.ts";
 import { generateSuggestions } from "./generate.ts";
-import { findUserDisplayName, listPendingForSuggestion, writeSuggestions } from "./repo.ts";
+import { listPendingForSuggestion, writeSuggestions } from "./repo.ts";
 
 export type SuggestRow = {
   occurredAt: string;
@@ -34,18 +34,16 @@ export async function suggestPending(
     redo: boolean;
     commit: boolean;
     runner: CodexRunner;
-    mask?: (s: string) => string;
   },
 ): Promise<SuggestPendingResult> {
-  const [items, categories, history, ownerName] = await Promise.all([
+  const [items, categories, history] = await Promise.all([
     listPendingForSuggestion(db, userId, { limit: o.limit, redo: o.redo }),
     listUserCategories(db, userId),
     listCategoryHistory(db, userId),
-    findUserDisplayName(db, userId),
   ]);
   if (items.length === 0) return { status: "empty" };
   const r = await generateSuggestions(
-    { items, categories, history, ownerName, mask: o.mask },
+    { items, categories, history },
     o.runner,
   );
   if (!r.ok) return { status: "failed", error: r.error, pending: items.length };

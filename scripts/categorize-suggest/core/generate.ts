@@ -11,8 +11,6 @@ export type GenerateInput = {
   items: SuggestItem[];
   categories: CategoryRef[];
   history: HistoryRow[];
-  ownerName: string | null;
-  mask?: (s: string) => string;
 };
 export type GenerateResult =
   | { ok: true; suggestions: ParsedSuggestion[]; discarded: number; sent: number; refs: RefMaps }

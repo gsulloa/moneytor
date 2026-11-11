@@ -53,10 +53,14 @@ test("descartes por ref, kind, inexistente y ownTransfer con categoría", () => 
   assert.equal(r.discarded, 5);
 });
 
-test("reason se recorta a 160", () => {
-  const r = parseCodexOutput(raw([s({ reason: "x".repeat(300) })]), refs);
+test("reason se sanea: espacios, saltos, control y tope de 120", () => {
+  const dirty = "  Pago\n  de\tNetflix\u0000\u202e  ";
+  const r = parseCodexOutput(raw([s({ reason: dirty })]), refs);
   assert.ok(r.ok);
-  if (r.ok) assert.equal(r.suggestions[0].reason.length, 160);
+  if (r.ok) assert.equal(r.suggestions[0].reason, "Pago de Netflix");
+  const long = parseCodexOutput(raw([s({ reason: "x".repeat(300) })]), refs);
+  assert.ok(long.ok);
+  if (long.ok) assert.equal(long.suggestions[0].reason.length, 120);
 });
 
 test("categoryRef null se acepta; traspaso propio sin categoría también", () => {

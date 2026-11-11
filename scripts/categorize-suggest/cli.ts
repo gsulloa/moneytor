@@ -50,7 +50,6 @@ async function main(argv: string[], redactor: ReturnType<typeof createRedactor>)
       redo,
       commit,
       runner: createCodexRunner(process.env),
-      mask,
     });
     if (r.status === "empty") {
       writeOut(

@@ -59,7 +59,6 @@ function setup(over: Partial<PostSyncInput> = {}) {
   return { input, lines, runner, calls: () => calls };
 }
 
-const findOwnerName = async () => null;
 
 test("--no-suggest, MONEYTOR_SUGGEST=0 y sin respaldo: no se llama al runner", async () => {
   for (const over of [
@@ -68,7 +67,7 @@ test("--no-suggest, MONEYTOR_SUGGEST=0 y sin respaldo: no se llama al runner", a
     { plan: plan("historial") },
   ] as Partial<PostSyncInput>[]) {
     const s = setup(over);
-    await runPostSyncSuggestions(s.input, { runner: s.runner, findOwnerName });
+    await runPostSyncSuggestions(s.input, { runner: s.runner });
     assert.equal(s.calls(), 0);
   }
 });
@@ -78,7 +77,7 @@ test("dry-run con Codex no instalado: resuelve y avisa", async () => {
   const runner: CodexRunner = async () => {
     throw new CodexError("not_installed", "Codex CLI no está instalado.");
   };
-  await runPostSyncSuggestions(s.input, { runner, findOwnerName });
+  await runPostSyncSuggestions(s.input, { runner });
   assert.ok(s.lines[0].startsWith("AVISO: No se generaron propuestas"));
 });
 
@@ -98,7 +97,7 @@ test("commit con error inesperado: resuelve y no filtra el mensaje", async () =>
 
 test("dry-run feliz: imprime la tabla", async () => {
   const s = setup();
-  await runPostSyncSuggestions(s.input, { runner: s.runner, findOwnerName });
+  await runPostSyncSuggestions(s.input, { runner: s.runner });
   assert.equal(s.calls(), 1);
   assert.ok(s.lines[0].includes("Transporte"));
   assert.ok(s.lines[1].startsWith("Propuestas de categoría (ensayo"));

@@ -27,7 +27,6 @@ export type PostSyncInput = {
 export type PostSyncDeps = {
   runner: CodexRunner;
   suggestPending: typeof suggestPending;
-  findOwnerName: (db: ScriptDb, userId: string) => Promise<string | null>;
 };
 
 const WARN = "AVISO: No se generaron propuestas:";
@@ -53,23 +52,19 @@ export async function runPostSyncSuggestions(
         redo: false,
         commit: true,
         runner,
-        mask,
       });
       if (r.status === "failed") out(`${WARN} ${r.error}`);
       else if (r.status === "ok") out(renderSuggestionSummary(r, { committed: true }));
       return;
     }
-    const findOwnerName =
-      deps?.findOwnerName ?? (await import("./repo.ts")).findUserDisplayName;
     const items: SuggestItem[] = [];
     respaldo.forEach((c, index) => {
       if (c.note === null || c.note.trim() === "") return;
       items.push({ id: `plan-${index}`, type: c.type, note: c.note, occurredAt: c.occurredAt });
     });
     if (items.length === 0) return;
-    const ownerName = await findOwnerName(input.db, input.userId);
     const r = await generateSuggestions(
-      { items, categories: input.categories, history: input.history, ownerName, mask },
+      { items, categories: input.categories, history: input.history },
       runner,
     );
     if (!r.ok) {
