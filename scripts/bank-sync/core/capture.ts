@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Capture, Logger, ProviderId } from "./provider.ts";
 import type { Redactor } from "./sanitize.ts";
 
-function stamp(d: Date): string {
+export function stamp(d: Date): string {
   const p = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }

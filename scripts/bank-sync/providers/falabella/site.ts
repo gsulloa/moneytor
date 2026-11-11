@@ -3,6 +3,7 @@
 // Solo importa tipos de Playwright: el navegador se carga en `core/browser.ts`.
 import type { Frame, Page } from "playwright";
 import { z } from "zod";
+import { describeAge, safeUrlPath } from "../../core/diagnostics.ts";
 import { BankSyncError } from "../../core/errors.ts";
 import { gotoWithRetry } from "../../core/nav.ts";
 import { readUntilStable } from "../../core/stable.ts";
@@ -16,18 +17,18 @@ import {
   CMR_HTML,
   CMR_SELECTS,
   CMR_TABLES,
+  PAGE_SUMMARY,
   PRODUCT_LINK_TEXTS,
 } from "./dom-scripts.ts";
 import {
   assertSafeToClick,
+  classifyHomePage,
   classifyLoginText,
-  isAntibotBlock,
-  isMaintenanceText,
   parseDmy,
   parseProductLinks,
   productFromText,
 } from "./parse.ts";
-import type { CcRowRaw, CmrTableRaw, SelectOption } from "./parse.ts";
+import type { CcRowRaw, CmrTableRaw, HomeVerdict, PageSummary, SelectOption } from "./parse.ts";
 import { createOverlayPage, dismissOverlaysWith } from "./overlay.ts";
 import { FALABELLA } from "./selectors.ts";
 
@@ -55,24 +56,79 @@ const cmrSelectsSchema = z
   .array(z.object({ index: z.number(), options: z.array(z.string()), selected: z.string() }))
   .nullable();
 const stringsSchema = z.array(z.string());
+const pageSummarySchema = z.object({
+  title: z.string(),
+  headings: z.array(z.string()),
+  text: z.string(),
+});
 
-export function antibotError(headful: boolean): BankSyncError {
+const diagSuffix = (p: string | null): string => (p ? ` Diagnóstico sanitizado en ${p}.` : "");
+
+export function antibotError(headful: boolean, diagnosticPath: string | null = null): BankSyncError {
   return new BankSyncError(
     "antibot",
-    headful
+    (headful
       ? "Banco Falabella bloqueó el acceso automatizado (página de error 403) incluso con ventana. Reintenta más tarde."
-      : "Banco Falabella bloqueó el navegador sin ventana; corre con --headful (la agenda ya lo usa por defecto).",
+      : "Banco Falabella bloqueó el navegador sin ventana; corre con --headful (la agenda ya lo usa por defecto).") +
+      diagSuffix(diagnosticPath),
   );
+}
+
+export function homeErrorFor(
+  verdict: Exclude<HomeVerdict, "ok">,
+  o: { status: number | null; headful: boolean; diagnosticPath: string | null },
+): BankSyncError {
+  const diag = diagSuffix(o.diagnosticPath);
+  if (verdict === "antibot") {
+    if (o.status === 403) return antibotError(o.headful, o.diagnosticPath);
+    return new BankSyncError(
+      "antibot",
+      `Banco Falabella mostró una página de bloqueo o de error del sitio${o.status === 429 ? " (HTTP 429)" : ""} (posible anti-bot) en vez del home. No se envió tu clave; se reintentará en la próxima corrida.${diag}`,
+    );
+  }
+  if (verdict === "maintenance") {
+    if (o.status !== null && o.status >= 500) {
+      return new BankSyncError(
+        "maintenance",
+        `Banco Falabella respondió HTTP ${o.status} (sitio caído o en mantención). No se envió tu clave. Intenta más tarde.${diag}`,
+      );
+    }
+    return new BankSyncError(
+      "maintenance",
+      `Banco Falabella está en mantención (aviso en la página principal). No se envió tu clave. Intenta más tarde.${diag}`,
+    );
+  }
+  return new BankSyncError(
+    "antibot",
+    `Banco Falabella entregó una página incompleta, sin el botón «Mi Cuenta» y sin aviso de mantención (página degradada o posible bloqueo temporal). No se envió tu clave; se reintentará en la próxima corrida.${diag}`,
+  );
+}
+
+/** Espera de verdad a que el locator sea visible. `isVisible({ timeout })` ignora el timeout en Playwright. */
+export async function visibleWithin(
+  loc: { waitFor(o: { state: "visible"; timeout: number }): Promise<unknown> },
+  timeoutMs: number,
+): Promise<boolean> {
+  try {
+    await loc.waitFor({ state: "visible", timeout: timeoutMs });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 const BLOCK_TEXTS = /¡Oops, tuvimos un problema|No pudimos conectarnos/i;
 
-export function loginFormMissingError(blockTextSeen: boolean): BankSyncError {
+export function loginFormMissingError(
+  blockTextSeen: boolean,
+  diagnosticPath: string | null = null,
+): BankSyncError {
   return new BankSyncError(
     "antibot",
     "Banco Falabella entregó una página sin el formulario de login (posible bloqueo temporal)." +
       (blockTextSeen ? " La página muestra un mensaje de error del sitio." : "") +
-      " No se envió tu clave; se reintentará en la próxima corrida.",
+      " No se envió tu clave; se reintentará en la próxima corrida." +
+      diagSuffix(diagnosticPath),
   );
 }
 
@@ -83,13 +139,15 @@ export function loginFormMissingError(blockTextSeen: boolean): BankSyncError {
 export async function guardPreSubmit<T>(
   step: () => Promise<T>,
   bodyText: () => Promise<string>,
+  onFail?: (text: string) => Promise<string | null>,
 ): Promise<T> {
   try {
     return await step();
   } catch (e) {
     if (e instanceof Error && e.name === "TimeoutError") {
       const text = await bodyText().catch(() => "");
-      throw loginFormMissingError(BLOCK_TEXTS.test(text));
+      const path = onFail ? await onFail(text).catch(() => null) : null;
+      throw loginFormMissingError(BLOCK_TEXTS.test(text), path);
     }
     throw e;
   }
@@ -192,6 +250,44 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
     }
   }
 
+  async function pageSummary(page: Page): Promise<PageSummary> {
+    try {
+      const parsed = pageSummarySchema.safeParse(await page.evaluate(PAGE_SUMMARY));
+      if (parsed.success) return parsed.data;
+    } catch {
+      // se cae al texto plano
+    }
+    return { title: "", headings: [], text: await bodyText(page) };
+  }
+
+  async function saveDiagnostic(input: {
+    name: string;
+    page: Page;
+    text: string;
+    screenshot: boolean;
+    meta: Record<string, string | number | boolean | null | readonly string[]>;
+  }): Promise<string | null> {
+    if (!ctx.diagnostics) return null;
+    const shot = input.screenshot
+      ? await input.page.screenshot({ type: "png", fullPage: false, timeout: 5_000 }).catch(() => null)
+      : null;
+    return ctx.diagnostics.save({
+      name: input.name,
+      text: input.text,
+      screenshot: shot,
+      meta: {
+        ...input.meta,
+        path: safeUrlPath(input.page.url()),
+        headful: ctx.headful,
+        connected: ctx.connected,
+        reusedStoredLogin: ctx.restoredSession === true,
+        storedLoginAge: ctx.restoredSessionSavedAt
+          ? describeAge(Date.now() - ctx.restoredSessionSavedAt.getTime())
+          : null,
+      },
+    });
+  }
+
   async function goHome(): Promise<void> {
     const page = await getPage();
     const clicked: unknown = await page.evaluate(CLICK_INICIO);
@@ -254,6 +350,7 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
 
   // Con --connect (Chrome del usuario) o con una sesión guardada restaurada: si ya hay sesión, no se ingresa la clave.
   // NO VERIFICADO con el sitio real en headless (BS-13): loggedInUrl y la persistencia de cookies están por confirmar.
+  // Con la agenda (09:30/21:00) la sesión tiene ~12 h y lo esperable es que el banco ya la haya caducado (#90).
   async function reuseOpenSession(): Promise<boolean> {
     const page = await getPage();
     // Un solo intento y con tope corto: si falla, se entra con clave (no vale la pena esperar 30 s).
@@ -269,11 +366,15 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
       );
       return true;
     }
+    const where = safeUrlPath(page.url());
+    const age = ctx.restoredSessionSavedAt
+      ? describeAge(Date.now() - ctx.restoredSessionSavedAt.getTime())
+      : null;
     await resetBeforeLogin();
     ctx.log.info(
       ctx.connected
-        ? "Banco Falabella: no hay sesión abierta en tu Chrome; se ingresa con RUT y clave (1 intento)."
-        : "Banco Falabella: la sesión guardada no sirvió; se ingresa con RUT y clave (1 intento).",
+        ? `Banco Falabella: no hay sesión abierta en tu Chrome (la página quedó en ${where}); se intentará ingresar con RUT y clave (máximo 1 intento).`
+        : `Banco Falabella: la sesión guardada${age ? ` (guardada hace ${age})` : ""} no sirvió (la página quedó en ${where}); se intentará ingresar con RUT y clave (máximo 1 intento).`,
     );
     return false;
   }
@@ -292,18 +393,27 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
       .or(page.getByRole("link", { name: FALABELLA.login.openDrawerButton.name }))
       .first();
     const status = resp?.status() ?? null;
-    if (status === 403) throw antibotError(ctx.headful);
-    const down = (resp?.status() ?? 0) >= 500;
-    if (!down && isAntibotBlock({ status, text: await bodyText(page) })) {
-      // El texto de error solo cuenta si el botón "Mi Cuenta" no aparece (evita falsos positivos).
-      if (!(await drawer.isVisible({ timeout: 5_000 }).catch(() => false))) {
-        throw antibotError(ctx.headful);
-      }
-    }
-    if (down || isMaintenanceText(await bodyText(page))) {
-      const visible = down ? false : await drawer.isVisible({ timeout: 10_000 }).catch(() => false);
-      if (!visible) {
-        throw new BankSyncError("maintenance", "Banco Falabella está en mantención. Intenta más tarde.");
+    const loginEntryVisible =
+      status === 403 || status === 429 ? false : await visibleWithin(drawer, T.loginEntry);
+    if (!loginEntryVisible) {
+      const summary = await pageSummary(page);
+      const verdict = classifyHomePage({ ...summary, status, loginEntryVisible });
+      if (verdict !== "ok") {
+        const diagnosticPath = await saveDiagnostic({
+          name: `home-${verdict}`,
+          page,
+          text: summary.text,
+          screenshot: true, // antes de tipear nada: la página es pública
+          meta: {
+            verdict,
+            httpStatus: status,
+            loginEntryVisible,
+            title: summary.title,
+            headings: summary.headings,
+            textLength: summary.text.length,
+          },
+        });
+        throw homeErrorFor(verdict, { status, headful: ctx.headful, diagnosticPath });
       }
     }
 
@@ -313,7 +423,18 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
     }
 
     const pre = <R>(step: () => Promise<R>): Promise<R> =>
-      guardPreSubmit(step, () => bodyText(page));
+      guardPreSubmit(
+        step,
+        () => bodyText(page),
+        (text) =>
+          saveDiagnostic({
+            name: "pre-submit-sin-formulario",
+            page,
+            text,
+            screenshot: false, // el RUT pudo estar tipeado
+            meta: { verdict: "login-form-missing", textLength: text.length },
+          }),
+      );
 
     await ctx.humanPause();
     await pre(() => drawer.click({ timeout: T.element }));

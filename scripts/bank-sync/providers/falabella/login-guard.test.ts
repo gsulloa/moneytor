@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BankSyncError } from "../../core/errors.ts";
-import { guardPreSubmit } from "./site.ts";
+import { guardPreSubmit, homeErrorFor, visibleWithin } from "./site.ts";
 
 function timeout(): Error {
   const e = new Error("locator.click: Timeout 20000ms exceeded");
@@ -40,4 +40,71 @@ test("non-timeout errors pass through and success returns the value", async () =
 
 test("a timeout outside the guard (post-submit) keeps its original classification", async () => {
   await assert.rejects(Promise.reject(timeout()), (e: unknown) => !(e instanceof BankSyncError));
+});
+
+const noDiag = { status: 200, headful: true, diagnosticPath: null };
+
+test("homeErrorFor: degraded es antibot y no dice mantención", () => {
+  const e = homeErrorFor("degraded", noDiag);
+  assert.equal(e.code, "antibot");
+  assert.ok(e.message.includes("No se envió tu clave"));
+  assert.ok(e.message.includes("Mi Cuenta"));
+  assert.ok(!e.message.includes("está en mantención"));
+});
+
+test("homeErrorFor: maintenance", () => {
+  const a = homeErrorFor("maintenance", { ...noDiag, status: null });
+  assert.equal(a.code, "maintenance");
+  assert.ok(a.message.includes("No se envió tu clave"));
+  const b = homeErrorFor("maintenance", { ...noDiag, status: 503 });
+  assert.ok(b.message.includes("HTTP 503"));
+});
+
+test("homeErrorFor: antibot", () => {
+  assert.equal(homeErrorFor("antibot", { ...noDiag, status: 403 }).code, "antibot");
+  const e = homeErrorFor("antibot", noDiag);
+  assert.equal(e.code, "antibot");
+  assert.ok(e.message.includes("No se envió tu clave"));
+});
+
+test("homeErrorFor: nunca blocked y muestra la ruta del diagnóstico solo si existe", () => {
+  for (const v of ["antibot", "maintenance", "degraded"] as const) {
+    assert.notEqual(homeErrorFor(v, noDiag).code, "blocked");
+    assert.ok(
+      homeErrorFor(v, { ...noDiag, diagnosticPath: ".bank-sync/diagnostics/x" }).message.includes(
+        ".bank-sync/diagnostics/x",
+      ),
+    );
+    assert.ok(!homeErrorFor(v, noDiag).message.includes("Diagnóstico"));
+  }
+});
+
+test("visibleWithin", async () => {
+  assert.equal(await visibleWithin({ waitFor: () => Promise.resolve() }, 10), true);
+  assert.equal(await visibleWithin({ waitFor: () => Promise.reject(new Error("t")) }, 10), false);
+});
+
+test("guardPreSubmit con onFail", async () => {
+  let seen = "";
+  await assert.rejects(
+    guardPreSubmit(
+      () => Promise.reject(timeout()),
+      () => Promise.resolve("texto del body"),
+      (t) => {
+        seen = t;
+        return Promise.resolve(".bank-sync/diagnostics/y");
+      },
+    ),
+    (e: unknown) => e instanceof BankSyncError && e.message.includes(".bank-sync/diagnostics/y"),
+  );
+  assert.equal(seen, "texto del body");
+  await assert.rejects(
+    guardPreSubmit(
+      () => Promise.reject(timeout()),
+      empty,
+      () => Promise.reject(new Error("disco")),
+    ),
+    (e: unknown) =>
+      e instanceof BankSyncError && e.code === "antibot" && !e.message.includes("Diagnóstico"),
+  );
 });

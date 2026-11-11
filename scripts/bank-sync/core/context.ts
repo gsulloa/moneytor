@@ -1,12 +1,21 @@
 // Contexto que el core entrega a los proveedores (helpers de navegador, pausas, 2FA, capturas).
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { connectBrowser, launchBrowser } from "./browser.ts";
 import type { BrowserHandle } from "./browser.ts";
+import type { Diagnostics } from "./diagnostics.ts";
 import { BankSyncError } from "./errors.ts";
 import type { BankSyncEvent } from "./events.ts";
 import type { Capture, DateRange, Logger, ProviderContext, ProviderId } from "./provider.ts";
 import type { Redactor } from "./sanitize.ts";
+
+function safeMtime(path: string): Date | null {
+  try {
+    return statSync(path).mtime;
+  } catch {
+    return null;
+  }
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -22,6 +31,7 @@ export function createProviderContext(opts: {
   repoRoot: string;
   log: Logger;
   capture: Capture;
+  diagnostics?: Diagnostics;
   redactor: Redactor;
   emit?: (e: BankSyncEvent) => void;
 }): {
@@ -38,6 +48,8 @@ export function createProviderContext(opts: {
   const restoredSession =
     opts.connect === null && sessionFile !== null && existsSync(sessionFile);
 
+  const restoredSessionSavedAt = restoredSession && sessionFile ? safeMtime(sessionFile) : null;
+
   const ctx: ProviderContext = {
     providerId: opts.providerId,
     range: opts.range,
@@ -45,6 +57,8 @@ export function createProviderContext(opts: {
     connected: opts.connect !== null,
     includePending: opts.includePending,
     restoredSession,
+    restoredSessionSavedAt,
+    diagnostics: opts.diagnostics,
     log: opts.log,
     capture: opts.capture,
     redact: (...values) => opts.redactor.addPii(...values),
