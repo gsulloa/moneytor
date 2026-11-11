@@ -69,6 +69,14 @@ test("parseCli: --json-events", () => {
   assert.equal(off.kind === "run" && off.common.jsonEvents, false);
 });
 
+test("parseCli: --no-suggest", () => {
+  const base = ["fake", "--email", "a@b.cl"];
+  const on = parseCli([...base, "--no-suggest"], [], TODAY);
+  const off = parseCli(base, [], TODAY);
+  assert.equal(on.kind === "run" && on.common.noSuggest, true);
+  assert.equal(off.kind === "run" && off.common.noSuggest, false);
+});
+
 test("findParamCollisions detecta flags comunes y repetidos", () => {
   const spec = (flag: string) => ({ name: flag, flag, secret: false, required: false, description: "" });
   assert.deepEqual(findParamCollisions([spec("--email"), spec("--rut"), spec("--rut")]), [

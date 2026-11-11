@@ -24,6 +24,7 @@ export const COMMON_OPTIONS = {
   "include-pending": { type: "boolean" },
   "save-session": { type: "boolean" },
   "json-events": { type: "boolean" },
+  "no-suggest": { type: "boolean" },
   help: { type: "boolean", short: "h" },
 } as const;
 export const MAX_SYNC_RANGE_DAYS = 365;
@@ -40,6 +41,7 @@ export type CommonArgs = {
   includePending: boolean;
   saveSession: boolean;
   jsonEvents: boolean;
+  noSuggest: boolean;
   connect: string | null; // URL CDP normalizada (loopback) o null
 };
 export type ParsedCli =
@@ -185,6 +187,7 @@ export function parseCli(
       includePending: values["include-pending"] === true,
       saveSession: values["save-session"] === true,
       jsonEvents: values["json-events"] === true,
+      noSuggest: values["no-suggest"] === true,
       connect,
     },
     providerValues,
@@ -220,6 +223,7 @@ export function buildHelp(
     "                         Pestaña propia que se cierra al terminar. No se combina con --headful ni --save-session.",
     "  --capture <carpeta>    Guarda respuestas crudas sanitizadas. Debe estar dentro de .bank-sync/ o fuera del repo.",
     "  --json-events          Emite eventos JSON por stderr (lo usa pnpm bank-sync:schedule).",
+    "  --no-suggest           No pide propuestas de categoría a Codex (también MONEYTOR_SUGGEST=0).",
     "  -h, --help             Muestra esta ayuda (con <proveedor>, incluye sus parámetros).",
   ];
   if (provider) {

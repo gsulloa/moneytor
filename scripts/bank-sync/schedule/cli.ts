@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
+import { findOnPath } from "../../categorize-suggest/core/codex.ts";
 import { BankSyncError, exitCodeFor } from "../core/errors.ts";
 import { isPidAlive } from "../core/lock.ts";
 import { buildScheduleHelp, parseScheduleArgs } from "./args.ts";
@@ -57,6 +58,7 @@ async function main(argv: string[]): Promise<number> {
     isTty: Boolean(process.stdin.isTTY),
     out,
     now: () => new Date(),
+    codexBin: process.env.MONEYTOR_CODEX_BIN || findOnPath("codex", process.env.PATH ?? ""),
   };
 
   switch (cmd.kind) {

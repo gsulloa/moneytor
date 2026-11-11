@@ -25,6 +25,14 @@ const base: PlistInput = {
   stderrPath: "/Users/u/dev/moneytor/.bank-sync/logs/launchd.err.log",
 };
 
+test("buildPlist: con codexBin agrega MONEYTOR_CODEX_BIN", () => {
+  const xml = buildPlist({ ...base, codexBin: "/opt/x/codex" });
+  assert.ok(
+    xml.includes("<key>MONEYTOR_CODEX_BIN</key>\n    <string>/opt/x/codex</string>"),
+  );
+  assert.ok(!buildPlist(base).includes("MONEYTOR_CODEX_BIN"));
+});
+
 const EXPECTED = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">

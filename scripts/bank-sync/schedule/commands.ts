@@ -35,6 +35,8 @@ export type CommandDeps = {
   out: (line: string) => void;
   now: () => Date;
   isAlive?: (pid: number) => boolean;
+  /** Ruta absoluta de codex; null = no se encontró (se avisa); undefined = no aplica. */
+  codexBin?: string | null;
 };
 export type InstallOptions = {
   email: string | null;
@@ -157,7 +159,13 @@ export async function install(o: InstallOptions, d: CommandDeps): Promise<number
     times: times.times,
     stdoutPath: paths.launchdOut,
     stderrPath: paths.launchdErr,
+    codexBin: d.codexBin ?? null,
   });
+  if (d.codexBin === null) {
+    out(
+      "Aviso: no se encontró codex en el PATH; las corridas programadas no generarán propuestas de categoría (ver docs/bank-sync.md).",
+    );
+  }
 
   const modesLine = `Modo del navegador: ${providers.map((p) => `${SCHEDULE_LABELS[p]}: ${modes[p] === "headful" ? "con ventana" : "sin ventana"}`).join(", ")}.`;
 
