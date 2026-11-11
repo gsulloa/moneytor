@@ -774,8 +774,37 @@ export type LoginPageState =
   | "blocked"
   | "second_factor"
   | "captcha"
+  | "antibot"
   | "maintenance"
   | "unknown";
+
+const INCAPSULA_URL_RE = /_Incapsula_Resource/i;
+const CAPTCHA_URL_RE = /captcha/i; // cubre recaptcha y hcaptcha
+const CAPTCHA_TEXT_RE =
+  /captcha|no soy un robot|i'?m not a robot|additional security check|verifica que eres humano/i;
+const INCAPSULA_TEXT_RE = /request unsuccessful|incapsula/i;
+
+/**
+ * Captcha resoluble por un humano vs. bloqueo del WAF (Incapsula/Imperva). Heurístico: ajustar
+ * con la primera captura real. Un captcha gana sobre el bloqueo (el humano puede resolverlo).
+ */
+export function classifyChallenge(s: {
+  text: string; // body de la página + body de los frames de Incapsula
+  frameUrls: string[]; // URLs de todos los frames (incluye anidados)
+  hasCaptcha: boolean; // iframe de captcha visible en la página principal
+}): "captcha" | "antibot" | null {
+  if (
+    s.hasCaptcha ||
+    s.frameUrls.some((u) => !INCAPSULA_URL_RE.test(u) && CAPTCHA_URL_RE.test(u)) ||
+    CAPTCHA_TEXT_RE.test(s.text)
+  ) {
+    return "captcha";
+  }
+  if (s.frameUrls.some((u) => INCAPSULA_URL_RE.test(u)) || INCAPSULA_TEXT_RE.test(s.text)) {
+    return "antibot";
+  }
+  return null;
+}
 
 /** Heurístico: los textos reales se ajustan tras la primera corrida. */
 export function classifyLoginPage(s: {
@@ -783,12 +812,12 @@ export function classifyLoginPage(s: {
   text: string;
   hasRutInput: boolean;
   hasCaptcha: boolean;
+  frameUrls: string[];
 }): LoginPageState {
   if (BCH_HOME_URL_RE.test(s.url)) return "home";
   const t = s.text;
-  if (s.hasCaptcha || /captcha|no soy un robot|request unsuccessful|incapsula/i.test(t)) {
-    return "captcha";
-  }
+  const challenge = classifyChallenge({ text: t, frameUrls: s.frameUrls, hasCaptcha: s.hasCaptcha });
+  if (challenge) return challenge;
   if (/clave.{0,40}bloquead|bloqueo de (tu |su )?clave/i.test(t)) return "blocked";
   if (
     /(rut|clave|contrase[nñ]a).{0,60}(incorrect|inv[aá]lid|no coincide|err[oó]ne)|datos ingresados no son (correctos|v[aá]lidos)/i.test(
@@ -808,6 +837,22 @@ export function classifyLoginPage(s: {
     return "maintenance";
   }
   return s.hasRutInput ? "login_form" : "unknown";
+}
+
+export function bchCaptchaHeadlessError(): BankSyncError {
+  return new BankSyncError(
+    "captcha",
+    "Banco de Chile pidió un captcha y la corrida es sin ventana. Vuelve a correr con --headful y resuélvelo en el navegador (la agenda ya lo usa por defecto).",
+  );
+}
+
+export function bchAntibotError(headful: boolean): BankSyncError {
+  return new BankSyncError(
+    "antibot",
+    headful
+      ? "Banco de Chile bloqueó el acceso automatizado (Incapsula) incluso con ventana. No se reintenta: prueba más tarde o usa --connect con tu Chrome."
+      : "Banco de Chile bloqueó el navegador sin ventana (Incapsula). Corre con --headful (la agenda ya lo usa por defecto).",
+  );
 }
 
 // ---------------------------------------------------------------------------------------------
