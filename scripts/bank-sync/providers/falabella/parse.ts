@@ -19,7 +19,7 @@ export type CmrRow = {
   total: string;
   installments: string;
 };
-export type ProductLink = { account: ExternalAccount; sensitive: string[] };
+export type ProductLink = { account: ExternalAccount };
 export type Normalized = { movements: ExternalMovement[]; warnings: string[] };
 export type CcSelection = { option: SelectOption; label: string };
 
@@ -108,7 +108,6 @@ export function productFromText(text: string): ProductLink | null {
     if (digits.length < 4) return null;
     const last4 = digits.slice(-4);
     const type = cc[1].toLowerCase() === "vista" ? "Vista" : "Corriente";
-    const sensitive = [cc[2].trim(), digits].filter((v) => v.length >= 4);
     return {
       account: {
         ref: `falabella:cc:${last4}`,
@@ -116,7 +115,6 @@ export function productFromText(text: string): ProductLink | null {
         kind: "checking",
         currency: "CLP",
       },
-      sensitive,
     };
   }
   const cmr = FALABELLA.products.cmr.exec(t);
@@ -130,7 +128,6 @@ export function productFromText(text: string): ProductLink | null {
         kind: "credit_card",
         currency: "CLP",
       },
-      sensitive: [],
     };
   }
   return null;
@@ -439,36 +436,6 @@ export function dedupeMovements(list: ExternalMovement[]): ExternalMovement[] {
 
 export function filterRange(list: ExternalMovement[], range: DateRange): ExternalMovement[] {
   return list.filter((m) => m.date >= range.from && m.date <= range.to);
-}
-
-const STOPWORDS = [
-  "CUENTA",
-  "CORRIENTE",
-  "VISTA",
-  "PAGO",
-  "TARJETA",
-  "CMR",
-  "BANCO",
-  "FALABELLA",
-  "CHILE",
-  "WISE",
-  "SPA",
-  "LTDA",
-  "SA",
-  "SERVICIOS",
-];
-
-export function holderNamesFromGlosas(descriptions: string[]): string[] {
-  const out = new Set<string>();
-  for (const d of descriptions) {
-    const m = /^TRANSF(?:ERENCIA)?\.?\s+(?:DE|A)\s+(.+)$/.exec(normalizeDescription(d));
-    if (!m) continue;
-    const name = cellText(m[1]);
-    if (!/^[A-ZÑ]+(?: [A-ZÑ]+){1,4}$/.test(name)) continue;
-    if (name.split(" ").some((w) => STOPWORDS.includes(w))) continue;
-    out.add(name);
-  }
-  return Array.from(out);
 }
 
 export function classifyLoginText(

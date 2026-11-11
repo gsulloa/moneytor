@@ -24,8 +24,6 @@ export type RecipientInfo = {
   ownedByCustomer: boolean | null;
   /** Nombre del destinatario para comparar con el titular; null si no hay. */
   holderName: string | null;
-  /** Valores personales para ctx.redact: titular, IBAN/número, BIC, email, alias. */
-  pii: string[];
 };
 
 // Campos supuestos (documentados aquí para los tests y para ajustarlos con la primera captura real).
@@ -347,7 +345,6 @@ function displayFields(a: Record<string, unknown>): DisplayField[] {
 
 const NUMBER_FIELD_RE = /iban|account ?number|n[uú]mero de cuenta/i;
 const BANK_FIELD_RE = /bank ?name|^bank$|banco/i;
-const BIC_FIELD_RE = /bic|swift/i;
 
 function firstStr(...vs: unknown[]): string | null {
   for (const v of vs) {
@@ -399,28 +396,6 @@ export function extractRecipient(b: DetailBundle): RecipientInfo | null {
   );
   const bankName = bankRaw ? bankRaw.replace(/\s+/g, " ").slice(0, 40) : null;
 
-  const pii: string[] = [];
-  const add = (v: unknown) => {
-    const s = str(v);
-    if (s) pii.push(s);
-  };
-  add(a.accountHolderName);
-  add(d?.accountHolderName);
-  if (typeof a.name === "string") add(a.name);
-  else {
-    const n = obj(a.name);
-    for (const k of ["fullName", "givenName", "familyName", "middleName"]) add(n?.[k]);
-  }
-  add(obj(ub?.name)?.fullName);
-  add(typeof ub?.name === "string" ? ub.name : null);
-  add(a.email);
-  add(d?.email);
-  add(a.nickname);
-  add(number);
-  for (const v of [d?.bic, d?.BIC, d?.swiftCode, d?.swift, a.bic]) add(v);
-  for (const f of fieldMatch(BIC_FIELD_RE)) add(f.value);
-  for (const f of fieldMatch(NUMBER_FIELD_RE)) add(f.value);
-
   const owned = a[OWNED_KEY];
   let ownedByCustomer: boolean | null = typeof owned === "boolean" ? owned : null;
   if (ownedByCustomer === null) {
@@ -446,7 +421,6 @@ export function extractRecipient(b: DetailBundle): RecipientInfo | null {
     bankName,
     ownedByCustomer,
     holderName,
-    pii: [...new Set(pii.filter((p) => p.length >= 4))],
   };
 }
 

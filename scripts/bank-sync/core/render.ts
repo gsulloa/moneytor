@@ -1,5 +1,5 @@
 // Render de texto (tabla, resumen, revisiones, cuentas sin enlace). Puro: devuelve strings.
-// La salida pasa por el redactor antes de imprimirse (lo hace run.ts con writeOut).
+// La salida pasa por el scrubber de secretos antes de imprimirse (writeOut en run.ts).
 import { formatIsoDmy } from "../../../src/lib/import.ts";
 import { formatMoney } from "../../../src/lib/money.ts";
 import { UNCATEGORIZED_CATEGORY_NAME } from "./categorize.ts";
@@ -16,12 +16,9 @@ function signed(direction: "in" | "out", amount: number, currency: string): stri
   return `${direction === "out" ? "−" : "+"}${formatMoney(amount, currency)}`;
 }
 
-type Mask = (s: string) => string;
-const identity: Mask = (s) => s;
-
 type Row = { action: string; date: string; account: string; amount: string; glosa: string; detail: string };
 
-function rowOf(a: SyncAction, mask: Mask): Row {
+function rowOf(a: SyncAction): Row {
   if (a.kind === "transfer") {
     const out = signed("out", a.out.amountMinor, a.out.account.currency);
     const amount =
@@ -31,10 +28,10 @@ function rowOf(a: SyncAction, mask: Mask): Row {
     return {
       action: a.kind,
       date: formatIsoDmy(a.out.movement.date),
-      account: mask(`${a.out.account.accountName} → ${a.in.account.accountName}`),
+      account: `${a.out.account.accountName} → ${a.in.account.accountName}`,
       amount,
-      glosa: truncate(mask(a.out.movement.description), GLOSA_MAX),
-      detail: mask(a.reason),
+      glosa: truncate(a.out.movement.description, GLOSA_MAX),
+      detail: a.reason,
     };
   }
   if (a.kind === "convert:transfer") {
@@ -46,23 +43,23 @@ function rowOf(a: SyncAction, mask: Mask): Row {
     return {
       action: a.kind,
       date: formatIsoDmy(m.date),
-      account: mask(`${outName} → ${inName}`),
+      account: `${outName} → ${inName}`,
       amount: signed(m.direction, a.item.amountMinor, a.item.account.currency),
-      glosa: truncate(mask(m.description), GLOSA_MAX),
-      detail: mask(a.reason),
+      glosa: truncate(m.description, GLOSA_MAX),
+      detail: a.reason,
     };
   }
   return {
     action: a.kind,
     date: formatIsoDmy(a.item.movement.date),
-    account: mask(a.item.account.accountName),
+    account: a.item.account.accountName,
     amount: signed(a.item.movement.direction, a.item.amountMinor, a.item.account.currency),
-    glosa: truncate(mask(a.item.movement.description), GLOSA_MAX),
-    detail: mask(a.reason),
+    glosa: truncate(a.item.movement.description, GLOSA_MAX),
+    detail: a.reason,
   };
 }
 
-export function renderPlanTable(plan: SyncPlan, mask: Mask = identity): string {
+export function renderPlanTable(plan: SyncPlan): string {
   if (plan.actions.length === 0) return "No hay movimientos en el rango pedido.";
   const header: Row = {
     action: "Acción",
@@ -72,7 +69,7 @@ export function renderPlanTable(plan: SyncPlan, mask: Mask = identity): string {
     glosa: "Glosa",
     detail: "Detalle",
   };
-  const rows = [header, ...plan.actions.map((a) => rowOf(a, mask))];
+  const rows = [header, ...plan.actions.map((a) => rowOf(a))];
   const widths = {
     action: Math.max(...rows.map((r) => r.action.length)),
     date: Math.max(...rows.map((r) => r.date.length)),
@@ -107,11 +104,11 @@ export function renderSummary(counts: SyncCounts, committed: boolean): string {
   return `Plan: ${counts.create} por crear · ${counts.link} por enlazar · ${counts.transfer} transferencias · ${counts.convert} por convertir en transferencia · ${skipped} · ${counts.review} en revisión${adopted}`;
 }
 
-export function renderReviews(plan: SyncPlan, mask: Mask = identity): string {
+export function renderReviews(plan: SyncPlan): string {
   const reviews = plan.actions.filter((a) => a.kind === "review");
   if (reviews.length === 0) return "";
   const lines = reviews.map((a) => {
-    const r = rowOf(a, mask);
+    const r = rowOf(a);
     return `  - ${r.date} · ${r.account} · ${r.amount} · ${r.glosa}: ${r.detail}`;
   });
   return ["En revisión (no se escribió nada):", ...lines].join("\n");
@@ -120,11 +117,10 @@ export function renderReviews(plan: SyncPlan, mask: Mask = identity): string {
 export function renderProviderNotes(
   label: string,
   notes: readonly ProviderNote[],
-  mask: Mask = identity,
 ): string {
   if (notes.length === 0) return "";
   const lines = notes.map(
-    (n) => `  - ${n.date ? formatIsoDmy(n.date) : "sin fecha"} · ${mask(n.summary)}: ${mask(n.reason)}`,
+    (n) => `  - ${n.date ? formatIsoDmy(n.date) : "sin fecha"} · ${n.summary}: ${n.reason}`,
   );
   return [
     `${label}: actividades que no se importaron automáticamente (no se escribió nada por ellas):`,

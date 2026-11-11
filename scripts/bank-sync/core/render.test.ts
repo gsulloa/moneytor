@@ -3,7 +3,6 @@ import { test } from "node:test";
 import { planSync } from "./engine.ts";
 import type { LinkedAccount } from "./engine.ts";
 import { renderPlanTable, renderProviderNotes, renderSummary, renderUncategorizedHint, renderUnlinked } from "./render.ts";
-import { createRedactor } from "./sanitize.ts";
 
 const A: LinkedAccount = {
   externalRef: "ref-A",
@@ -13,7 +12,7 @@ const A: LinkedAccount = {
   external: { ref: "ref-A", name: "Cuenta A", kind: "checking", currency: "CLP" },
 };
 
-test("la tabla queda alineada aunque la glosa se enmascare", () => {
+test("la tabla queda alineada y muestra la glosa completa", () => {
   const movement = (externalId: string, description: string) => ({
     externalId,
     date: "2026-10-20",
@@ -33,9 +32,7 @@ test("la tabla queda alineada aunque la glosa se enmascare", () => {
     windowTxs: [],
     categorize: () => ({ via: "respaldo", categoryId: null, name: "Por categorizar" }),
   });
-  const r = createRedactor();
-  r.addPii("Juana Pérez Soto");
-  const out = renderPlanTable(plan, (s) => r.text(s));
+  const out = renderPlanTable(plan);
   const lines = out.split("\n");
   const col = lines[0].indexOf("Detalle");
   assert.ok(col > 0);
@@ -44,8 +41,8 @@ test("la tabla queda alineada aunque la glosa se enmascare", () => {
   for (const [i, line] of rows.entries()) {
     assert.equal(line.indexOf(plan.actions[i].reason), col, line);
   }
-  assert.ok(!out.includes("12.345.678-9"));
-  assert.ok(!out.includes("PEREZ"));
+  assert.ok(out.includes("12.345.678-9"));
+  assert.ok(out.includes("J PEREZ"));
 });
 
 test("el resumen menciona las conversiones en transferencia", () => {
@@ -85,19 +82,14 @@ test("renderUnlinked sin sugerida explica el criterio", () => {
   assert.match(out, /mismo tipo y moneda/);
 });
 
-test("renderProviderNotes lista fecha, resumen y motivo con el mask", () => {
-  const mask = (s: string) => s.replace("Santander", "[x]");
-  const out = renderProviderNotes(
-    "Wise",
-    [
-      { date: "2025-07-10", summary: "1.800,00 EUR (2.160.000 CLP) · TRANSFER", reason: "sin detalle de Wise" },
-      { date: null, summary: "algo Santander", reason: "monto cero" },
-    ],
-    mask,
-  );
+test("renderProviderNotes lista fecha, resumen y motivo", () => {
+  const out = renderProviderNotes("Wise", [
+    { date: "2025-07-10", summary: "1.800,00 EUR (2.160.000 CLP) · TRANSFER", reason: "sin detalle de Wise" },
+    { date: null, summary: "algo Santander", reason: "monto cero" },
+  ]);
   assert.ok(out.startsWith("Wise: actividades que no se importaron automáticamente (no se escribió nada por ellas):"));
   assert.ok(out.includes("10-07-2025"));
-  assert.ok(out.includes("sin fecha · algo [x]: monto cero"));
+  assert.ok(out.includes("sin fecha · algo Santander: monto cero"));
   assert.equal(renderProviderNotes("Wise", []), "");
 });
 

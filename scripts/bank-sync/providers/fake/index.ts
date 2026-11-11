@@ -52,10 +52,8 @@ export function createFakeProvider(): BankProvider {
       if (!path) throw new BankSyncError("config", `No existe el archivo ${requested}.`);
       const text = readFileSync(path, "utf8");
       file = parseFakeFile(text);
-      if (file.holder) ctx.redact(file.holder.name, file.holder.rut);
-      for (const a of file.accounts) if (a.number) ctx.redact(a.number);
       await ctx.capture.save("fixture", JSON.parse(text));
-      // A propósito: el logger enmascara RUT y secretos; ver docs/bank-sync.md.
+      // A propósito: la clave se oculta en la salida (scrubber de secretos); ver docs/bank-sync.md.
       ctx.log.info(`Login simulado (rut ${creds.rut ?? "-"}, clave ${creds.password ?? "-"}).`);
     },
     async listAccounts() {

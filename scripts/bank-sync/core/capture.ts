@@ -1,8 +1,8 @@
-// Capturas de respuestas crudas del banco: siempre sanitizadas, 0600, en una carpeta 0700.
+// Capturas de respuestas crudas del banco: sin secretos (scrubber) y con el scrub estructural de cada proveedor; 0600 en carpeta 0700. Contienen datos personales: no se commitean ni se comparten tal cual.
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Capture, Logger, ProviderId } from "./provider.ts";
-import type { Redactor } from "./sanitize.ts";
+import type { SecretScrubber } from "./secrets.ts";
 
 export function stamp(d: Date): string {
   const p = (n: number) => String(n).padStart(2, "0");
@@ -12,7 +12,7 @@ export function stamp(d: Date): string {
 export function createCapture(opts: {
   dir: string | null;
   providerId: ProviderId;
-  redactor: Redactor;
+  scrubber: SecretScrubber;
   log: Logger;
   now?: Date;
 }): Capture {
@@ -35,8 +35,8 @@ export function createCapture(opts: {
       const path = join(runDir, `${String(seq).padStart(3, "0")}-${safeName}.${ext}`);
       const body =
         format === "json"
-          ? JSON.stringify(opts.redactor.json(data), null, 2)
-          : opts.redactor.text(String(data));
+          ? JSON.stringify(opts.scrubber.json(data), null, 2)
+          : opts.scrubber.text(String(data));
       await writeFile(path, body, { mode: 0o600 });
       await chmod(path, 0o600);
     },

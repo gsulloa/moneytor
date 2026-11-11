@@ -186,7 +186,7 @@ Se revisan con las muestras de [§10.3](#10-por-verificar-requiere-al-usuario).
   fila no reconocida; nunca importa a medias.
 - **Mensajes de error sin datos sensibles**: los errores nombran el bloque («falta FACTURA
   SIMPLIFICADA», «fila 7 de productos no reconocida»); solo incluyen texto de filas de la sección de
-  productos, siempre pasado por el redactor.
+  productos (máximo 60 caracteres, sin enmascarar).
 
 ### Clave de idempotencia
 
@@ -354,13 +354,13 @@ Códigos de salida: los de `BankSyncError` (`scripts/bank-sync/core/errors.ts`).
   `POST https://oauth2.googleapis.com/token` y guarda el **refresh token** en el Llavero.
 - Credenciales del cliente: `GMAIL_OAUTH_CLIENT_ID` y `GMAIL_OAUTH_CLIENT_SECRET` en `.env.local`
   (ignorado por git). El secreto de un cliente de escritorio no es confidencial según Google, pero
-  igual se registra en el redactor y nunca se loguea.
+  igual se registra como secreto (`addSecret`) y nunca se loguea.
 - Llavero: servicio `moneytor.receipts-sync.gmail`, cuenta `refresh_token`. Se escribe con
   `/usr/bin/security -i` enviando por **stdin** `add-generic-password -U -s moneytor.receipts-sync.gmail -a refresh_token -l "moneytor receipts-sync · Gmail" -w "<token>"`
   (el token nunca va en argv ni aparece en `ps`). Se lee con
   `security find-generic-password -s moneytor.receipts-sync.gmail -a refresh_token -w`.
 - Cada corrida canjea el refresh token por un access token (`grant_type=refresh_token`), que vive
-  solo en memoria. Ambos se registran con `redactor.addSecret`.
+  solo en memoria. Ambos se registran con `scrubber.addSecret`.
 - **`invalid_grant`** al refrescar (contraseña de Google cambiada, acceso revocado, 6 meses sin uso,
   más de 50 tokens por cliente): la corrida termina con código `auth` (10) y el mensaje
   «La autorización de Gmail caducó o fue revocada. Ejecuta `pnpm receipts-sync auth`.». Sin
@@ -372,7 +372,8 @@ Códigos de salida: los de `BankSyncError` (`scripts/bank-sync/core/errors.ts`).
   `core/keychain.ts`, `core/pdf.ts`, `core/repo.ts`, `core/commit.ts`, `core/render.ts`).
 - DB: `connectScriptDb` de `scripts/bank-sync/core/db.ts` (postgres.js, transacción real).
 - Usuario: `findUserIdByEmail` de `scripts/bank-sync/core/repo.ts`.
-- Logs y tablas enmascarados con `createRedactor()` (`scripts/bank-sync/core/sanitize.ts`).
+- Los secretos se ocultan en logs y tablas con `createSecretScrubber()`
+  (`scripts/bank-sync/core/secrets.ts`); el resto se muestra tal cual (#102).
 - Lock: `acquireLock` de `scripts/bank-sync/core/lock.ts` con ruta `.bank-sync/receipts-sync.lock`.
 - La regla de ESLint de `scripts/**/*.ts` ya impide importar `src/server/*`, `server-only`, `@/*` y
   `getDb()`.
@@ -727,9 +728,9 @@ Sin polling, sin cron, sin `next/image` remoto, sin fetch del cliente.
 - **Nunca se guardan**: NIF de la empresa, dirección y teléfono de la tienda, `OP`, últimos 4 de la
   tarjeta, `AUT`, `ARC`, `AID`, marca de la tarjeta, remitente, asunto, `message-id`, el PDF y el
   HTML. El tipo `ParsedReceipt` no tiene campos para ellos.
-- **Se enmascaran en logs**: el refresh token, el access token y el `client_secret`
-  (`redactor.addSecret`); el email de Gmail si aparece (`EMAIL_RE`); grupos de tarjeta y dígitos
-  largos (`sanitizeText`). Las tablas de la CLI pasan por el redactor.
+- **Se ocultan en logs**: el refresh token, el access token y el `client_secret`
+  (`addSecret`). El resto de la salida (email, tablas, motivos de `review`) se muestra sin
+  enmascarar (herramienta personal, #102).
 - Los PDF se bajan **en memoria** y no se escriben en disco.
 - **Nunca se commitean muestras reales** (PDF, texto extraído, capturas). Los fixtures de tests se
   escriben a mano con valores inventados. Los hallazgos en issues van enmascarados.
@@ -956,7 +957,7 @@ solo lectura. El token se guarda con `security -i` por stdin (nunca en argv) baj
 - `create`: ticket nuevo que `--commit` guardaría.
 - `skip:existing`: ya está en la base (mismo comercio y número de factura).
 - `skip:duplicado`: el mismo ticket llegó en dos correos.
-- `review: …`: el PDF no se pudo leer o el parser lo rechazó (motivo enmascarado).
+- `review: …`: el PDF no se pudo leer o el parser lo rechazó (motivo completo).
 
 Columna `Enlace`: `link → <cuenta> <fecha>` (en otra moneda, con ` · 1 € = 1.120 CLP`), `pendiente`, `review: N candidatos`,
 `review: candidato compartido` o `efectivo`.

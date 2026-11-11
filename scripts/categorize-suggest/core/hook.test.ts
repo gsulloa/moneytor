@@ -53,7 +53,6 @@ function setup(over: Partial<PostSyncInput> = {}) {
     categories: cats,
     history: [],
     out: (t) => lines.push(t),
-    mask: (s) => s,
     ...over,
   };
   return { input, lines, runner, calls: () => calls };

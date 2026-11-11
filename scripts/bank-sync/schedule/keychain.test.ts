@@ -49,7 +49,6 @@ test("readCredentials ok", async () => {
     ok: true,
     env: { BANCOCHILE_RUT: "12345678-9", BANCOCHILE_PASSWORD: "s3cr3t!" },
     secrets: ["s3cr3t!"],
-    pii: ["12345678-9"],
   });
 });
 

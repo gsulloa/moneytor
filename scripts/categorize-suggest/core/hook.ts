@@ -22,7 +22,6 @@ export type PostSyncInput = {
   categories: CategoryRef[];
   history: HistoryRow[];
   out: (text: string) => void;
-  mask: (s: string) => string;
 };
 export type PostSyncDeps = {
   runner: CodexRunner;
@@ -35,7 +34,7 @@ export async function runPostSyncSuggestions(
   input: PostSyncInput,
   deps?: Partial<PostSyncDeps>,
 ): Promise<void> {
-  const { out, mask } = input;
+  const { out } = input;
   const respaldo = input.plan.creates.filter((c) => c.category.via === "respaldo");
   if (input.noSuggest) {
     out("Propuestas de categoría desactivadas.");
@@ -87,7 +86,7 @@ export async function runPostSyncSuggestions(
       });
     }
     const proposed = r.suggestions.filter((s) => s.categoryId !== null).length;
-    out(renderSuggestionTable(rows, mask));
+    out(renderSuggestionTable(rows));
     out(
       renderSuggestionSummary(
         { proposed, withoutProposal: r.suggestions.length - proposed, discarded: r.discarded },

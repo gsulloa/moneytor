@@ -1,4 +1,4 @@
-// Logs de las corridas programadas: un archivo por día, con redacción y rotación.
+// Logs de las corridas programadas: un archivo por día, sin secretos y con rotación.
 import { appendFileSync, mkdirSync, readdirSync, statSync, truncateSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { addDays } from "../../../src/lib/periods.ts";
@@ -60,7 +60,7 @@ function localClock(): string {
 export function openRunLog(
   dir: string,
   today: string,
-  redact: (s: string) => string,
+  scrub: (s: string) => string,
   clock: () => string = localClock,
 ): RunLog {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -68,7 +68,7 @@ export function openRunLog(
   return {
     path,
     line(scope, text) {
-      appendFileSync(path, `${clock()} [${scope}] ${redact(text)}\n`, { mode: 0o600 });
+      appendFileSync(path, `${clock()} [${scope}] ${scrub(text)}\n`, { mode: 0o600 });
     },
   };
 }

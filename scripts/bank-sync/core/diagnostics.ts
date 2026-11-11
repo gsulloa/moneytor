@@ -1,10 +1,11 @@
-// Diagnóstico sanitizado de fallos previos al login (siempre activo). Nunca HTML, URL con query,
-// cookies, storage, headers ni tokens. Carpeta 0700 y archivos 0600 en `.bank-sync/diagnostics/`.
+// Diagnóstico de fallos previos al login (siempre activo). El texto visible se guarda tal cual
+// (herramienta personal); nunca HTML, URL con query, cookies, storage, headers ni tokens, y los
+// secretos registrados se ocultan. Carpeta 0700 y archivos 0600 en `.bank-sync/diagnostics/`.
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { stamp } from "./capture.ts";
 import type { Logger, ProviderId } from "./provider.ts";
-import type { Redactor } from "./sanitize.ts";
+import type { SecretScrubber } from "./secrets.ts";
 
 export const MAX_DIAG_TEXT = 20_000;
 
@@ -12,7 +13,7 @@ export type DiagnosticMeta = Record<string, string | number | boolean | null | r
 export type DiagnosticInput = {
   name: string;
   meta: DiagnosticMeta;
-  /** innerText visible; se redacta y trunca. */
+  /** innerText visible; se trunca. */
   text: string;
   /** PNG; solo si el llamador garantiza que no hay datos tipeados. */
   screenshot?: Uint8Array | null;
@@ -25,7 +26,7 @@ export type Diagnostics = {
 export function createDiagnostics(opts: {
   root: string;
   providerId: ProviderId;
-  redactor: Redactor;
+  scrubber: SecretScrubber;
   log: Logger;
   now?: () => Date;
 }): Diagnostics {
@@ -50,7 +51,7 @@ export function createDiagnostics(opts: {
         await write(
           "meta.json",
           JSON.stringify(
-            opts.redactor.json({
+            opts.scrubber.json({
               ...input.meta,
               savedAt: when.toISOString(),
               textTruncated: truncated,
@@ -61,14 +62,14 @@ export function createDiagnostics(opts: {
         );
         await write(
           "page.txt",
-          opts.redactor.text(input.text.slice(0, MAX_DIAG_TEXT)) +
+          opts.scrubber.text(input.text.slice(0, MAX_DIAG_TEXT)) +
             (truncated ? `\n[… texto truncado a ${MAX_DIAG_TEXT} caracteres]` : ""),
         );
         if (input.screenshot && input.screenshot.length > 0) {
           await write("screenshot.png", input.screenshot);
         }
         const display = `.bank-sync/diagnostics/${folder}`;
-        opts.log.info(`Diagnóstico sanitizado en ${display}`);
+        opts.log.info(`Diagnóstico guardado en ${display}`);
         return display;
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);

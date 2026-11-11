@@ -53,8 +53,8 @@ import {
   upsertAccountLink,
 } from "./repo.ts";
 import type { AccountLinkRow } from "./repo.ts";
-import { LONG_DIGITS_RE, createRedactor } from "./sanitize.ts";
-import type { Redactor } from "./sanitize.ts";
+import { createSecretScrubber } from "./secrets.ts";
+import type { SecretScrubber } from "./secrets.ts";
 import { suggestAccount } from "./text.ts";
 
 export type RunOptions = {
@@ -66,7 +66,7 @@ export type RunOptions = {
 };
 
 const EXTERNAL_KINDS = ["checking", "savings", "credit_card", "wallet"];
-const LONG_DIGITS_ONCE = new RegExp(LONG_DIGITS_RE.source);
+const LONG_DIGITS_ONCE = /\b\d{9,19}\b/; // el ref se guarda en la base: sin números de cuenta completos
 
 function validateExternalAccounts(list: ExternalAccount[]): void {
   const refs = new Set<string>();
@@ -105,16 +105,15 @@ function classify(externals: ExternalAccount[], links: AccountLinkRow[]): Classi
 export async function runSync(
   opts: RunOptions,
   provider: BankProvider,
-  deps?: { env?: NodeJS.ProcessEnv; redactor?: Redactor; emit?: (e: BankSyncEvent) => void },
+  deps?: { env?: NodeJS.ProcessEnv; scrubber?: SecretScrubber; emit?: (e: BankSyncEvent) => void },
 ): Promise<RunSummary> {
   const env = deps?.env ?? process.env;
-  const redactor = deps?.redactor ?? createRedactor();
-  const log = createLogger(redactor, { debug: env.BANK_SYNC_DEBUG === "1" });
+  const scrubber = deps?.scrubber ?? createSecretScrubber();
+  const log = createLogger(scrubber, { debug: env.BANK_SYNC_DEBUG === "1" });
   const { common } = opts;
   const { range } = common;
-  redactor.allow(common.email); // es el email del propio usuario: se muestra tal cual
   const out = (text: string) => {
-    if (text) writeOut(redactor, text);
+    if (text) writeOut(scrubber, text);
   };
 
   const url = scriptDatabaseUrl(env);
@@ -138,7 +137,7 @@ export async function runSync(
 
     const creds = await resolveParams(provider.params, opts.providerValues, {
       env,
-      redactor,
+      scrubber,
       log,
       promptHidden,
       promptText: (q) => getReader().ask(q),
@@ -147,13 +146,13 @@ export async function runSync(
     const capture = createCapture({
       dir: common.capture,
       providerId: opts.providerId,
-      redactor,
+      scrubber,
       log,
     });
     const diagnostics = createDiagnostics({
       root: opts.repoRoot,
       providerId: opts.providerId,
-      redactor,
+      scrubber,
       log,
     });
     created = createProviderContext({
@@ -167,7 +166,7 @@ export async function runSync(
       log,
       capture,
       diagnostics,
-      redactor,
+      scrubber,
       emit: deps?.emit,
     });
     const { ctx } = created;
@@ -343,10 +342,9 @@ export async function runSync(
       }
     }
 
-    const mask = (s: string) => redactor.text(s);
-    out(renderPlanTable(plan, mask));
-    out(renderReviews(plan, mask));
-    out(renderProviderNotes(provider.label, provider.notes?.() ?? [], mask));
+    out(renderPlanTable(plan));
+    out(renderReviews(plan));
+    out(renderProviderNotes(provider.label, provider.notes?.() ?? []));
     out(renderSummary(plan.counts, false));
     const uncategorized = plan.creates.filter((c) => c.category.via === "respaldo").length;
     out(renderUncategorizedHint(uncategorized, { hasRules, committed: false }));
@@ -362,10 +360,9 @@ export async function runSync(
         categories,
         history,
         out,
-        mask,
       });
     for (const m of missing) out(`AVISO: ${missingLinkedWarning(m)}`);
-    for (const w of providerWarnings()) out(`AVISO: ${mask(w)}`);
+    for (const w of providerWarnings()) out(`AVISO: ${w}`);
 
     if (!common.commit) {
       await suggest();
@@ -408,7 +405,7 @@ export async function runSync(
     if (result.categoriesCreated > 0) out(`Se creó la categoría «${UNCATEGORIZED_CATEGORY_NAME}».`);
     if (result.created > 0) await suggest();
     for (const m of missing) out(`AVISO: ${missingLinkedWarning(m)}`);
-    for (const w of providerWarnings()) out(`AVISO: ${mask(w)}`);
+    for (const w of providerWarnings()) out(`AVISO: ${w}`);
     success = true;
     return {
       committed: true,

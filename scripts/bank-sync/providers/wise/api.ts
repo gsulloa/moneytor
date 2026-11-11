@@ -118,7 +118,7 @@ export function createWiseApiProvider(deps: WiseApiDeps = {}): BankProvider {
         if (!isTty) throw missing;
         token = (await promptToken("Token de API de Wise (solo lectura): ")).trim();
         if (!token) throw missing;
-        ctx.redact(token);
+        ctx.secret(token);
       }
       const c = createWiseClient({
         token,
@@ -127,11 +127,10 @@ export function createWiseApiProvider(deps: WiseApiDeps = {}): BankProvider {
         sign,
         sleep,
         log: ctx.log,
-        onSensitive: (...v) => ctx.redact(...v),
+        onSensitive: (...v) => ctx.secret(...v),
       });
       const raw = await c.listProfiles();
       const profiles = parseProfiles(raw);
-      ctx.redact(...profiles.flatMap((p) => p.holderNames));
       await ctx.capture.save("profiles", scrubForCapture(raw));
       profile = pickProfile(profiles, profileType);
       client = c;
@@ -166,7 +165,6 @@ export function createWiseApiProvider(deps: WiseApiDeps = {}): BankProvider {
           ...w,
         });
         const st = parseStatement(raw);
-        ctx.redact(...st.holderNames);
         await ctx.capture.save(
           `statement-${balance.currency.toLowerCase()}`,
           scrubForCapture(raw),

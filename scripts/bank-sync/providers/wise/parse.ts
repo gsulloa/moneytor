@@ -53,10 +53,10 @@ const statementSchema = z.object({
 
 export const STATEMENT_MAX_DAYS = 469;
 export type WiseProfileType = "personal" | "business";
-export type WiseProfile = { id: number; type: WiseProfileType; holderNames: string[] };
+export type WiseProfile = { id: number; type: WiseProfileType };
 export type WiseBalance = { id: number; currency: string };
 export type WiseStatementTx = z.infer<typeof txSchema>;
-export type WiseStatement = { holderNames: string[]; transactions: WiseStatementTx[] };
+export type WiseStatement = { transactions: WiseStatementTx[] };
 export type StatementWindow = { intervalStart: string; intervalEnd: string };
 
 function validate<T>(schema: z.ZodType<T>, raw: unknown, what: string): T {
@@ -69,12 +69,6 @@ function validate<T>(schema: z.ZodType<T>, raw: unknown, what: string): T {
     throw new BankSyncError("provider", `Respuesta inesperada de Wise (${what}): ${detail}`);
   }
   return parsed.data;
-}
-
-function holderName(h: { firstName?: string | null; lastName?: string | null } | null | undefined): string[] {
-  if (!h) return [];
-  const full = `${h.firstName ?? ""} ${h.lastName ?? ""}`.trim();
-  return full ? [full] : [];
 }
 
 export function parseProfileType(value: string | undefined): WiseProfileType {
@@ -93,8 +87,8 @@ export function parseProfiles(raw: unknown): WiseProfile[] {
   const out: WiseProfile[] = [];
   for (const p of list) {
     const t = p.type.toLowerCase();
-    if (t === "personal") out.push({ id: p.id, type: "personal", holderNames: holderName(p) });
-    else if (t === "business") out.push({ id: p.id, type: "business", holderNames: [] });
+    if (t === "personal") out.push({ id: p.id, type: "personal" });
+    else if (t === "business") out.push({ id: p.id, type: "business" });
   }
   return out;
 }
@@ -152,7 +146,7 @@ export function wiseAccounts(
 
 export function parseStatement(raw: unknown): WiseStatement {
   const st = validate(statementSchema, raw, "extracto");
-  return { holderNames: holderName(st.accountHolder), transactions: st.transactions };
+  return { transactions: st.transactions };
 }
 
 function numberToPlain(v: number): string {

@@ -420,15 +420,12 @@ export function createWiseWebProvider(
       }
 
       const holderNames = extractHolderNames(profileJsons, profileId);
-      if (holderNames.length > 0) ctx.redact(...holderNames);
       const result = normalizeActivities(acts, {
         range: ctx.range,
         accounts,
         details: detailCache,
         holderNames,
       });
-      // Primero se registra la PII; después se emiten los avisos.
-      if (result.pii.length > 0) ctx.redact(...result.pii);
       for (const w of result.warnings) ctx.log.warn(w);
       ctx.log.debug(
         `Wise: ${result.stats.bridge} envíos puente, ${result.stats.balance} pagados con saldo.`,

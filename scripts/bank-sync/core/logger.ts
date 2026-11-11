@@ -1,10 +1,10 @@
-// Logs por stderr y tabla por stdout, siempre a través del redactor.
+// Logs por stderr y tabla por stdout; los secretos registrados se ocultan.
 import type { Logger } from "./provider.ts";
-import type { Redactor } from "./sanitize.ts";
+import type { SecretScrubber } from "./secrets.ts";
 
-export function createLogger(redactor: Redactor, opts?: { debug?: boolean }): Logger {
+export function createLogger(scrubber: SecretScrubber, opts?: { debug?: boolean }): Logger {
   const write = (prefix: string, msg: string) => {
-    process.stderr.write(`${prefix}${redactor.text(msg)}\n`);
+    process.stderr.write(`${prefix}${scrubber.text(msg)}\n`);
   };
   return {
     info: (m) => write("", m),
@@ -16,7 +16,7 @@ export function createLogger(redactor: Redactor, opts?: { debug?: boolean }): Lo
   };
 }
 
-/** Escribe en stdout (ya enmascarado), con salto de línea final. */
-export function writeOut(redactor: Redactor, text: string): void {
-  process.stdout.write(`${redactor.text(text)}\n`);
+/** Escribe en stdout (sin secretos), con salto de línea final. */
+export function writeOut(scrubber: SecretScrubber, text: string): void {
+  process.stdout.write(`${scrubber.text(text)}\n`);
 }

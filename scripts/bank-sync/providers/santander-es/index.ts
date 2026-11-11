@@ -26,7 +26,6 @@ import {
   iban4,
   normalizeMovements,
   oldestDate,
-  parseAccountHolder,
   parseGp,
   parseTransactionsPage,
   scrubCapture,
@@ -154,13 +153,6 @@ export function createSantanderEsProvider(deps: SantanderEsDeps = {}): BankProvi
         );
       }
 
-      for (const a of accounts) {
-        ctx.redact(a.iban, a.iban.replace(/(.{4})/g, "$1 ").trim());
-        if (a.nationalId) ctx.redact(a.nationalId);
-      }
-      const holder = parseAccountHolder(accountRaw);
-      if (holder) ctx.redact(holder);
-
       if (ctx.capture.enabled) {
         await ctx.capture.save("gp", scrubCapture(gpRaw, activeIban), "json");
         if (accountRaw !== null) {
@@ -185,8 +177,6 @@ export function createSantanderEsProvider(deps: SantanderEsDeps = {}): BankProvi
           if (parsed.scaRequired) throw new BankSyncError("second_factor", SAN_MSG.sca);
           rows.push(...parsed.rows);
           if (ctx.capture.enabled) {
-            // Los nombres de contraparte viven en `description`: registrarlos antes de guardar.
-            ctx.redact(...normalizeMovements(parsed.rows, account.currency).pii);
             await ctx.capture.save(`transactions-${n}`, scrubCapture(pages.get(key), activeIban), "json");
           }
           if (!parsed.next) break;
@@ -223,8 +213,7 @@ export function createSantanderEsProvider(deps: SantanderEsDeps = {}): BankProvi
           key = offset;
         }
 
-        const { movements, invalid, pii } = normalizeMovements(rows, account.currency);
-        ctx.redact(...pii);
+        const { movements, invalid } = normalizeMovements(rows, account.currency);
         if (invalid > 0) {
           ctx.log.warn(`Santander: ${invalid} movimientos con formato inesperado se omitieron.`);
         }

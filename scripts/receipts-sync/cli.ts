@@ -17,7 +17,8 @@ import type { ScriptDb } from "../bank-sync/core/db.ts";
 import { BankSyncError, exitCodeFor } from "../bank-sync/core/errors.ts";
 import { acquireLock, releaseLock } from "../bank-sync/core/lock.ts";
 import { findUserIdByEmail } from "../bank-sync/core/repo.ts";
-import { createRedactor } from "../bank-sync/core/sanitize.ts";
+import { createSecretScrubber } from "../bank-sync/core/secrets.ts";
+import type { SecretScrubber } from "../bank-sync/core/secrets.ts";
 import { buildHelp, parseCli, resolveSince } from "./core/args.ts";
 import type { ReceiptsCli } from "./core/args.ts";
 import { commitReceipts } from "./core/commit.ts";
@@ -45,11 +46,9 @@ import {
 } from "./core/repo.ts";
 import { createReceiptsRunner, openUrl } from "./core/system.ts";
 
-type Redactor = ReturnType<typeof createRedactor>;
-
-async function runAuth(redactor: Redactor): Promise<number> {
+async function runAuth(scrubber: SecretScrubber): Promise<number> {
   const client = readOAuthClient(process.env);
-  redactor.addSecret(client.clientSecret);
+  scrubber.addSecret(client.clientSecret);
   const runner = createReceiptsRunner();
   const pkce = createPkce();
   const lb = await startLoopback();
@@ -65,14 +64,14 @@ async function runAuth(redactor: Redactor): Promise<number> {
     );
     openUrl(url);
     const code = await lb.waitForCallback(pkce.state);
-    redactor.addSecret(code);
+    scrubber.addSecret(code);
     const { refreshToken, accessToken } = await exchangeCode(fetch, {
       ...client,
       code,
       verifier: pkce.verifier,
       redirectUri: lb.redirectUri,
     });
-    redactor.addSecret(refreshToken, accessToken);
+    scrubber.addSecret(refreshToken, accessToken);
     await saveRefreshToken(runner, refreshToken);
     process.stderr.write("Autorización guardada en el Llavero (moneytor.receipts-sync.gmail).\n");
     return 0;
@@ -84,9 +83,8 @@ async function runAuth(redactor: Redactor): Promise<number> {
 async function runMercadona(
   parsed: Extract<ReceiptsCli, { kind: "run" }>,
   today: string,
-  redactor: Redactor,
+  scrubber: SecretScrubber,
 ): Promise<number> {
-  redactor.allow(parsed.email);
   const { merchant, until } = parsed;
   const lockFile = join(process.cwd(), ".bank-sync", "receipts-sync.lock");
   const token = randomUUID();
@@ -105,11 +103,11 @@ async function runMercadona(
   let close: (() => Promise<void>) | null = null;
   try {
     const refreshToken = await readRefreshToken(createReceiptsRunner());
-    redactor.addSecret(refreshToken);
+    scrubber.addSecret(refreshToken);
     const client = readOAuthClient(process.env);
-    redactor.addSecret(client.clientSecret);
+    scrubber.addSecret(client.clientSecret);
     const accessToken = await refreshAccessToken(fetch, { ...client, refreshToken });
-    redactor.addSecret(accessToken);
+    scrubber.addSecret(accessToken);
 
     const dbUrl = scriptDatabaseUrl(process.env);
     process.stderr.write(`Base de datos: ${describeDatabase(dbUrl)}\n`);
@@ -134,7 +132,7 @@ async function runMercadona(
     const source = createGmailSource({
       accessToken,
       fetch,
-      log: (l) => process.stderr.write(`${redactor.text(l)}\n`),
+      log: (l) => process.stderr.write(`${scrubber.text(l)}\n`),
     });
     const outcomes: ReceiptOutcome[] = [];
     const onAttachment = async (a: ReceiptAttachment): Promise<void> => {
@@ -197,11 +195,11 @@ async function runMercadona(
     }
     const decisions = planReceiptLinks(toLink, candidates, format.bankNoteRe);
 
-    process.stdout.write(`${redactor.text(renderTable(rows, decisions))}\n\n`);
+    process.stdout.write(`${scrubber.text(renderTable(rows, decisions))}\n\n`);
     const rowKeys = new Set(rows.map((r) => r.externalId));
     const relinkOnly = relink.filter((r) => !rowKeys.has(r.externalId));
     const relinkTable = renderRelinkTable(relinkOnly, decisions);
-    if (relinkTable !== null) process.stdout.write(`${redactor.text(relinkTable)}\n\n`);
+    if (relinkTable !== null) process.stdout.write(`${scrubber.text(relinkTable)}\n\n`);
 
     let committed: ReceiptCommitResult | null = null;
     if (parsed.commit) {
@@ -220,7 +218,7 @@ async function runMercadona(
       committed = await commitReceipts(db, userId, merchant, { since, until }, creates, writes);
     }
     process.stdout.write(
-      `${redactor.text(
+      `${scrubber.text(
         renderSummary({
           counts,
           messages,
@@ -239,7 +237,7 @@ async function runMercadona(
   }
 }
 
-async function main(argv: string[], redactor: Redactor): Promise<number> {
+async function main(argv: string[], scrubber: SecretScrubber): Promise<number> {
   const cwd = process.cwd();
   if (!existsSync(join(cwd, "scripts/receipts-sync/cli.ts"))) {
     process.stderr.write("Error: ejecuta `pnpm receipts-sync` desde la raíz del repo.\n");
@@ -258,27 +256,27 @@ async function main(argv: string[], redactor: Redactor): Promise<number> {
     process.stdout.write(buildHelp());
     return 0;
   }
-  if (parsed.kind === "auth") return runAuth(redactor);
-  return runMercadona(parsed, today, redactor);
+  if (parsed.kind === "auth") return runAuth(scrubber);
+  return runMercadona(parsed, today, scrubber);
 }
 
-const redactor = createRedactor();
-main(process.argv.slice(2), redactor)
+const scrubber = createSecretScrubber();
+main(process.argv.slice(2), scrubber)
   .then((code) => {
     process.exitCode = code;
   })
   .catch((e: unknown) => {
     const debug = process.env.RECEIPTS_SYNC_DEBUG === "1";
     if (e instanceof BankSyncError) {
-      const msg = redactor.text(e.message);
+      const msg = scrubber.text(e.message);
       process.stderr.write(
         e.code === "usage" ? `Error: ${msg}\nUsa --help para ver las opciones.\n` : `Error: ${msg}\n`,
       );
       process.exitCode = exitCodeFor(e);
       return;
     }
-    const msg = redactor.text(e instanceof Error ? e.message : String(e));
+    const msg = scrubber.text(e instanceof Error ? e.message : String(e));
     process.stderr.write(`Error inesperado: ${msg}\n`);
-    if (debug && e instanceof Error && e.stack) process.stderr.write(`${redactor.text(e.stack)}\n`);
+    if (debug && e instanceof Error && e.stack) process.stderr.write(`${scrubber.text(e.stack)}\n`);
     process.exitCode = exitCodeFor(e);
   });

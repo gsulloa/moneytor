@@ -100,16 +100,14 @@ test("perfiles", () => {
   assert.deepEqual(pickProfile(profiles, "personal"), {
     id: 14575282,
     type: "personal",
-    holderNames: ["Oliver Wilson"],
   });
   assert.deepEqual(pickProfile(profiles, "business"), {
     id: 14575290,
     type: "business",
-    holderNames: [],
   });
   const isConfig = (e: unknown) => e instanceof BankSyncError && e.code === "config";
   assert.throws(() => pickProfile([], "personal"), isConfig);
-  const biz = { id: 1, type: "business" as const, holderNames: [] };
+  const biz = { id: 1, type: "business" as const };
   assert.throws(() => pickProfile([biz, { ...biz, id: 2 }], "business"), isConfig);
 });
 

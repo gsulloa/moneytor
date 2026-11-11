@@ -19,7 +19,6 @@ const fxText = (name: string): string =>
 function makeCtx() {
   const logs: string[] = [];
   const saves: { name: string; data: unknown }[] = [];
-  const redacted: string[] = [];
   const push = (m: string) => void logs.push(m);
   const ctx = {
     providerId: "bancochile",
@@ -32,7 +31,7 @@ function makeCtx() {
       enabled: true,
       save: async (name: string, data: unknown) => void saves.push({ name, data }),
     },
-    redact: (...v: string[]) => void redacted.push(...v),
+    secret: () => {},
     browser: async () => {
       throw new Error("sin navegador");
     },
@@ -41,7 +40,7 @@ function makeCtx() {
       throw new Error("sin 2FA manual");
     },
   } as ProviderContext;
-  return { ctx, logs, saves, redacted };
+  return { ctx, logs, saves };
 }
 
 type Body = {
@@ -235,11 +234,8 @@ test("un RUT inválido no abre sesión", async () => {
   assert.equal(m.opened(), 0);
 });
 
-test("no se filtra PII en logs ni capturas", async () => {
+test("no se filtran la clave ni los campos quitados de las capturas", async () => {
   const f = await runFlow();
-  for (const v of ["MARIA JOSE PEREZ SOTO", "12345678-5", "12345671", "PEREZ SOTO MARIA JOSE"]) {
-    assert.ok(f.redacted.includes(v), v);
-  }
   const logs = f.logs.join("\n");
   for (const v of [PASSWORD, "12345678", "12345671"]) assert.ok(!logs.includes(v), v);
   const dump = JSON.stringify(f.saves);

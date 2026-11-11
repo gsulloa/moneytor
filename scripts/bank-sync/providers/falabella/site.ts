@@ -64,7 +64,7 @@ const pageSummarySchema = z.object({
   text: z.string(),
 });
 
-const diagSuffix = (p: string | null): string => (p ? ` Diagnóstico sanitizado en ${p}.` : "");
+const diagSuffix = (p: string | null): string => (p ? ` Diagnóstico guardado en ${p}.` : "");
 
 export function antibotError(headful: boolean, diagnosticPath: string | null = null): BankSyncError {
   return new BankSyncError(

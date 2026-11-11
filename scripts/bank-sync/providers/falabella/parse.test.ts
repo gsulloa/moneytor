@@ -7,7 +7,6 @@ import {
   classifyLoginText,
   dedupeMovements,
   filterRange,
-  holderNamesFromGlosas,
   classifyHomePage,
   isAntibotBlock,
   isMaintenanceNotice,
@@ -117,8 +116,6 @@ test("parseProductLinks sobre el home sintético", () => {
     kind: "checking",
     currency: "CLP",
   });
-  assert.ok(cc.sensitive.includes("0 000 123456 7"));
-  assert.ok(cc.sensitive.includes("00001234567"));
   assert.deepEqual(cmr.account, {
     ref: "falabella:cmr:4321",
     name: "CMR Mastercard Elite 4321",
@@ -316,19 +313,6 @@ test("pickBillingDates", () => {
   );
   assert.deepEqual(pickBillingDates([], RANGE), []);
   assert.deepEqual(pickBillingDates(["xx", "25/10/2026", "31/02/2026"], RANGE), ["25/10/2026"]);
-});
-
-test("holderNamesFromGlosas", () => {
-  assert.deepEqual(
-    holderNamesFromGlosas([
-      "TRANSF. DE ANA ROJAS VIDAL",
-      "Transf para Pago Tarjeta CMR",
-      "TRANSFERENCIA A JUAN PEREZ",
-      "TRANSF. DE CUENTA CORRIENTE",
-      "TRANSF. DE MERCADOPAGO",
-    ]),
-    ["ANA ROJAS VIDAL", "JUAN PEREZ"],
-  );
 });
 
 test("classifyLoginText e isMaintenanceText", () => {

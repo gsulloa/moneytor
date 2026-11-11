@@ -13,7 +13,7 @@ export type ProviderRun = {
   exitCode: number | null;
   /** "ok" | BankSyncErrorCode | "unexpected" | "timeout" | "paused" | "missing_credentials" | "keychain_error" | "interrupted" */
   code: string;
-  /** texto corto ya redactado, sin glosas */
+  /** texto corto, sin glosas */
   summary: string;
 };
 export type ProviderState = {
