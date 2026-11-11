@@ -14,6 +14,7 @@ const RESULT_WAIT_MS = 60_000;
 const POLL_MS = 1_000;
 const HUMAN_WAIT_MS = 180_000;
 const NETWORK_IDLE_MS = 15_000;
+const HOME_LOAD_MS = 20_000;
 
 export const BCH_SELECTORS = {
   rut: "#ppriv_per-login-click-input-rut",
@@ -191,6 +192,13 @@ export async function loginWithBrowser(
     }
   }
 
+  // Antes de la primera consulta: dar tiempo a que el portal termine de inicializar la sesión.
+  // Con tope; si vence, se sigue y el reintento del cliente cubre un 5xx pasajero.
+  const homeReady = await page
+    .waitForURL(BCH_HOME_URL_RE, { waitUntil: "load", timeout: HOME_LOAD_MS })
+    .then(() => true)
+    .catch(() => false);
+  if (!homeReady) ctx.log.debug("Banco de Chile: el home no terminó de cargar a tiempo; se continúa.");
   await page.waitForLoadState("networkidle", { timeout: NETWORK_IDLE_MS }).catch(() => {});
   ctx.log.info("Sesión iniciada en Banco de Chile.");
   return pageTransport(page);

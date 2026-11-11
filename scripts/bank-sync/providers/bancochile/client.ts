@@ -1,4 +1,5 @@
 // Cliente de la API JSON del portal de Banco de Chile sobre un transporte inyectable. Sin Playwright.
+// Reintenta 502/503/504 y errores de red (solo lectura, tras el login).
 import { BankSyncError } from "../../core/errors.ts";
 import type { DateRange, Logger } from "../../core/provider.ts";
 import {
@@ -18,6 +19,12 @@ import type {
   BchMethod,
 } from "./endpoints.ts";
 import { MAX_CARTOLA_PAGES, chileMidnightIso, nextCartolaPage } from "./parse.ts";
+
+/** Status HTTP pasajeros (gateway/proxy) que se reintentan en consultas de lectura tras el login. */
+const RETRYABLE_STATUS: ReadonlySet<number> = new Set([502, 503, 504]);
+/** Esperas entre reintentos; el largo es la cantidad máxima de reintentos. */
+export const BCH_RETRY_DELAYS_MS: readonly number[] = [3_000, 8_000];
+const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export type BchResponse = { status: number; text: string };
 export type BchTransport = (req: {
@@ -52,19 +59,16 @@ export function createBchClient(opts: {
   transport: BchTransport;
   log: Logger;
   pause: () => Promise<void>;
+  /** Esperas antes de cada reintento ante 502/503/504 o error de red. Default BCH_RETRY_DELAYS_MS. */
+  retryDelaysMs?: readonly number[];
+  /** Inyectable para tests. Default: setTimeout real. */
+  sleep?: (ms: number) => Promise<void>;
 }): BchClient {
+  const delays = opts.retryDelaysMs ?? BCH_RETRY_DELAYS_MS;
+  const sleep = opts.sleep ?? realSleep;
   let first = true;
 
-  async function call(e: BchEndpoint, body?: unknown): Promise<unknown> {
-    if (!first) await opts.pause();
-    first = false;
-    opts.log.debug(`Banco de Chile ${e.method} ${e.op}`);
-    let res: BchResponse;
-    try {
-      res = await opts.transport({ method: e.method, url: bchUrl(e), body });
-    } catch {
-      throw new BankSyncError("provider", `No se pudo consultar Banco de Chile (${e.op}).`);
-    }
+  function parseResponse(e: BchEndpoint, res: BchResponse): unknown {
     if (res.status === 401 || res.status === 403) {
       throw new BankSyncError(
         "auth",
@@ -90,6 +94,49 @@ export function createBchClient(opts: {
       return JSON.parse(res.text) as unknown;
     } catch {
       throw new BankSyncError("provider", `Respuesta no JSON de Banco de Chile en ${e.op}.`);
+    }
+  }
+
+  async function call(e: BchEndpoint, body?: unknown): Promise<unknown> {
+    if (!first) await opts.pause();
+    first = false;
+    const max = delays.length;
+    const total = max + 1;
+    for (let attempt = 0; ; attempt++) {
+      opts.log.debug(`Banco de Chile ${e.method} ${e.op}`);
+      let res: BchResponse | null = null;
+      try {
+        res = await opts.transport({ method: e.method, url: bchUrl(e), body });
+      } catch {
+        res = null;
+      }
+      if (res === null) {
+        if (attempt < max) {
+          opts.log.warn(
+            `No se pudo consultar Banco de Chile (${e.op}); reintento ${attempt + 1}/${max} en ${delays[attempt] / 1000} s.`,
+          );
+          await sleep(delays[attempt]);
+          continue;
+        }
+        throw new BankSyncError(
+          "network",
+          `No se pudo consultar Banco de Chile (${e.op}) tras ${total} intentos; se reintentará en la próxima corrida.`,
+        );
+      }
+      if (RETRYABLE_STATUS.has(res.status)) {
+        if (attempt < max) {
+          opts.log.warn(
+            `Banco de Chile respondió HTTP ${res.status} en ${e.op}; reintento ${attempt + 1}/${max} en ${delays[attempt] / 1000} s.`,
+          );
+          await sleep(delays[attempt]);
+          continue;
+        }
+        throw new BankSyncError(
+          "network",
+          `Banco de Chile tuvo un error temporal (HTTP ${res.status}) en ${e.op}; se reintentará en la próxima corrida.`,
+        );
+      }
+      return parseResponse(e, res);
     }
   }
 
