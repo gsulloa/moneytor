@@ -144,6 +144,7 @@ export type DonutSegment = {
   color: string | null;
   isOther: boolean;
   amountMinor: number;
+  percent: number; // % entero del gasto total (igual que la lista)
 };
 
 /**
@@ -158,6 +159,7 @@ export function buildDonutSegments(summary: CurrencySummary | undefined): DonutS
     color: e.color,
     isOther: false,
     amountMinor: e.amountMinor,
+    percent: e.percent,
   }));
   if (summary.otherExpenses) {
     segments.push({
@@ -166,6 +168,7 @@ export function buildDonutSegments(summary: CurrencySummary | undefined): DonutS
       color: null,
       isOther: true,
       amountMinor: Number(summary.otherExpenses.amountMinor),
+      percent: summary.otherExpenses.percent,
     });
   }
   return segments;

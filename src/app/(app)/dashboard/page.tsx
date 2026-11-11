@@ -6,14 +6,11 @@ export const metadata = { title: "Dashboard" };
 
 export default function DashboardPage({ searchParams }: PageProps<"/dashboard">) {
   return (
-    <div className="flex flex-col gap-4">
-      <div>
-        <h1 className="text-2xl font-semibold">Dashboard</h1>
-        <p className="text-sm text-muted-foreground">Tu resumen por moneda, sin conversiones.</p>
-      </div>
+    <>
+      <h1 className="sr-only">Dashboard</h1>
       <Suspense fallback={<DashboardSkeleton />}>
         <DashboardContent searchParams={searchParams} />
       </Suspense>
-    </div>
+    </>
   );
 }

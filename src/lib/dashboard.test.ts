@@ -125,6 +125,8 @@ test("buildDonutSegments", () => {
   assert.equal(seg[5].isOther, true);
   assert.equal(seg[5].key, "other");
   assert.equal(seg[5].amountMinor, 30);
+  assert.equal(seg[0].percent, 25);
+  assert.equal(seg[5].percent, 10);
 
   const [two] = buildPeriodSummary([
     row("CLP", "expense", "A", 60, 100),
@@ -132,6 +134,7 @@ test("buildDonutSegments", () => {
   ]);
   assert.equal(buildDonutSegments(two).length, 2);
   assert.equal(buildDonutSegments(two).some((s) => s.isOther), false);
+  assert.deepEqual(buildDonutSegments(two).map((s) => s.percent), [60, 40]);
   assert.deepEqual(buildDonutSegments(undefined), []);
 });
 

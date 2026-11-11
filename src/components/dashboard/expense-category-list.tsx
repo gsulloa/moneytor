@@ -10,7 +10,7 @@ import { buildMovimientosHref } from "@/lib/transactions";
 const ROW_FOCUS =
   "outline-none focus-visible:ring-[3px] focus-visible:ring-ring";
 
-/** Lista accesible del gasto por categoría: es la fuente de verdad de la dona (que es decorativa). */
+/** Lista accesible del gasto por categoría: detalle completo; la dona muestra solo el top y "Otras". */
 export function ExpenseCategoryList({
   currency,
   expenses,
