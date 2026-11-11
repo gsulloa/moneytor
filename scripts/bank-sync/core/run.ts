@@ -9,6 +9,7 @@ import { buildCategorizer, parseRules, UNCATEGORIZED_CATEGORY_NAME } from "./cat
 import type { SyncRule } from "./categorize.ts";
 import { commitPlan } from "./commit.ts";
 import { createCapture } from "./capture.ts";
+import { createDiagnostics } from "./diagnostics.ts";
 import { createProviderContext } from "./context.ts";
 import { connectScriptDb, describeDatabase, scriptDatabaseUrl } from "./db.ts";
 import { planSync } from "./engine.ts";
@@ -148,6 +149,12 @@ export async function runSync(
       redactor,
       log,
     });
+    const diagnostics = createDiagnostics({
+      root: opts.repoRoot,
+      providerId: opts.providerId,
+      redactor,
+      log,
+    });
     created = createProviderContext({
       providerId: opts.providerId,
       range,
@@ -158,6 +165,7 @@ export async function runSync(
       repoRoot: opts.repoRoot,
       log,
       capture,
+      diagnostics,
       redactor,
       emit: deps?.emit,
     });

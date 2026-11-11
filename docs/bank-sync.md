@@ -50,7 +50,7 @@ pnpm bank-sync <proveedor> --help   # incluye los parámetros del proveedor
 | 11 | `blocked` | Clave bloqueada en el banco. |
 | 12 | `second_factor` | No se completó el segundo factor a tiempo (o falta `--headful`). |
 | 13 | `captcha` | El banco pidió captcha. |
-| 14 | `maintenance` | Sitio del banco en mantención. |
+| 14 | `maintenance` | Sitio del banco en mantención (aviso principal o HTTP 5xx). |
 | 15 | `antibot` | El sitio bloqueó el navegador (anti-bot, p. ej. Banco Falabella con 403 sin ventana, o Incapsula en Banco de Chile). No es un bloqueo de clave: la agenda no pausa. |
 | 16 | `network` | No se pudo cargar el sitio del banco (falla de red, `net::ERR_ABORTED`, timeouts, HTTP 5xx) ni tras 1 reintento. La agenda notifica pero no pausa. |
 | 20 | `provider` | Error del proveedor (la página cambió, datos inválidos). |
@@ -455,15 +455,27 @@ La clave se pide oculta. `--link` guarda los enlaces de cuentas aunque no haya `
 tabla; si algo se ve mal, comparte las capturas sanitizadas de `.bank-sync/captures/falabella-<fecha>/`
 (revísalas antes). Recién después corre con `--commit`.
 
-### Página sin formulario de login
+### Mantención, anti-bot y página degradada
 
-Falabella a veces entrega, tras varias visitas seguidas, una página degradada o bloqueada sin el
-formulario de login. Si "Mi Cuenta", el campo RUT, "Clave internet" o "Ingresar" no aparecen (timeout)
-**antes** de enviar la clave, el proveedor falla con `antibot` (exit 15): "Banco Falabella entregó una
-página sin el formulario de login (posible bloqueo temporal). No se envió tu clave; se reintentará en
-la próxima corrida." Si la página muestra "¡Oops, tuvimos un problema" o "No pudimos conectarnos", el
-mensaje lo indica. La agenda notifica y no se pausa. No se reintenta el envío de la clave (máximo un
-login por corrida); los timeouts posteriores al envío conservan su clasificación.
+Tras cargar el home, el proveedor espera hasta 15 s a que aparezca «Mi Cuenta». Si no aparece:
+
+- 403/429 o una página de bloqueo/WAF (p. ej. «¡Oops, tuvimos un problema», «Access Denied») → `antibot` (15).
+- HTTP 5xx, o un aviso de mantención como contenido principal (título, encabezado visible o página
+  corta) → `maintenance` (14).
+- Cualquier otra cosa es una página degradada → `antibot` (15). Falabella a veces entrega, tras varias
+  visitas seguidas, una página sin el formulario de login; también se reporta así si «Mi Cuenta», el
+  campo RUT, «Clave internet» o «Ingresar» no aparecen (timeout) **antes** de enviar la clave.
+
+En todos los casos **no se envió la clave**. Un texto suelto con «mantención» en una página normal ya
+no se reporta como mantención (#90). `antibot` no pausa la agenda y se reintenta en la próxima corrida
+(`blocked` queda reservado a «clave bloqueada»). No se reintenta el envío de la clave (máximo un login
+por corrida); los timeouts posteriores al envío conservan su clasificación.
+
+**Diagnósticos.** En esos fallos previos al envío se guarda siempre (sin `--capture`) una carpeta
+`.bank-sync/diagnostics/falabella-<fecha>-<caso>/` con `meta.json`, `page.txt` (texto visible redactado)
+y `screenshot.png` del home antes de tipear nada (solo cuando falla la clasificación del home; permisos
+0600/0700). Nunca HTML, cookies, storage, headers, tokens ni la query de la URL. Revísalos antes de
+compartir y nunca adjuntes la captura en issues o PRs.
 
 ### Popups después del login
 
@@ -488,6 +500,9 @@ Los selectores y tiempos están en `providers/falabella/selectors.ts` (`overlay`
 - Con `--save-session`, Falabella intenta reutilizar la sesión guardada también en headless
   (**NO VERIFICADO** con el sitio real): navega a la página de sesión iniciada y, si el banco la
   reconoce, no ingresa la clave; si no, hace el login normal (1 intento).
+  Con la agenda (09:30 y 21:00) la sesión guardada tiene ~12 h y lo esperable es que el banco ya la
+  haya caducado y no sirva; el log indica la antigüedad del archivo y la ruta donde quedó la
+  verificación. La reutilización sigue **NO VERIFICADA**.
 
 ### Cómo se leen los movimientos
 

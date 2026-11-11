@@ -67,3 +67,13 @@ export const CMR_HTML = `(() => {
 })()`;
 
 export const BODY_TEXT = `(() => (document.body ? document.body.innerText : ""))()`;
+
+// innerText vacío = encabezado oculto, así se excluyen los no visibles.
+export const PAGE_SUMMARY = `(() => ({
+  title: document.title || "",
+  headings: Array.from(document.querySelectorAll("h1, h2, [role=heading]"))
+    .map((el) => (el.innerText || "").replace(/\\s+/g, " ").trim())
+    .filter((t) => t.length > 0)
+    .slice(0, 20),
+  text: document.body ? document.body.innerText : "",
+}))()`;

@@ -482,11 +482,43 @@ export function classifyLoginText(
   return null;
 }
 
-/** El home responde 403 o muestra la página de error del anti-bot (típico con Chromium sin ventana). */
-export function isAntibotBlock(input: { status: number | null; text: string }): boolean {
-  return input.status === 403 || FALABELLA.loginErrors.antibot.test(input.text);
+export type PageSummary = { title: string; headings: readonly string[]; text: string };
+export type HomeVerdict = "ok" | "antibot" | "maintenance" | "degraded";
+
+/** 403/429, la página de error de Falabella o una página genérica de WAF. Solo detección. */
+export function isAntibotBlock(input: {
+  status: number | null;
+  text: string;
+  title?: string;
+}): boolean {
+  if (input.status === 403 || input.status === 429) return true;
+  const e = FALABELLA.loginErrors;
+  const title = input.title ?? "";
+  return e.antibot.test(input.text) || e.waf.test(input.text) || e.antibot.test(title) || e.waf.test(title);
 }
 
 export function isMaintenanceText(text: string): boolean {
   return FALABELLA.loginErrors.maintenance.test(text);
+}
+
+/** Mantención solo si el aviso es el contenido principal: título, encabezado visible o página corta. */
+export function isMaintenanceNotice(p: PageSummary): boolean {
+  if (isMaintenanceText(p.title) || p.headings.some(isMaintenanceText)) return true;
+  const compact = p.text.replace(/\s+/g, " ").trim();
+  return (
+    compact.length > 0 &&
+    compact.length <= FALABELLA.home.maintenanceMaxText &&
+    isMaintenanceText(compact)
+  );
+}
+
+export function classifyHomePage(
+  input: PageSummary & { status: number | null; loginEntryVisible: boolean },
+): HomeVerdict {
+  if (input.status === 403 || input.status === 429) return "antibot";
+  if (input.loginEntryVisible) return "ok";
+  if (isAntibotBlock({ status: input.status, text: input.text, title: input.title })) return "antibot";
+  if (input.status !== null && input.status >= 500) return "maintenance";
+  if (isMaintenanceNotice(input)) return "maintenance";
+  return "degraded";
 }

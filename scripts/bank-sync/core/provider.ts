@@ -9,6 +9,7 @@
 // Reglas: máximo 1 intento de login por corrida. Sin bypass de 2FA ni captcha.
 import type { BrowserContext, Page } from "playwright";
 
+import type { Diagnostics } from "./diagnostics.ts";
 import type { HumanWaitKind } from "./events.ts";
 
 import type { DateRange, ExternalAccount, ExternalMovement, ProviderId } from "../../../src/lib/sync-engine/types.ts";
@@ -52,6 +53,10 @@ export type ProviderContext = {
   readonly restoredSession?: boolean;
   readonly log: Logger;
   readonly capture: Capture;
+  /** Diagnóstico sanitizado siempre activo para fallos previos al login (.bank-sync/diagnostics/). */
+  readonly diagnostics?: Diagnostics;
+  /** mtime del archivo de sesión restaurado (no se lee su contenido); null/undefined si no hay. */
+  readonly restoredSessionSavedAt?: Date | null;
   /** Registra PII (nombre del titular, RUT, números de cuenta) para enmascararla en logs y capturas. */
   redact(...values: string[]): void;
   /** Navegador Playwright perezoso, una instancia por corrida. El core lo cierra (y guarda la sesión con --save-session). */

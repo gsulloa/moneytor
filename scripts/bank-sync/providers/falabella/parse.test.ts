@@ -8,7 +8,9 @@ import {
   dedupeMovements,
   filterRange,
   holderNamesFromGlosas,
+  classifyHomePage,
   isAntibotBlock,
+  isMaintenanceNotice,
   isMaintenanceText,
   normalizeCcRows,
   normalizeCmrRows,
@@ -368,4 +370,89 @@ test("detectCmrGap: estado de cuenta 19/10 y últimos desde 05/11", () => {
   // Sin estado de cuenta o sin filas en «Últimos movimientos»: no se puede afirmar nada
   assert.equal(detectCmrGap(ultimos, null, range), null);
   assert.equal(detectCmrGap([], latest, range), null);
+});
+
+const LONG_HOME =
+  "Productos Cuentas Tarjetas Créditos Seguros Inversiones Ayuda Sucursales Hazte cliente Simula tu crédito. ".repeat(
+    8,
+  );
+
+test("isAntibotBlock detecta páginas genéricas de WAF", () => {
+  assert.equal(isAntibotBlock({ status: 200, text: "Access Denied. Reference #18.2f3a.1700000000" }), true);
+  assert.equal(isAntibotBlock({ status: 200, text: "", title: "Just a moment..." }), true);
+  assert.equal(
+    isAntibotBlock({ status: 200, text: "Request unsuccessful. Incapsula incident ID: 000-000" }),
+    true,
+  );
+  assert.equal(isAntibotBlock({ status: 200, text: "Hazte cliente Mi Cuenta" }), false);
+});
+
+test("isMaintenanceNotice: solo si el aviso es el contenido principal", () => {
+  const base = { title: "", headings: [] as string[], text: "" };
+  assert.equal(isMaintenanceNotice({ ...base, title: "Sitio en mantención" }), true);
+  assert.equal(
+    isMaintenanceNotice({ ...base, headings: ["Estamos en mantención"], text: LONG_HOME }),
+    true,
+  );
+  assert.equal(
+    isMaintenanceNotice({ ...base, text: "Estamos realizando una mantención programada. Vuelve pronto." }),
+    true,
+  );
+  assert.ok(LONG_HOME.length > 600);
+  assert.equal(
+    isMaintenanceNotice({ ...base, text: `${LONG_HOME} Cajeros fuera de servicio en sucursal Centro` }),
+    false,
+  );
+  assert.equal(
+    isMaintenanceNotice({ ...base, text: `${LONG_HOME} Seguro de mantención de hogar` }),
+    false,
+  );
+  assert.equal(isMaintenanceNotice(base), false);
+});
+
+test("classifyHomePage", () => {
+  const e = { title: "", headings: [] as string[], text: "" };
+  const cases: Array<[string, Parameters<typeof classifyHomePage>[0], string]> = [
+    ["403", { ...e, status: 403, loginEntryVisible: false }, "antibot"],
+    ["429", { ...e, status: 429, loginEntryVisible: false }, "antibot"],
+    [
+      "ok con texto sospechoso",
+      { ...e, status: 200, loginEntryVisible: true, text: `${LONG_HOME} no disponible temporalmente` },
+      "ok",
+    ],
+    ["ok con aviso corto", { ...e, status: 200, loginEntryVisible: true, text: "Sitio en mantención" }, "ok"],
+    [
+      "oops",
+      {
+        ...e,
+        status: 200,
+        loginEntryVisible: false,
+        text: "¡Oops, tuvimos un problema! No pudimos conectarnos a nuestro sitio",
+      },
+      "antibot",
+    ],
+    [
+      "waf gana a mantención",
+      { ...e, status: 200, loginEntryVisible: false, text: "Access Denied Reference #18.abc mantención" },
+      "antibot",
+    ],
+    ["503", { ...e, status: 503, loginEntryVisible: false }, "maintenance"],
+    [
+      "heading mantención",
+      { ...e, status: 200, loginEntryVisible: false, headings: ["Estamos en mantención"] },
+      "maintenance",
+    ],
+    [
+      "widget fuera de servicio",
+      { ...e, status: 200, loginEntryVisible: false, text: `${LONG_HOME} fuera de servicio` },
+      "degraded",
+    ],
+    ["sin status", { ...e, status: null, loginEntryVisible: false }, "degraded"],
+    [
+      "seguro de mantención",
+      { ...e, status: 200, loginEntryVisible: false, text: `${LONG_HOME} Seguro de mantención` },
+      "degraded",
+    ],
+  ];
+  for (const [name, input, expected] of cases) assert.equal(classifyHomePage(input), expected, name);
 });

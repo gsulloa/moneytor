@@ -27,6 +27,8 @@ export const FALABELLA = {
   home: {
     inicioCss: "a#Inicio",
     moreProductsName: /Mostrar otros productos/i,
+    /** Largo máximo (normalizado) del body para que un aviso de mantención domine la página. */
+    maintenanceMaxText: 600,
   },
   // Popups de marketing/encuestas que tapan los clics después del login (app-marketing).
   overlay: {
@@ -78,6 +80,8 @@ export const FALABELLA = {
       /(segundo factor|c[oó]digo de (verificaci[oó]n|seguridad)|clave din[aá]mica|mi\s?pass|te enviamos un c[oó]digo)/i,
     antibot: /(oops,?\s+tuvimos un problema|no pudimos conectarnos a nuestro sitio)/i,
     maintenance: /(mantenci[oó]n|fuera de servicio|no disponible temporalmente)/i,
+    // Solo detección de páginas genéricas de WAF; nunca se intenta evadir.
+    waf: /(access denied|acceso denegado|request (was )?blocked|request unsuccessful|incapsula|incident id|reference #\s?[0-9a-f.]+|attention required|just a moment|verif(y|ying) you are (a )?human|checking your browser|pardon our interruption|unusual traffic|tr[aá]fico inusual)/i,
   },
   // D-F3: "12345678-9" (dash) vs "123456789" (compact). Ajustar aquí si el input exige otro formato.
   rutTypingFormat: "dash" as "dash" | "compact",
@@ -95,5 +99,6 @@ export const FALABELLA = {
     networkIdle: 8_000,
     productsSettle: 15_000,
     productsStableMs: 2_000,
+    loginEntry: 15_000, // espera real a «Mi Cuenta» tras cargar el home
   },
 } as const;
