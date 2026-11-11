@@ -51,7 +51,7 @@ pnpm bank-sync <proveedor> --help   # incluye los parámetros del proveedor
 | 12 | `second_factor` | No se completó el segundo factor a tiempo (o falta `--headful`). |
 | 13 | `captcha` | El banco pidió captcha. |
 | 14 | `maintenance` | Sitio del banco en mantención. |
-| 15 | `antibot` | El sitio bloqueó el navegador (anti-bot, p. ej. Banco Falabella con 403 sin ventana). No es un bloqueo de clave: la agenda no pausa. |
+| 15 | `antibot` | El sitio bloqueó el navegador (anti-bot, p. ej. Banco Falabella con 403 sin ventana, o Incapsula en Banco de Chile). No es un bloqueo de clave: la agenda no pausa. |
 | 16 | `network` | No se pudo cargar el sitio del banco (falla de red, `net::ERR_ABORTED`, timeouts, HTTP 5xx) ni tras 1 reintento. La agenda notifica pero no pausa. |
 | 20 | `provider` | Error del proveedor (la página cambió, datos inválidos). |
 | 21 | `conflict` | Conflicto al escribir. |
@@ -270,7 +270,7 @@ aplican (error de uso si se combinan).
 
 `pnpm bank-sync:schedule install` instala un LaunchAgent de usuario (`cl.moneytor.bank-sync`) que,
 a ciertas horas, corre **Banco de Chile y después Banco Falabella** con
-`--commit --save-session --json-events`, sin terminal. Banco de Chile corre **sin ventana**; Banco Falabella corre **con ventana visible** (`--headful`), porque su sitio bloquea (403) a Chromium sin ventana. Mientras corre Falabella aparece una ventana de Chromium por alrededor de un minuto en cada horario, y se cierra sola al terminar: tu sesión de macOS debe estar activa (con sesión iniciada y pantalla desbloqueada). Si uno falla, el otro sigue. No hay cron ni
+`--commit --save-session --json-events`, sin terminal. Ambos bancos corren **con ventana visible** (`--headful`): Falabella porque su sitio bloquea (403) a Chromium sin ventana, y Banco de Chile porque puede pedir un captcha que solo tú puedes resolver. En cada horario aparece una ventana de Chromium un par de minutos y se cierra sola al terminar: tu sesión de macOS debe estar activa (con sesión iniciada y pantalla desbloqueada). Si el banco pide captcha, llega una notificación con sonido y tienes 3 minutos para resolverlo en esa ventana. Si uno falla, el otro sigue. No hay cron ni
 polling en Vercel o Neon: todo corre en tu Mac. Wise y Santander España no se agendan (necesitan
 `--connect` o captcha).
 
@@ -282,7 +282,7 @@ polling en Vercel o Neon: todo corre en tu Mac. Wise y Santander España no se a
 | Horarios | Por defecto **09:30 y 21:00** (hora local del Mac). `install --at 09:30,21:00`, máximo 4 al día (cada corrida inicia sesión en el banco). |
 | Mac dormido | launchd corre al despertar los horarios perdidos (los junta en una sola corrida). Si el Mac estaba **apagado**, no corre. |
 | Mi Pass | Al empezar a esperar la aprobación llega una notificación con sonido, antes de que corran los 180 s. |
-| Modo del navegador | Por banco, guardado en `schedule.json` (`modes`): `falabella: headful`, `bancochile: headless` por defecto. Se cambia con `install --headful <lista>` / `--headless <lista>` (ids separados por coma); `install --dry-run` y `status` muestran el modo efectivo. |
+| Modo del navegador | Por banco, guardado en `schedule.json` (`modes`): `bancochile: headful` y `falabella: headful` por defecto; `schedule.json` guarda solo los cambios respecto del default (`modesVersion: 2`). Un `schedule.json` de una instalación anterior se migra solo: lo que tenía el default de entonces (`bancochile: headless`) pasa al nuevo default sin reinstalar; para seguir sin ventana, `install --headless bancochile`. Se cambia con `install --headful <lista>` / `--headless <lista>` (ids separados por coma); `install --dry-run` y `status` muestran el modo efectivo. |
 | Pausa | `auth` y `blocked` pausan ese banco: las corridas siguientes lo saltan sin reintentar (no se bloquea la clave). `second_factor`, `captcha`, `maintenance`, `antibot`, `network` y `partial` no pausan. |
 | Ítems en revisión | Se notifican solo los que no se habían visto (huella `sha256(proveedor\|cuenta\|id)` truncada; no se guardan glosas). |
 | Timeout | 15 min por banco; al vencer se corta el proceso y se notifica. |
@@ -300,7 +300,7 @@ polling en Vercel o Neon: todo corre en tu Mac. Wise y Santander España no se a
 ### Instalar
 
 ```bash
-pnpm bank-sync:schedule install --email tu@email.com [--at 09:30,21:00] [--providers bancochile,falabella] [--headful falabella] [--headless bancochile] [--keep-days 14] [--dry-run]
+pnpm bank-sync:schedule install --email tu@email.com [--at 09:30,21:00] [--providers bancochile,falabella] [--headful bancochile,falabella] [--headless <lista>] [--keep-days 14] [--dry-run]
 ```
 
 `--dry-run` imprime el plist y los comandos de `launchctl` sin escribir nada. Para guardar las
@@ -338,8 +338,9 @@ Título: `moneytor · <banco>`.
 | Clave rechazada (`auth`) | Agenda pausada para este banco. | sí |
 | Clave bloqueada (`blocked`) | Agenda pausada: desbloquéala y corre a mano. | sí |
 | Segundo factor sin completar | Se reintenta en la próxima corrida. | no |
-| Captcha | Corre a mano con `--headful --save-session`. | no |
-| Anti-bot (`antibot`) | El sitio bloqueó el navegador; se reintenta en la próxima corrida (sin pausa). | no |
+| Captcha (con ventana) | Resuelve el captcha en la ventana del navegador (tienes 3 min). | sí |
+| Captcha (sin ventana) | Pásalo a con ventana (`install --headful <banco>`) o corre a mano con `--headful --save-session`. | no |
+| Anti-bot (`antibot`, p. ej. Incapsula en Banco de Chile o 403 en Falabella) | El sitio bloqueó el navegador; se reintenta en la próxima corrida (sin pausa). | no |
 | Mantención | Se reintenta en la próxima corrida. | no |
 | Falla de red (`network`) | No se pudo cargar el sitio; se reintenta en la próxima corrida (sin pausa). | no |
 | Corrida parcial (`partial`) | Sincronización parcial: no se encontró una cuenta enlazada (nombre). Sus movimientos no se sincronizaron. | sí |
@@ -617,7 +618,8 @@ de usar `--commit`.
 - **Credenciales rechazadas**: no se reintenta, para no bloquear la clave.
 - **Clave bloqueada**: desbloquéala en el banco.
 - **Mi Pass u otro segundo factor**: el script espera hasta 3 minutos a que lo apruebes.
-- **Captcha**: corre con `--headful` y resuélvelo en el navegador. Si el modo sin ventana o `--headful` es bloqueado, usa `--connect` (ver «Conectarse a tu Chrome»).
+- **Captcha**: con `--headful` (y en la agenda, que lo usa por defecto) esperas hasta 3 minutos a resolverlo en la ventana; sin ventana termina con `captcha` (salida 13). Si `--headful` es bloqueado, usa `--connect` (ver «Conectarse a tu Chrome»).
+- **Bloqueo Incapsula** (`antibot`, salida 15): la página de «Request unsuccessful» o el iframe de Incapsula sin captcha. No se reintenta en la corrida ni se pausa la agenda; prueba más tarde o usa `--connect`. Sin técnicas de evasión.
 - **Mantención**: intenta más tarde.
 - **Sesión expirada**: borra `.bank-sync/sessions/bancochile.json`.
 - **HTTP 429**: detente y vuelve a intentar más tarde.

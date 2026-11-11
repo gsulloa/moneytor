@@ -13,8 +13,16 @@ export function isSchedulableProvider(v: string): v is SchedulableProviderId {
 }
 
 export type BrowserMode = "headless" | "headful";
-/** Banco Falabella bloquea (403) a Chromium sin ventana: se agenda con ventana visible. */
+/**
+ * Ambos bancos se agendan con ventana visible: Falabella bloquea (403) a Chromium sin ventana y
+ * Banco de Chile puede pedir captcha (Incapsula), que solo un humano puede resolver.
+ */
 export const DEFAULT_MODES: Record<SchedulableProviderId, BrowserMode> = {
+  bancochile: "headful",
+  falabella: "headful",
+};
+/** Defaults que `install` guardaba completos en schedule.json antes de `modesVersion: 2` (#63). */
+export const LEGACY_DEFAULT_MODES: Record<SchedulableProviderId, BrowserMode> = {
   bancochile: "headless",
   falabella: "headful",
 };

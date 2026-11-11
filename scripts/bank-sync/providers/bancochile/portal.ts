@@ -5,7 +5,7 @@ import { BankSyncError } from "../../core/errors.ts";
 import type { ProviderContext } from "../../core/provider.ts";
 import type { BchTransport } from "./client.ts";
 import { BCH_HOME_URL_RE, BCH_PORTAL_URL } from "./endpoints.ts";
-import { classifyLoginPage, rutLoginVariants } from "./parse.ts";
+import { bchAntibotError, bchCaptchaHeadlessError, classifyLoginPage, rutLoginVariants } from "./parse.ts";
 import type { LoginPageState } from "./parse.ts";
 
 const GOTO_TIMEOUT_MS = 45_000;
@@ -20,7 +20,7 @@ export const BCH_SELECTORS = {
   password: "#ppriv_per-login-click-input-password",
   submit: "#ppriv_per-login-click-ingresar-login",
   captcha:
-    'iframe[src*="captcha"], iframe[src*="_Incapsula_Resource"], iframe[title*="captcha" i]',
+    'iframe[src*="captcha"], iframe[title*="captcha" i]',
 } as const;
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -54,35 +54,47 @@ export async function loginWithBrowser(
   ctx.log.info("Banco de Chile: abriendo el portal…");
   await page.goto(BCH_PORTAL_URL, { waitUntil: "domcontentloaded", timeout: GOTO_TIMEOUT_MS });
 
-  const snapshot = async (): Promise<LoginPageState> =>
-    classifyLoginPage({
+  const snapshot = async (): Promise<LoginPageState> => {
+    const frames = page.frames();
+    const frameUrls = frames.map((f) => f.url());
+    let frameText = "";
+    for (const f of frames) {
+      if (f === page.mainFrame() || !/_Incapsula_Resource/i.test(f.url())) continue;
+      frameText +=
+        "\n" +
+        (await f
+          .locator("body")
+          .innerText({ timeout: 2_000 })
+          .catch(() => ""));
+    }
+    const bodyText = await page
+      .locator("body")
+      .innerText({ timeout: 5_000 })
+      .catch(() => "");
+    return classifyLoginPage({
       url: page.url(),
-      text: await page
-        .locator("body")
-        .innerText({ timeout: 5_000 })
-        .catch(() => ""),
+      text: bodyText + frameText,
+      frameUrls,
       hasRutInput: await page
         .locator(BCH_SELECTORS.rut)
         .isVisible()
         .catch(() => false),
       hasCaptcha: (await page.locator(BCH_SELECTORS.captcha).count().catch(() => 0)) > 0,
     });
+  };
 
   const maintenance = () =>
     new BankSyncError("maintenance", "El portal de Banco de Chile está en mantención. Intenta más tarde.");
 
   const handleCaptcha = async () => {
     if (!ctx.headful) {
-      throw new BankSyncError(
-        "captcha",
-        "Banco de Chile pidió un captcha. Vuelve a correr con --headful y resuélvelo en el navegador.",
-      );
+      throw bchCaptchaHeadlessError();
     }
     await ctx.waitForHuman({
       message: "Banco de Chile pide un captcha: resuélvelo en la ventana del navegador",
       done: async () => {
         const s = await snapshot();
-        return s === "login_form" || s === "home";
+        return s === "login_form" || s === "home" || s === "antibot";
       },
       timeoutMs: HUMAN_WAIT_MS,
       kind: "captcha",
@@ -104,9 +116,11 @@ export async function loginWithBrowser(
     );
   }
   if (state === "maintenance") throw maintenance();
+  if (state === "antibot") throw bchAntibotError(ctx.headful);
   if (state === "captcha") {
     await handleCaptcha();
     state = await snapshot();
+    if (state === "antibot") throw bchAntibotError(ctx.headful);
   }
 
   if (state === "home") {
@@ -153,6 +167,7 @@ export async function loginWithBrowser(
         );
       }
       if (s === "maintenance") throw maintenance();
+      if (s === "antibot") throw bchAntibotError(ctx.headful);
       if (s === "captcha") {
         await handleCaptcha();
       } else if (s === "second_factor") {

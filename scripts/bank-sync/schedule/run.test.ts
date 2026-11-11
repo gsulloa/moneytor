@@ -213,10 +213,12 @@ test("lock liberado al terminar", async () => {
 
 test("childArgs: --headful solo para los bancos configurados con ventana", () => {
   assert.ok(childArgs(config, "falabella").includes("--headful"));
-  assert.ok(!childArgs(config, "bancochile").includes("--headful"));
-  const c: ScheduleConfig = { ...config, modes: { falabella: "headless", bancochile: "headful" } };
-  assert.ok(!childArgs(c, "falabella").includes("--headful"));
-  assert.ok(childArgs(c, "bancochile").includes("--headful"));
+  assert.ok(childArgs(config, "bancochile").includes("--headful"));
+  const c: ScheduleConfig = { ...config, modesVersion: 2, modes: { bancochile: "headless" } };
+  assert.ok(!childArgs(c, "bancochile").includes("--headful"));
+  assert.ok(childArgs(c, "falabella").includes("--headful"));
+  const legacy: ScheduleConfig = { ...config, modes: { bancochile: "headless", falabella: "headful" } };
+  assert.ok(childArgs(legacy, "bancochile").includes("--headful"));
 });
 
 test("el hijo recibe --headful según el modo y antibot no pausa", async () => {
@@ -226,7 +228,7 @@ test("el hijo recibe --headful según el modo y antibot no pausa", async () => {
   assert.equal(code, 1);
   const byProvider = Object.fromEntries(spawner.calls.map((c) => [providerOf(c), c.args]));
   assert.ok(byProvider.falabella?.includes("--headful"));
-  assert.ok(!byProvider.bancochile?.includes("--headful"));
+  assert.ok(byProvider.bancochile?.includes("--headful"));
   const st = readState(join(dir, ".bank-sync", "state.json"));
   assert.equal(providerState(st, "falabella").paused, null);
   assert.equal(providerState(st, "falabella").lastRun?.code, "antibot");

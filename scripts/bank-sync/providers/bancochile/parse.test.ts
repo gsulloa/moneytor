@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { BankSyncError } from "../../core/errors.ts";
+import { BankSyncError, exitCodeFor } from "../../core/errors.ts";
 import { hasTransferHint } from "../../core/text.ts";
 import {
   bchAccounts,
+  bchAntibotError,
+  bchCaptchaHeadlessError,
   cartolaWindows,
   chileMidnightIso,
+  classifyChallenge,
   classifyLoginPage,
   decimalToMinor,
   mergeCardMovements,
@@ -244,7 +247,7 @@ test("decimalToMinor respeta los decimales de la moneda", () => {
 });
 
 test("classifyLoginPage clasifica la página de login", () => {
-  const base = { url: "https://login.portales.bancochile.cl/login", text: "", hasRutInput: false, hasCaptcha: false };
+  const base = { url: "https://login.portales.bancochile.cl/login", text: "", hasRutInput: false, hasCaptcha: false, frameUrls: [] as string[] };
   assert.equal(
     classifyLoginPage({
       ...base,
@@ -262,6 +265,56 @@ test("classifyLoginPage clasifica la página de login", () => {
   assert.equal(classifyLoginPage({ ...base, text: "Estamos en mantención" }), "maintenance");
   assert.equal(classifyLoginPage({ ...base, hasRutInput: true, text: "Ingresa" }), "login_form");
   assert.equal(classifyLoginPage(base), "unknown");
+  const incapsulaUrl = "https://login.portales.bancochile.cl/_Incapsula_Resource?SWUDNSAI=1";
+  assert.equal(
+    classifyLoginPage({ ...base, text: "Request unsuccessful. Incapsula incident ID: 000-000" }),
+    "antibot",
+  );
+  assert.equal(classifyLoginPage({ ...base, frameUrls: [incapsulaUrl] }), "antibot");
+  assert.equal(
+    classifyLoginPage({
+      ...base,
+      frameUrls: [incapsulaUrl, "https://www.google.com/recaptcha/api2/anchor?x=1"],
+    }),
+    "captcha",
+  );
+  assert.equal(
+    classifyLoginPage({
+      ...base,
+      frameUrls: [incapsulaUrl],
+      text: "Additional security check is required",
+    }),
+    "captcha",
+  );
+  assert.equal(
+    classifyLoginPage({
+      ...base,
+      url: "https://portalpersonas.bancochile.cl/mibancochile-web/front/persona/index.html#/home",
+      frameUrls: [incapsulaUrl],
+    }),
+    "home",
+  );
+});
+
+test("classifyChallenge distingue captcha de bloqueo Incapsula", () => {
+  const b = { text: "", frameUrls: [] as string[], hasCaptcha: false };
+  assert.equal(classifyChallenge({ ...b, text: "Ingresa tu RUT" }), null);
+  assert.equal(classifyChallenge({ ...b, hasCaptcha: true }), "captcha");
+  assert.equal(classifyChallenge({ ...b, text: "No soy un robot" }), "captcha");
+  assert.equal(
+    classifyChallenge({ ...b, frameUrls: ["https://x.cl/_Incapsula_Resource?a=1"] }),
+    "antibot",
+  );
+});
+
+test("errores de captcha y antibot de Banco de Chile", () => {
+  const a = bchAntibotError(false);
+  assert.equal(a.code, "antibot");
+  assert.ok(a.message.includes("--headful"));
+  assert.ok(bchAntibotError(true).message.includes("incluso con ventana"));
+  assert.equal(bchCaptchaHeadlessError().code, "captcha");
+  assert.equal(exitCodeFor(bchCaptchaHeadlessError()), 13);
+  assert.equal(exitCodeFor(a), 15);
 });
 
 test("scrubForCapture quita ids, glosas adicionales y PII de contrapartes", () => {

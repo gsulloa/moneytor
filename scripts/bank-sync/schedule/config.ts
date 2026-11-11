@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { BankSyncError } from "../core/errors.ts";
-import { DEFAULT_MODES, SCHEDULABLE_PROVIDERS } from "./constants.ts";
+import { DEFAULT_MODES, LEGACY_DEFAULT_MODES, SCHEDULABLE_PROVIDERS } from "./constants.ts";
 import type { BrowserMode, SchedulableProviderId } from "./constants.ts";
 import { writeJsonAtomic } from "./state.ts";
 import { parseTimes } from "./times.ts";
@@ -12,8 +12,10 @@ export type ScheduleConfig = {
   email: string;
   providers: SchedulableProviderId[];
   times: string[]; // "HH:MM"
-  /** Modo del navegador por banco; si falta (configs antiguas) se usa DEFAULT_MODES. */
+  /** Overrides del modo por banco; lo que falta usa DEFAULT_MODES. */
   modes?: Partial<Record<SchedulableProviderId, BrowserMode>>;
+  /** 2 = `modes` guarda solo overrides. Ausente = formato #63 (mapa completo con defaults). */
+  modesVersion?: 2;
   keepDays: number;
   nodePath: string;
   tsxCli: string;
@@ -35,6 +37,7 @@ export const scheduleConfigSchema = z.object({
     })
     .strict()
     .optional(),
+  modesVersion: z.literal(2).optional(),
   keepDays: z.number().int().min(1).max(90),
   nodePath: z.string().min(1),
   tsxCli: z.string().min(1),
@@ -42,10 +45,32 @@ export const scheduleConfigSchema = z.object({
 });
 
 export function modeFor(
-  config: Pick<ScheduleConfig, "modes">,
+  config: Pick<ScheduleConfig, "modes" | "modesVersion">,
   p: SchedulableProviderId,
 ): BrowserMode {
-  return config.modes?.[p] ?? DEFAULT_MODES[p];
+  const stored = config.modes?.[p];
+  if (stored === undefined) return DEFAULT_MODES[p];
+  // Formato #63: el mapa traía los defaults de entonces; solo lo distinto fue elegido a mano.
+  if (config.modesVersion !== 2 && stored === LEGACY_DEFAULT_MODES[p]) return DEFAULT_MODES[p];
+  return stored;
+}
+
+/** Modo efectivo de cada banco agendable. */
+export function effectiveModes(
+  config: Pick<ScheduleConfig, "modes" | "modesVersion"> | null,
+): Record<SchedulableProviderId, BrowserMode> {
+  return Object.fromEntries(
+    SCHEDULABLE_PROVIDERS.map((p) => [p, config ? modeFor(config, p) : DEFAULT_MODES[p]]),
+  ) as Record<SchedulableProviderId, BrowserMode>;
+}
+
+/** Lo que se guarda en schedule.json: solo los bancos cuyo modo difiere del default. */
+export function modeOverrides(
+  modes: Record<SchedulableProviderId, BrowserMode>,
+): Partial<Record<SchedulableProviderId, BrowserMode>> {
+  const out: Partial<Record<SchedulableProviderId, BrowserMode>> = {};
+  for (const p of SCHEDULABLE_PROVIDERS) if (modes[p] !== DEFAULT_MODES[p]) out[p] = modes[p];
+  return out;
 }
 
 export function readConfig(path: string): ScheduleConfig | null {
