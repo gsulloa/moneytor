@@ -4,11 +4,10 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import { BankSyncError } from "../core/errors.ts";
 import { isLockStale, isPidAlive, readLock } from "../core/lock.ts";
-import { modeFor, readConfig, writeConfig } from "./config.ts";
+import { effectiveModes, modeFor, modeOverrides, readConfig, writeConfig } from "./config.ts";
 import type { ScheduleConfig } from "./config.ts";
 import {
   DEFAULT_KEEP_DAYS,
-  DEFAULT_MODES,
   DEFAULT_TIMES,
   LAUNCHD_LABEL,
   SCHEDULABLE_PROVIDERS,
@@ -87,7 +86,7 @@ export async function install(o: InstallOptions, d: CommandDeps): Promise<number
   const providers = o.providers ?? existing?.providers ?? [...SCHEDULABLE_PROVIDERS];
   const keepDays = o.keepDays ?? existing?.keepDays ?? DEFAULT_KEEP_DAYS;
 
-  const modes = { ...DEFAULT_MODES, ...existing?.modes };
+  const modes = effectiveModes(existing);
   for (const p of o.headful) modes[p] = "headful";
   for (const p of o.headless) modes[p] = "headless";
 
@@ -142,7 +141,8 @@ export async function install(o: InstallOptions, d: CommandDeps): Promise<number
     email,
     providers,
     times: times.times.map(formatTime),
-    modes,
+    modes: modeOverrides(modes),
+    modesVersion: 2,
     keepDays,
     nodePath: d.nodePath,
     tsxCli: tsxCliPath(repoRoot),

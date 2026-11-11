@@ -62,7 +62,9 @@ test("mensajes por código", () => {
     msg({ exitCode: 12 }),
     "No se completó el segundo factor. Se reintenta en la próxima corrida, o corre a mano con --headful --save-session.",
   );
-  assert.equal(msg({ exitCode: 13 }), "El banco pidió captcha. Corre a mano con --headful --save-session.");
+  assert.equal(msg({ exitCode: 13 }),
+    "El banco pidió captcha y la corrida fue sin ventana. Pásalo a con ventana (pnpm bank-sync:schedule install --headful bancochile) para resolverlo en el navegador, o corre a mano con --headful --save-session.",
+  );
   assert.equal(msg({ exitCode: 14 }), "Sitio en mantención. Se reintenta en la próxima corrida.");
   assert.equal(
     msg({ timedOut: true, exitCode: null }),
@@ -159,9 +161,12 @@ test("waiting y preflight", () => {
     "Completa el segundo factor (tienes 2 min).",
   );
   assert.equal(
-    waitingNotification("falabella", "captcha", 120).message,
+    waitingNotification("falabella", "manual", 120).message,
     "El banco pide un paso manual (tienes 2 min).",
   );
+  const cap = waitingNotification("bancochile", "captcha", 180);
+  assert.equal(cap.message, "Resuelve el captcha en la ventana del navegador (tienes 3 min).");
+  assert.equal(cap.sound, true);
   assert.equal(
     preflightNotification("falabella", "missing_credentials").message,
     "Faltan credenciales en el Llavero. Corre pnpm bank-sync:schedule install.",

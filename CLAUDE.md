@@ -146,8 +146,9 @@ Reglas para scrapers e inspección de bancos. Detalle en `docs/bank-sync.md`.
   - Los hallazgos en issues van con valores enmascarados.
 - Las credenciales nunca van por argv: usa variables de entorno, prompt oculto o el
   Keychain de macOS (ejecuciones programadas).
-- Programación (`pnpm bank-sync:schedule`, launchd 09:30 y 21:00): Banco de Chile corre
-  headless, Falabella corre headful. Wise es manual con `--connect` y Santander España
+- Programación (`pnpm bank-sync:schedule`, launchd 09:30 y 21:00): Banco de Chile y
+  Falabella corren headful (Banco de Chile puede pedir captcha, que resuelve el usuario en la
+  ventana). Wise es manual con `--connect` y Santander España
   usa el import web de `.xls`.
 
 ## Límites de capa gratuita

@@ -51,6 +51,9 @@ export function waitingNotification(
       true,
     );
   }
+  if (kind === "captcha") {
+    return note(provider, `Resuelve el captcha en la ventana del navegador (tienes ${min} min).`, true);
+  }
   return note(provider, `El banco pide un paso manual (tienes ${min} min).`, true);
 }
 
@@ -197,7 +200,11 @@ export function decideOutcome(
       return {
         ...base,
         notifications: [
-          note(p, "El banco pidió captcha. Corre a mano con --headful --save-session.", false),
+          note(
+            p,
+            `El banco pidió captcha y la corrida fue sin ventana. Pásalo a con ventana (pnpm bank-sync:schedule install --headful ${p}) para resolverlo en el navegador, o corre a mano con --headful --save-session.`,
+            false,
+          ),
         ],
         summary: "Captcha",
       };
