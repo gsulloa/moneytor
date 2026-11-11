@@ -140,11 +140,17 @@ Reglas para scrapers e inspección de bancos. Detalle en `docs/bank-sync.md`.
   usuario las hace él (o con su pedido explícito) con `--email <email de moneytor del
   usuario>`, primero dry-run y luego `--commit`.
 - Datos personales:
-  - Nunca loguees, commitees ni pongas en issues/PRs credenciales, RUT completo, IBAN
-    completo, números de cuenta/tarjeta, nombres de titulares ni muestras reales (PDFs,
-    xls, capturas).
-  - Las capturas van en `.bank-sync/` (gitignored) y sanitizadas.
-  - Los hallazgos en issues van con valores enmascarados.
+  - Los logs, tablas, avisos, errores, capturas y diagnósticos **locales** (consola y `.bank-sync/`)
+    **no se enmascaran**: es una herramienta personal y muestran glosas, nombres, RUT y números
+    completos.
+  - Los secretos sí se ocultan siempre: nunca loguees ni escribas a disco credenciales, contraseñas,
+    tokens, cookies, contenido de storage ni headers `Authorization`. Registra cada secreto nuevo en
+    el scrubber (`ctx.secret(...)` o `addSecret`; los `params` con `secret: true` se registran solos).
+  - Nunca commitees muestras reales (PDFs, xls, capturas, logs, diagnósticos). Los fixtures usan
+    valores inventados.
+  - Nunca pongas datos personales (credenciales, RUT, IBAN, números de cuenta/tarjeta, nombres,
+    glosas reales) en issues ni PRs: los hallazgos van con valores enmascarados.
+  - Capturas y diagnósticos van en `.bank-sync/` (gitignored).
 - Las credenciales nunca van por argv: usa variables de entorno, prompt oculto o el
   Keychain de macOS (ejecuciones programadas).
 - Programación (`pnpm bank-sync:schedule`, launchd 09:30 y 21:00): Banco de Chile y

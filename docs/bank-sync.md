@@ -32,7 +32,7 @@ pnpm bank-sync <proveedor> --help   # incluye los parámetros del proveedor
 | `--headful` | Navegador visible (segundo factor, captcha). |
 | `--save-session` | Guarda la sesión del navegador en `.bank-sync/sessions/<proveedor>.json` (permisos 0600). |
 | `--connect [url]` | Usa tu propio Chrome abierto con `pnpm bank-sync chrome` (por defecto `http://127.0.0.1:9222`; acepta un puerto o una URL local). Abre una pestaña propia y la cierra al terminar. No se combina con `--headful` ni `--save-session`. Ver «Conectarse a tu Chrome». |
-| `--capture <carpeta>` | Guarda respuestas crudas **sanitizadas**. |
+| `--capture <carpeta>` | Guarda respuestas crudas, sin secretos. Contienen datos personales: no las compartas tal cual. |
 | `--json-events` | Emite líneas `BANK_SYNC_EVENT {json}` por **stderr** (`waiting_human`, `result`, `error`; sin glosas ni mensajes libres). Lo usa `pnpm bank-sync:schedule`; la salida normal por stdout no cambia. |
 
 **Credenciales:** cada proveedor declara sus parámetros (por ejemplo `--rut`, `--password`). El orden de resolución es argumento → variable de entorno → prompt (oculto si es secreto, solo con terminal). **No pases contraseñas como argumento**: quedan en el historial del shell. Usa la variable de entorno o deja que el script la pida. Las credenciales no se guardan en archivos del repo (la excepción es el Llavero de macOS si usas corridas programadas; ver más abajo).
@@ -196,7 +196,7 @@ Solo estas tres listas, nada más (datos inventados):
 - `examples`: hasta 150 glosas del historial.
 - `items`: hasta 200 pendientes.
 
-**Las glosas se envían completas, sin enmascarar**, por decisión del usuario (uso personal): pueden incluir nombres, RUT u otros datos que la glosa traiga. Los logs, avisos, errores y la tabla del dry-run siguen enmascarados por el redactor. El `reason` que devuelve Codex se sanea antes de guardarse (una línea, sin caracteres de control, máx. 120).
+**Las glosas se envían completas, sin enmascarar**, por decisión del usuario (uso personal): pueden incluir nombres, RUT u otros datos que la glosa traiga. Los logs, avisos, errores y la tabla del dry-run también las muestran completas (#102). El `reason` que devuelve Codex se sanea antes de guardarse (una línea, sin caracteres de control, máx. 120).
 
 **No se envía:** email, `userId`, UUIDs, `external_id`, `source`, nombres de cuenta, tipo de cuenta, saldos, montos, monedas ni fechas. Esto es más restrictivo que la propuesta original de #94 (que enviaba monto, moneda, fecha y tipo de cuenta).
 
@@ -237,8 +237,13 @@ pnpm bank-sync fake --email tu@email.com --file fixtures/fake-d9-run2.json --fro
 
 - `--save-session` guarda el estado del navegador en `.bank-sync/sessions/` (carpeta 0700, archivo 0600). `.bank-sync/` está en `.gitignore`. La sesión se guarda **apenas termina el login** y otra vez al terminar bien: si la corrida falla después, no hay que volver a iniciar sesión. Si el error ocurre con el navegador abierto, el mensaje aparece **antes** de «Cerrando el navegador…» (un cierre por error no es un deslogueo).
 - `--capture <carpeta>` debe estar **dentro de `.bank-sync/`** (por ejemplo `.bank-sync/captures`) o **fuera del repo**; cualquier otra ruta dentro del repo es un error de uso. Cada archivo queda 0600.
-- Todo log, tabla y captura pasa por el redactor: RUT, emails, números de cuenta/tarjeta (≥ 9 dígitos), contraseñas, tokens y nombres de titular se enmascaran (`****6789`, `[redactado]`, `***`). Los proveedores deben registrar los datos personales que conozcan con `ctx.redact(...)` apenas los obtengan (nombre del titular, RUT, números de cuenta). Los secretos de `params` se registran solos. Al registrar un nombre de titular con `ctx.redact(nombre)` se ocultan también sus variantes (inicial más apellido, apellidos, apellido solo, con y sin tildes, por palabra completa). Es heurístico: revisa la captura antes de compartirla. Los apellidos de menos de 4 letras no se ocultan solos.
-- La base guarda la glosa sin enmascarar (es tu propia base); los logs y la tabla sí la enmascaran.
+- Logs, tablas, avisos, errores, capturas y diagnósticos se muestran **sin enmascarar** (herramienta personal, #102): glosas, nombres, RUT, números de cuenta y tarjeta, emails y montos aparecen completos. Solo se ocultan los secretos (`***`), mediante el scrubber `createSecretScrubber()` de `scripts/bank-sync/core/secrets.ts`:
+  - las claves de `params` con `secret: true` (se registran solas);
+  - los secretos que el proveedor registre con `ctx.secret(...)` (tokens, firmas SCA);
+  - en JSON, cualquier clave tipo `password`, `clave`, `token`, `secret`, `authorization`, `cookie`, `session` o `storage`.
+
+  Las capturas pasan además por el scrub estructural de cada proveedor, pero contienen datos personales: no se commitean ni se comparten tal cual. Los fixtures se escriben con valores inventados.
+- La base guarda la glosa completa, igual que los logs y la tabla.
 
 ## Conectarse a tu Chrome (recomendado para Wise)
 
@@ -403,7 +408,7 @@ confirmar el ingreso», así que la pausa es conservadora a propósito.
 ### Estado y logs
 
 - `pnpm bank-sync:schedule status`: si está cargado en launchd, próxima corrida, modo del navegador y última corrida por banco, pausas y si hay credenciales en el Llavero.
-- `.bank-sync/logs/AAAA-MM-DD.log` (fecha `America/Santiago`, permisos 0600, 14 días; `--keep-days`). Cada línea pasa por el redactor con la clave y el RUT registrados.
+- `.bank-sync/logs/AAAA-MM-DD.log` (fecha `America/Santiago`, permisos 0600, 14 días; `--keep-days`). Cada línea pasa por el scrubber de secretos: la clave registrada se oculta; el RUT, los nombres y las glosas se ven completos.
 - `launchd.out.log` y `launchd.err.log` se truncan si pasan de 1 MB.
 
 ### Probar
@@ -452,10 +457,10 @@ Llavero. Al terminar imprime qué quedó.
 El contrato está en `scripts/bank-sync/core/provider.ts`. El motor (`planSync`, categorización, fx y texto) vive en `src/lib/sync-engine/` (lo comparten la CLI y el importador web); `scripts/bank-sync/core/{engine,categorize,fx,text}.ts` son re-exports.
 
 1. Crea `scripts/bank-sync/providers/<id>/index.ts` que exporte `create<X>Provider(): BankProvider` (una instancia nueva por corrida; puede guardar estado de sesión en su closure). Implementa `login`, `listAccounts` y `fetchMovements`, y declara `params` (flag, env, secreto, obligatorio, prompt). El core los resuelve y los agrega a `--help`.
-2. Pon los normalizadores **puros** en `providers/<id>/parse.ts`, con tests (`*.test.ts`, que `pnpm test` ejecuta solo) y fixtures **sanitizadas** en `providers/<id>/fixtures/`.
+2. Pon los normalizadores **puros** en `providers/<id>/parse.ts`, con tests (`*.test.ts`, que `pnpm test` ejecuta solo) y fixtures **con valores inventados** en `providers/<id>/fixtures/`.
 3. En `core/registry.ts`, reemplaza el `null` de tu proveedor (cada entrada está separada por un comentario para evitar conflictos de merge entre PR paralelos).
 4. Reglas: `externalId` estable entre corridas (id del banco o hash de fecha|monto|glosa|índice del día); `amountMinor` `bigint` positivo en unidades menores; la compra en cuotas con el monto total en la cuota 1; nunca el número de cuenta completo en `ExternalAccount.ref`.
-5. Helpers del core: `ctx.browser()` (Playwright perezoso, locale es-CL), `ctx.waitForHuman()` (2FA con timeout), `ctx.humanPause()`, `ctx.capture.save()` (sanitiza antes de escribir), `ctx.redact()` y `BankSyncError` con código (`auth`, `blocked`, `second_factor`, `captcha`, `maintenance`, `provider`, …).
+5. Helpers del core: `ctx.browser()` (Playwright perezoso, locale es-CL), `ctx.waitForHuman()` (2FA con timeout), `ctx.humanPause()`, `ctx.capture.save()` (oculta secretos antes de escribir), `ctx.secret()` y `BankSyncError` con código (`auth`, `blocked`, `second_factor`, `captcha`, `maintenance`, `provider`, …).
 6. Para probar el motor con tu capa de navegación simulada, `runSync(options, provider)` se exporta desde `core/run.ts`.
 7. Reglas de código en `scripts/`: imports relativos con extensión `.ts`, `import type` para tipos, sin `enum`, sin `@/…`, sin `server-only` ni `src/server/*`, sin `0n` (usa `BigInt(0)`), sin `import.meta` ni top-level await.
 
@@ -489,8 +494,8 @@ pnpm bank-sync falabella --email tu@email.com --headful --link --capture .bank-s
 ```
 
 La clave se pide oculta. `--link` guarda los enlaces de cuentas aunque no haya `--commit`. Revisa la
-tabla; si algo se ve mal, comparte las capturas sanitizadas de `.bank-sync/captures/falabella-<fecha>/`
-(revísalas antes). Recién después corre con `--commit`.
+tabla; si algo se ve mal, revisa las capturas en `.bank-sync/captures/falabella-<fecha>/`;
+si hay que compartir algo, comparte solo la estructura con valores enmascarados. Recién después corre con `--commit`.
 
 ### Mantención, anti-bot y página degradada
 
@@ -509,10 +514,10 @@ no se reporta como mantención (#90). `antibot` no pausa la agenda y se reintent
 por corrida); los timeouts posteriores al envío conservan su clasificación.
 
 **Diagnósticos.** En esos fallos previos al envío se guarda siempre (sin `--capture`) una carpeta
-`.bank-sync/diagnostics/falabella-<fecha>-<caso>/` con `meta.json`, `page.txt` (texto visible redactado)
+`.bank-sync/diagnostics/falabella-<fecha>-<caso>/` con `meta.json`, `page.txt` (texto visible, sin enmascarar)
 y `screenshot.png` del home antes de tipear nada (solo cuando falla la clasificación del home; permisos
 0600/0700). Nunca HTML, cookies, storage, headers, tokens ni la query de la URL. Revísalos antes de
-compartir y nunca adjuntes la captura en issues o PRs.
+compartir (contienen datos personales) y nunca adjuntes la captura en issues o PRs.
 
 ### Popups después del login
 
@@ -573,8 +578,8 @@ fecha, glosa, monto total, número de cuotas, persona e índice entre iguales de
 
 ### Privacidad
 
-RUT, número de cuenta y nombres en glosas de transferencias ("Transf. de …", incluso de terceros) se
-enmascaran en logs, tabla y capturas; la base guarda la glosa completa.
+La glosa, el RUT, el número de cuenta y los nombres se muestran completos en logs, tabla y capturas
+(herramienta personal, #102); la base guarda la glosa completa. Las capturas no se commitean.
 
 ### Si el banco cambia la página
 
@@ -584,7 +589,7 @@ página en `dom-scripts.ts`). Regenera las fixtures con `--capture` (ver `fixtur
 ### Navegación y detección de productos
 
 - **Avisos emergentes:** si un aviso sigue visible después de intentar cerrarlo, se guarda una vez por corrida un
-  diagnóstico en `.bank-sync/diagnostics/` con el texto redactado del aviso y su estructura (selector, botones),
+  diagnóstico en `.bank-sync/diagnostics/` con el texto del aviso y su estructura (selector, botones),
   sin captura de pantalla porque la página tiene la sesión iniciada. La corrida sigue igual.
 - **Navegación:** las cargas del sitio (home y verificación de sesión) se reintentan **una vez** ante fallas
   transitorias (`net::ERR_ABORTED`, `ERR_CONNECTION_RESET`, `ERR_HTTP_RESPONSE_CODE_FAILURE`, timeouts, HTTP 5xx) con una pausa de 2–4 s. Si
@@ -667,8 +672,8 @@ pnpm bank-sync bancochile --email tu@email.com --headful --link --capture .bank-
 ```
 
 Un solo login: enlaza las cuentas con `--link` y en la misma corrida baja los últimos 30 días en modo ensayo (sin
-`--commit`). Revisa la tabla y las capturas sanitizadas en `.bank-sync/captures/bancochile-*` antes de compartirlas o
-de usar `--commit`.
+`--commit`). Revisa la tabla y las capturas en `.bank-sync/captures/bancochile-*` (contienen datos personales; si hay que
+compartir algo, comparte solo la estructura con valores enmascarados) antes de usar `--commit`.
 
 ### Errores frecuentes
 
@@ -784,8 +789,7 @@ Primero crea en moneytor la cuenta «Santander EUR» (banco, EUR). Corre
 número de «Santander EUR» (o `c` para crearla ahí mismo). Se puede reenlazar con `--relink`.
 
 Solo se ofrecen **destinatarios propios**. Se usa `ownedByCustomer` del destinatario (Wise); si
-falta, se compara su nombre con el del titular (leído de la respuesta de perfil de wise.com,
-enmascarado en logs). Si no se puede saber, se ofrece igual con un aviso. Los envíos a terceros no
+falta, se compara su nombre con el del titular (leído de la respuesta de perfil de wise.com). Si no se puede saber, se ofrece igual con un aviso. Los envíos a terceros no
 crean cuenta destinatario: pagados con saldo son un gasto del balance; como puente no se importan
 desde Wise (el gasto ya está en tu banco).
 
@@ -823,8 +827,7 @@ desde Wise (el gasto ya está en tu banco).
 - las capturas enmascaran `title` y `shortTitle` (salvo los nombres de tus jars), nombres de
   destinatarios y titulares, emails, IBAN, números de cuenta y BIC;
 - no guardan `note`, adjuntos ni direcciones;
-- los nombres e IBAN leídos del detalle se registran en el redactor, así que tampoco salen en logs ni
-  en la tabla;
+- logs y tabla muestran nombres e IBAN sin enmascarar (#102); el token y la firma SCA sí se ocultan;
 - `gateway-paths.json` lista las rutas `/gateway/*` vistas y, por fase, las llamadas `xhr`/`fetch` a
   wise.com, con los ids reemplazados;
 - la sesión queda en un archivo con permisos 0600 dentro de `.bank-sync/`.
@@ -845,7 +848,7 @@ solo `providers/wise/web-details.ts`.
 - **Sesión expirada (401)**: inicia sesión en tu Chrome y corre con `--connect` (o repite con
   `--headful --save-session`).
 - **"no devolvió movimientos"**: puede haber cambiado la página; corre con `--headful --capture` y
-  comparte la captura sanitizada.
+  revisa la captura en `.bank-sync/captures/…`; si hay que compartir algo, comparte solo la estructura con valores enmascarados.
 - **Aviso de tope de 50**: la ventana se parte sola; si un día solo ya llega a 50, pueden faltar
   movimientos de ese día.
 
@@ -919,8 +922,8 @@ pnpm bank-sync wise --mode api --email tu@email.com --link
 pnpm bank-sync wise --mode api --email tu@email.com --private-key ~/.wise/private.pem --capture .bank-sync/captures
 ```
 
-Revisa la tabla (dry-run). Si algo se ve mal, comparte las capturas sanitizadas para ajustar el
-parser. Recién después usa `--commit`.
+Revisa la tabla (dry-run). Si algo se ve mal, revisa las capturas en `.bank-sync/captures/…`; si hay que compartir algo, comparte solo la estructura con valores
+enmascarados para ajustar el parser. Recién después usa `--commit`.
 
 #### Errores frecuentes
 
@@ -996,8 +999,8 @@ ambos órdenes (paso 4b):
 
 ### Privacidad
 
-IBAN, titular y nombres de contrapartes se enmascaran en logs y en `--capture` (se guarda `****4242`
-y `[redactado]` en `holder`, `destName`, `sourceIBAN` y `destIBAN`).
+En `--capture` se guarda `****4242` y `[redactado]` en `holder`, `destName`, `sourceIBAN` y `destIBAN`
+(scrub de la captura). Los logs y la tabla muestran IBAN y nombres completos (#102).
 
 ### Importar la exportación desde la web (recomendado)
 
