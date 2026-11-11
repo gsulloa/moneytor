@@ -165,6 +165,43 @@ Entre monedas distintas solo se empareja si la tasa implícita cae dentro de una
    Al final de cada corrida se avisa cuántos movimientos quedan (o quedaron) en «Por categorizar» y cómo categorizarlos solos.
 3. **«Por categorizar»:** se crea (por tipo) dentro de la transacción si falta. Si existe archivada, la corrida falla antes de escribir: restáurala en `/categorias`.
 
+## Propuestas de categoría con Codex
+
+Lo que el historial y las reglas no categorizan cae en «Por categorizar». Para esos movimientos, bank-sync (y el comando `categorize-suggest`) pide a **Codex CLI local** una propuesta (categoría o ninguna, confianza, motivo y bandera de traspaso propio) y la guarda en `transactions`. Es un híbrido: primero historial y reglas, Codex solo para el resto, con **una llamada por corrida**. La propuesta **nunca se aplica sola**: se acepta en `/movimientos/por-categorizar`.
+
+- **Instalación:** `codex` CLI instalado y `codex login` hecho.
+- **Variables:**
+  - `MONEYTOR_CODEX_BIN`: ruta del binario (por defecto `codex` del PATH).
+  - `MONEYTOR_CODEX_MODEL`: modelo a usar.
+  - `MONEYTOR_CODEX_USER_CONFIG=1`: no pasa `--ignore-user-config`/`--ignore-rules` (úsalo si Codex no encuentra el modelo o la autenticación con ellos).
+  - `MONEYTOR_SUGGEST=0`: desactiva las propuestas.
+- **bank-sync:** con `--commit` pide las propuestas después de escribir; en dry-run solo las imprime. `--no-suggest` las omite. Un fallo de Codex deja un `AVISO:` y **no** cambia la importación ni el código de salida.
+- **Backfill:** `pnpm categorize-suggest --email <email> [--commit] [--limit N] [--redo]` (dry-run por defecto). Cubre también las importaciones web de Santander España. Los movimientos sin glosa no se envían.
+- **launchd:** `pnpm bank-sync:schedule install` guarda la ruta absoluta de `codex` como `MONEYTOR_CODEX_BIN`. Si `codex` es un script de Node, necesita el `node` del PATH del plist (el de la instalación). Reinstala si cambia la ruta.
+- **Deshacer:** al categorizar se borra la propuesta; deshacer no la restaura (usa `--redo`).
+
+### Qué se envía
+
+Solo estas tres listas, nada más (datos inventados):
+
+```json
+{
+  "categories": [{ "ref": "c1", "name": "Transporte", "kind": "expense" }],
+  "examples": [{ "note": "UBER TRIP", "kind": "expense", "category": "c1" }],
+  "items": [{ "ref": "t1", "kind": "expense", "note": "UBER TRIP [titular]" }]
+}
+```
+
+- `categories`: activas, sin «Por categorizar».
+- `examples`: hasta 150 glosas del historial.
+- `items`: hasta 200 pendientes.
+
+Toda glosa se sanea antes de enviarse: RUT, tarjetas, IBAN, números de ≥ 9 dígitos y emails enmascarados; el nombre del titular y sus variantes pasan a `[titular]`; los terceros tras «TRANSFERENCIA/TRASPASO… A/DE» pasan a `[persona]`.
+
+**No se envía:** email, `userId`, UUIDs, `external_id`, `source`, nombres de cuenta, tipo de cuenta, saldos, montos, monedas ni fechas. Esto es más restrictivo que la propuesta original de #94 (que enviaba monto, moneda, fecha y tipo de cuenta).
+
+Protecciones del proceso: `--ephemeral`, `--sandbox read-only`, directorio de trabajo temporal vacío, prompt por stdin (no por argv) y entorno por lista blanca (sin `DATABASE_URL*`, claves de bancos ni tokens de Gmail).
+
 ## Cuotas
 
 La compra se registra **completa** en la fecha de compra (cuota 1, con el monto total y la nota `(N cuotas)`). Las cuotas `n > 1` se omiten (`skip:installment`). Más adelante podrá ser configurable. Los proveedores deben entregar el monto total en la cuota 1.
