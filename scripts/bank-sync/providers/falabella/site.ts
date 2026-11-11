@@ -17,6 +17,7 @@ import {
   CMR_HTML,
   CMR_SELECTS,
   CMR_TABLES,
+  OVERLAY_SUMMARY,
   PAGE_SUMMARY,
   PRODUCT_LINK_TEXTS,
 } from "./dom-scripts.ts";
@@ -29,7 +30,8 @@ import {
   productFromText,
 } from "./parse.ts";
 import type { CcRowRaw, CmrTableRaw, HomeVerdict, PageSummary, SelectOption } from "./parse.ts";
-import { createOverlayPage, dismissOverlaysWith } from "./overlay.ts";
+import { createOverlayPage, dismissOverlaysWith, overlayDiagnostic } from "./overlay.ts";
+import { checkStoredSession, sessionNetworkError } from "./session-check.ts";
 import { FALABELLA } from "./selectors.ts";
 
 export interface FalabellaSite {
@@ -104,7 +106,7 @@ export function homeErrorFor(
   );
 }
 
-/** Espera de verdad a que el locator sea visible. `isVisible({ timeout })` ignora el timeout en Playwright. */
+/** Espera de verdad a que el locator sea visible. el timeout de `isVisible` se ignora en Playwright. */
 export async function visibleWithin(
   loc: { waitFor(o: { state: "visible"; timeout: number }): Promise<unknown> },
   timeoutMs: number,
@@ -215,6 +217,7 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
 
   // El aviso de "el popup sigue ahí" se muestra una sola vez por corrida.
   let overlayWarned = false;
+  let overlayDiagSaved = false;
   const overlayLog: Logger = {
     info: (m) => ctx.log.info(m),
     error: (m) => ctx.log.error(m),
@@ -227,7 +230,14 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
   };
 
   async function dismissOverlays(): Promise<void> {
-    await dismissOverlaysWith(createOverlayPage(await getPage()), { log: overlayLog });
+    const page = await getPage();
+    const result = await dismissOverlaysWith(createOverlayPage(page), { log: overlayLog });
+    if (result.status !== "still_visible" || overlayDiagSaved) return;
+    overlayDiagSaved = true;
+    const raw: unknown = await page.evaluate(OVERLAY_SUMMARY).catch(() => null);
+    const { text, meta } = overlayDiagnostic(raw, result.steps);
+    await saveDiagnostic({ name: "aviso-emergente-persistente", page, text, screenshot: false, meta });
+    // screenshot: false → página con sesión iniciada (saldos, nombre); no se puede sanitizar una captura.
   }
 
   async function isLoggedIn(): Promise<boolean> {
@@ -353,12 +363,18 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
   // Con la agenda (09:30/21:00) la sesión tiene ~12 h y lo esperable es que el banco ya la haya caducado (#90).
   async function reuseOpenSession(): Promise<boolean> {
     const page = await getPage();
-    // Un solo intento y con tope corto: si falla, se entra con clave (no vale la pena esperar 30 s).
-    await page
-      .goto(FALABELLA.urls.loggedInUrl, { waitUntil: "domcontentloaded", timeout: T.sessionCheckNavigation })
-      .catch(() => null);
-    const ok = await poll(page, async () => ((await isLoggedIn()) ? true : null), T.existingSession);
-    if (ok) {
+    // Tope corto de navegación. Un error de red de Chrome (chromewebdata) reintenta solo la navegación
+    // (1 vez) y termina en `network` sin gastar el login (#96).
+    const check = await checkStoredSession(page, {
+      url: FALABELLA.urls.loggedInUrl,
+      navTimeoutMs: T.sessionCheckNavigation,
+      waitLoggedIn: async () =>
+        (await poll(page, async () => ((await isLoggedIn()) ? true : null), T.existingSession)) === true,
+      pause: () => ctx.humanPause(T.sessionRetryMinMs, T.sessionRetryMaxMs),
+      log: ctx.log,
+    });
+    if (check.kind === "network_error") throw sessionNetworkError(check.where, ctx.connected);
+    if (check.kind === "logged_in") {
       ctx.log.info(
         ctx.connected
           ? "Banco Falabella: sesión ya abierta en tu Chrome; no se ingresa la clave."
@@ -366,7 +382,7 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
       );
       return true;
     }
-    const where = safeUrlPath(page.url());
+    const where = check.where;
     const age = ctx.restoredSessionSavedAt
       ? describeAge(Date.now() - ctx.restoredSessionSavedAt.getTime())
       : null;
@@ -417,8 +433,8 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
       }
     }
 
-    const cookies = page.getByRole("button", { name: FALABELLA.login.cookiesButton.name });
-    if (await cookies.isVisible({ timeout: 3_000 }).catch(() => false)) {
+    const cookies = page.getByRole("button", { name: FALABELLA.login.cookiesButton.name }).first();
+    if (await visibleWithin(cookies, T.cookiesBanner)) {
       await cookies.click().catch(() => undefined);
     }
 
@@ -554,7 +570,7 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
         .getByRole("button", { name: FALABELLA.home.moreProductsName })
         .or(page.getByRole("link", { name: FALABELLA.home.moreProductsName }))
         .first();
-      if (await more.isVisible({ timeout: 2_000 }).catch(() => false)) {
+      if (await visibleWithin(more, T.moreProducts)) {
         const text = (await more.textContent()) ?? "Mostrar otros productos";
         assertSafeToClick(text);
         try {

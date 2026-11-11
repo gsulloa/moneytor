@@ -340,7 +340,7 @@ Título: `moneytor · <banco>`.
 | Segundo factor sin completar | Se reintenta en la próxima corrida. | no |
 | Captcha (con ventana) | Resuelve el captcha en la ventana del navegador (tienes 3 min). | sí |
 | Captcha (sin ventana) | Pásalo a con ventana (`install --headful <banco>`) o corre a mano con `--headful --save-session`. | no |
-| Anti-bot (`antibot`, p. ej. Incapsula en Banco de Chile o 403 en Falabella) | El sitio bloqueó el navegador; se reintenta en la próxima corrida (sin pausa). | no |
+| Anti-bot (`antibot`, p. ej. Incapsula en Banco de Chile o 403 en Falabella) | El sitio bloqueó el acceso o entregó una página incompleta (posible anti-bot); se reintenta en la próxima corrida (sin pausa). | no |
 | Mantención | Se reintenta en la próxima corrida. | no |
 | Falla de red (`network`) | No se pudo cargar el sitio; se reintenta en la próxima corrida (sin pausa). | no |
 | Corrida parcial (`partial`) | Sincronización parcial: no se encontró una cuenta enlazada (nombre). Sus movimientos no se sincronizaron. | sí |
@@ -500,6 +500,9 @@ Los selectores y tiempos están en `providers/falabella/selectors.ts` (`overlay`
 - Con `--save-session`, Falabella intenta reutilizar la sesión guardada también en headless
   (**NO VERIFICADO** con el sitio real): navega a la página de sesión iniciada y, si el banco la
   reconoce, no ingresa la clave; si no, hace el login normal (1 intento).
+  Si la verificación termina en una página de error de Chrome (`chromewebdata/`) o en un error
+  de red, se reintenta **solo la navegación** una vez (pausa de 3–6 s). Si sigue fallando, termina con
+  `network` (16) sin ingresar la clave (#96).
   Con la agenda (09:30 y 21:00) la sesión guardada tiene ~12 h y lo esperable es que el banco ya la
   haya caducado y no sirva; el log indica la antigüedad del archivo y la ruta donde quedó la
   verificación. La reutilización sigue **NO VERIFICADA**.
@@ -543,6 +546,9 @@ página en `dom-scripts.ts`). Regenera las fixtures con `--capture` (ver `fixtur
 
 ### Navegación y detección de productos
 
+- **Avisos emergentes:** si un aviso sigue visible después de intentar cerrarlo, se guarda una vez por corrida un
+  diagnóstico en `.bank-sync/diagnostics/` con el texto redactado del aviso y su estructura (selector, botones),
+  sin captura de pantalla porque la página tiene la sesión iniciada. La corrida sigue igual.
 - **Navegación:** las cargas del sitio (home y verificación de sesión) se reintentan **una vez** ante fallas
   transitorias (`net::ERR_ABORTED`, `ERR_CONNECTION_RESET`, `ERR_HTTP_RESPONSE_CODE_FAILURE`, timeouts, HTTP 5xx) con una pausa de 2–4 s. Si
   falla de nuevo se clasifica por el último estado HTTP del documento principal: 403/429 → `antibot` (15),

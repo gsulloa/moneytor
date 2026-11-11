@@ -146,11 +146,11 @@ export function decideOutcome(
         notifications: [
           note(
             p,
-            "El sitio bloqueó el navegador (anti-bot). No se pausa: se reintenta en la próxima corrida. Revisa que el banco corra con ventana (status).",
+            "El sitio bloqueó el acceso o entregó una página incompleta (posible anti-bot). No se envió la clave ni se pausa: se reintenta en la próxima corrida. Si se repite, revisa que el banco corra con ventana (status).",
             false,
           ),
         ],
-        summary: "Bloqueo anti-bot del sitio",
+        summary: "Bloqueo anti-bot o página incompleta",
       };
     case "network":
       return {
