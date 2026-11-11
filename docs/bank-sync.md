@@ -52,7 +52,7 @@ pnpm bank-sync <proveedor> --help   # incluye los parámetros del proveedor
 | 13 | `captcha` | El banco pidió captcha. |
 | 14 | `maintenance` | Sitio del banco en mantención (aviso principal o HTTP 5xx). |
 | 15 | `antibot` | El sitio bloqueó el navegador (anti-bot, p. ej. Banco Falabella con 403 sin ventana, o Incapsula en Banco de Chile). No es un bloqueo de clave: la agenda no pausa. |
-| 16 | `network` | No se pudo cargar el sitio del banco (falla de red, `net::ERR_ABORTED`, timeouts, HTTP 5xx) ni tras 1 reintento. La agenda notifica pero no pausa. |
+| 16 | `network` | No se pudo cargar el sitio del banco (falla de red, `net::ERR_ABORTED`, timeouts, HTTP 5xx) ni tras 1 reintento, o, en Banco de Chile, una consulta de datos con 502/503/504 tras 2 reintentos. La agenda notifica pero no pausa. |
 | 20 | `provider` | Error del proveedor (la página cambió, datos inválidos). |
 | 21 | `conflict` | Conflicto al escribir. |
 | 22 | `db` | Error de base de datos. |
@@ -638,6 +638,10 @@ de usar `--commit`.
 - **Mantención**: intenta más tarde.
 - **Sesión expirada**: borra `.bank-sync/sessions/bancochile.json`.
 - **HTTP 429**: detente y vuelve a intentar más tarde.
+- **HTTP 502/503/504 o falla de red en una consulta tras el login**: se reintenta hasta 2 veces (esperas de 3 s y
+  8 s, registradas en el log). Solo se reintentan consultas de lectura con la sesión ya iniciada; el login nunca se
+  reintenta. Si sigue fallando, termina con `network` (salida 16): «Banco de Chile tuvo un error temporal (HTTP 502)
+  en datos del cliente; se reintentará en la próxima corrida». La agenda no se pausa. 401/403/429 no se reintentan.
 
 ## Wise
 
