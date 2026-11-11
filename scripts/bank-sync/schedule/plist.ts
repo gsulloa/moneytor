@@ -12,6 +12,8 @@ export type PlistInput = {
   times: CalendarTime[];
   stdoutPath: string;
   stderrPath: string;
+  /** Ruta absoluta de codex (propuestas de categoría, #94). */
+  codexBin?: string | null;
 };
 
 export function xmlEscape(s: string): string {
@@ -55,6 +57,7 @@ export function buildPlist(input: PlistInput): string {
     `    ${s(input.home)}`,
     "    <key>PATH</key>",
     `    ${s(`${dirname(input.nodePath)}:${SYSTEM_PATH}`)}`,
+    ...(input.codexBin ? ["    <key>MONEYTOR_CODEX_BIN</key>", `    ${s(input.codexBin)}`] : []),
     "  </dict>",
     "  <key>StartCalendarInterval</key>",
     "  <array>",

@@ -123,6 +123,10 @@ export function listTransactionsQuery(
       categoryName: categories.name,
       categoryKind: categories.kind,
       categoryColor: categories.color,
+      suggestedCategoryId: transactions.suggestedCategoryId,
+      suggestionConfidence: transactions.suggestionConfidence,
+      suggestionReason: transactions.suggestionReason,
+      suggestionFlag: transactions.suggestionFlag,
       categoryIcon: categories.icon,
       categoryArchivedAt: categories.archivedAt,
       transferGroupId: transactions.transferGroupId,
@@ -156,7 +160,7 @@ export function listTransactionsQuery(
     .limit(limit);
 }
 
-type TransactionRow = Awaited<ReturnType<typeof listTransactionsQuery>>[number];
+export type TransactionRow = Awaited<ReturnType<typeof listTransactionsQuery>>[number];
 
 function toTransactionListItem(r: TransactionRow): TransactionListItem {
   return {
@@ -198,18 +202,26 @@ function toTransactionListItem(r: TransactionRow): TransactionListItem {
   };
 }
 
+export async function listTransactionRows(
+  userId: string,
+  filters: TransactionFilters,
+  cursor: TransactionCursor | null,
+): Promise<{ rows: TransactionRow[]; nextCursor: TransactionCursor | null }> {
+  const all = await listTransactionsQuery(userId, filters, cursor);
+  const hasMore = all.length > TRANSACTIONS_PAGE_SIZE;
+  const rows = all.slice(0, TRANSACTIONS_PAGE_SIZE);
+  const last = rows[rows.length - 1];
+  const nextCursor = hasMore && last ? { occurredAt: last.occurredAt, id: last.id } : null;
+  return { rows, nextCursor };
+}
+
 export async function listTransactions(
   userId: string,
   filters: TransactionFilters,
   cursor: TransactionCursor | null,
 ): Promise<{ items: TransactionListItem[]; nextCursor: TransactionCursor | null }> {
-  const rows = await listTransactionsQuery(userId, filters, cursor);
-  const hasMore = rows.length > TRANSACTIONS_PAGE_SIZE;
-  const page = rows.slice(0, TRANSACTIONS_PAGE_SIZE);
-  const items = page.map(toTransactionListItem);
-  const last = page[page.length - 1];
-  const nextCursor = hasMore && last ? { occurredAt: last.occurredAt, id: last.id } : null;
-  return { items, nextCursor };
+  const { rows, nextCursor } = await listTransactionRows(userId, filters, cursor);
+  return { items: rows.map(toTransactionListItem), nextCursor };
 }
 
 /** Los `limit` movimientos más recientes (una fila por transferencia), sin filtros. */
@@ -260,7 +272,9 @@ export function updateTransactionSql(userId: string, id: string, input: Transact
     update transactions
     set account_id = ${input.accountId}::uuid, category_id = ${input.categoryId}::uuid,
         type = ${input.type}::transaction_type, amount_minor = ${input.amountMinor}::bigint,
-        occurred_at = ${input.occurredAt}::date, note = ${input.note}, updated_at = now()
+        occurred_at = ${input.occurredAt}::date, note = ${input.note}, updated_at = now(),
+        suggested_category_id = null, suggestion_confidence = null, suggestion_reason = null,
+        suggestion_flag = null
     from refs
     where transactions.id = refs.tx_id and transactions.user_id = ${userId}::uuid
     returning transactions.id`;

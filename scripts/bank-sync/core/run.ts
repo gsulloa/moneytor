@@ -9,6 +9,7 @@ import { buildCategorizer, parseRules, UNCATEGORIZED_CATEGORY_NAME } from "./cat
 import type { SyncRule } from "./categorize.ts";
 import { commitPlan } from "./commit.ts";
 import { createCapture } from "./capture.ts";
+import { runPostSyncSuggestions } from "../../categorize-suggest/core/hook.ts";
 import { createDiagnostics } from "./diagnostics.ts";
 import { createProviderContext } from "./context.ts";
 import { connectScriptDb, describeDatabase, scriptDatabaseUrl } from "./db.ts";
@@ -349,10 +350,25 @@ export async function runSync(
     out(renderSummary(plan.counts, false));
     const uncategorized = plan.creates.filter((c) => c.category.via === "respaldo").length;
     out(renderUncategorizedHint(uncategorized, { hasRules, committed: false }));
+    // #94: propuestas de categoría con Codex; nunca lanza ni altera el resultado de la corrida.
+    const suggest = () =>
+      runPostSyncSuggestions({
+        db,
+        userId,
+        commit: common.commit,
+        noSuggest: common.noSuggest,
+        env,
+        plan,
+        categories,
+        history,
+        out,
+        mask,
+      });
     for (const m of missing) out(`AVISO: ${missingLinkedWarning(m)}`);
     for (const w of providerWarnings()) out(`AVISO: ${mask(w)}`);
 
     if (!common.commit) {
+      await suggest();
       out("Ensayo (dry-run): no se escribió nada. Agrega --commit para escribir.");
       success = true;
       return {
@@ -390,6 +406,7 @@ export async function runSync(
       out(renderUncategorizedHint(uncategorized, { hasRules, committed: true }));
     }
     if (result.categoriesCreated > 0) out(`Se creó la categoría «${UNCATEGORIZED_CATEGORY_NAME}».`);
+    if (result.created > 0) await suggest();
     for (const m of missing) out(`AVISO: ${missingLinkedWarning(m)}`);
     for (const w of providerWarnings()) out(`AVISO: ${mask(w)}`);
     success = true;

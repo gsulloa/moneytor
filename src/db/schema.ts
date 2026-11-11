@@ -137,6 +137,14 @@ export const transactions = pgTable(
     preConversionCategoryId: uuid("pre_conversion_category_id").references(() => categories.id, {
       onDelete: "no action",
     }),
+    // #94: propuesta de categoría (Codex CLI, scripts locales). Nunca se aplica sola.
+    suggestedCategoryId: uuid("suggested_category_id").references(() => categories.id, {
+      onDelete: "set null",
+    }),
+    suggestionConfidence: text("suggestion_confidence"),
+    suggestionReason: text("suggestion_reason"),
+    suggestionFlag: text("suggestion_flag"),
+    suggestedAt: timestamp("suggested_at", { withTimezone: true }),
     ...timestamps,
   },
   (t) => [
@@ -144,6 +152,18 @@ export const transactions = pgTable(
     check(
       "transactions_transfer_consistency",
       sql`(${t.type} = 'transfer' and ${t.transferGroupId} is not null and ${t.categoryId} is null and ${t.transferDirection} is not null) or (${t.type} <> 'transfer' and ${t.transferGroupId} is null and ${t.transferDirection} is null)`,
+    ),
+    check(
+      "transactions_suggestion_confidence_check",
+      sql`${t.suggestionConfidence} is null or ${t.suggestionConfidence} in ('high', 'medium', 'low')`,
+    ),
+    check(
+      "transactions_suggestion_reason_length",
+      sql`${t.suggestionReason} is null or char_length(${t.suggestionReason}) <= 160`,
+    ),
+    check(
+      "transactions_suggestion_flag_check",
+      sql`${t.suggestionFlag} is null or ${t.suggestionFlag} = 'own_transfer'`,
     ),
     index("transactions_user_occurred_at_idx").on(t.userId, t.occurredAt),
     index("transactions_user_account_idx").on(t.userId, t.accountId),

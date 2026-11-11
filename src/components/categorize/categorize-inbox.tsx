@@ -1,14 +1,24 @@
 "use client";
 
 import { useOptimistic, useState, useTransition } from "react";
+import { Sparkles } from "lucide-react";
 import { toast } from "sonner";
-import { categorizeTransactionsAction, undoCategorizeAction } from "@/app/actions/categorize";
+import {
+  acceptSuggestionsAction,
+  categorizeTransactionsAction,
+  undoCategorizeAction,
+} from "@/app/actions/categorize";
 import { CategoryIcon } from "@/components/categories/category-icon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
-import type { InboxItem, MerchantGroup, UndoEntry } from "@/lib/categorize-inbox";
+import {
+  CONFIDENCE_LABELS,
+  type InboxItem,
+  type MerchantGroup,
+  type UndoEntry,
+} from "@/lib/categorize-inbox";
 import { formatMoney } from "@/lib/money";
 import {
   ENTRY_TYPE_LABELS,
@@ -43,6 +53,18 @@ export function CategorizeInbox({
   const selectedItems = visibleItems.filter((i) => selected.has(i.id));
   const selectedKinds = new Set(selectedItems.map((i) => i.type));
   const categoryById = new Map(categories.map((c) => [c.id, c]));
+  // Solo propuestas de IA con confianza alta, sin sugerencia por historial y sin traspaso propio.
+  const highIds = visibleItems
+    .filter(
+      (i) =>
+        !i.suggestionId &&
+        i.aiSuggestion !== null &&
+        !i.aiSuggestion.ownTransfer &&
+        i.aiSuggestion.categoryId !== null &&
+        categoryById.has(i.aiSuggestion.categoryId) &&
+        i.aiSuggestion.confidence === "high",
+    )
+    .map((i) => i.id);
 
   function toggle(id: string, on: boolean) {
     setSelected((prev) => {
@@ -58,6 +80,37 @@ export function CategorizeInbox({
       const r = await undoCategorizeAction({ categoryId, items: entries });
       if (r.ok) toast.success(r.message);
       else toast.error(r.message);
+    });
+  }
+
+  function undoGroups(groups: { categoryId: string; undo: UndoEntry[] }[]) {
+    startTransition(async () => {
+      const results = await Promise.all(
+        groups.map((g) => undoCategorizeAction({ categoryId: g.categoryId, items: g.undo })),
+      );
+      const failed = results.find((r) => !r.ok);
+      if (failed) toast.error(failed.message);
+      else toast.success("Cambio deshecho.");
+    });
+  }
+
+  function acceptAll(ids: string[]) {
+    startTransition(async () => {
+      hide(ids);
+      const r = await acceptSuggestionsAction({ transactionIds: ids });
+      if (!r.ok) {
+        toast.error(r.message);
+        return;
+      }
+      setSelected((prev) => {
+        const next = new Set(prev);
+        for (const id of ids) next.delete(id);
+        return next;
+      });
+      toast.success(r.message, {
+        duration: 8000,
+        action: { label: "Deshacer", onClick: () => undoGroups(r.groups) },
+      });
     });
   }
 
@@ -88,6 +141,17 @@ export function CategorizeInbox({
       <p className="text-sm text-muted-foreground">
         {pendingCount === 1 ? "1 pendiente" : `${pendingCount} pendientes`}
       </p>
+
+      {highIds.length > 0 ? (
+        <Button
+          variant="secondary"
+          className="min-h-11 self-start"
+          disabled={isPending}
+          onClick={() => acceptAll(highIds)}
+        >
+          <Sparkles /> Aceptar todas las de confianza alta ({highIds.length})
+        </Button>
+      ) : null}
 
       {visibleGroups.length > 0 ? (
         <Card>
@@ -143,6 +207,9 @@ export function CategorizeInbox({
           <ul className="divide-y">
             {visibleItems.map((i) => {
               const cat = i.suggestionId ? categoryById.get(i.suggestionId) : undefined;
+              // Prioridad: historial > IA. El aviso de traspaso solo sin sugerencia por historial.
+              const ai = cat ? null : i.aiSuggestion;
+              const aiCat = ai && !ai.ownTransfer && ai.categoryId ? categoryById.get(ai.categoryId) : undefined;
               return (
                 <li key={i.id} className="flex flex-col gap-2 py-3">
                   <div className="flex items-start gap-3">
@@ -179,6 +246,23 @@ export function CategorizeInbox({
                         <CategoryIcon icon={cat.icon} color={cat.color} className="size-6" iconClassName="size-4" />
                         {cat.name}
                       </Button>
+                    ) : ai && aiCat ? (
+                      <Button
+                        variant="secondary"
+                        className="min-h-11"
+                        disabled={isPending}
+                        aria-label={`Aceptar propuesta ${aiCat.name}`}
+                        onClick={() => assign([i.id], aiCat)}
+                      >
+                        <CategoryIcon icon={aiCat.icon} color={aiCat.color} className="size-6" iconClassName="size-4" />
+                        {aiCat.name}
+                        <Badge variant="outline">
+                          <Sparkles className="size-3" />
+                          IA · {CONFIDENCE_LABELS[ai.confidence]}
+                        </Badge>
+                      </Button>
+                    ) : ai?.ownTransfer ? (
+                      <p className="text-xs text-muted-foreground">¿Traspaso entre tus cuentas?</p>
                     ) : null}
                     <Button
                       variant="outline"
@@ -189,6 +273,9 @@ export function CategorizeInbox({
                       Elegir categoría
                     </Button>
                   </div>
+                  {ai?.reason ? (
+                    <p className="pl-9 text-xs text-muted-foreground break-words">{ai.reason}</p>
+                  ) : null}
                 </li>
               );
             })}

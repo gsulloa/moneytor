@@ -17,6 +17,7 @@
     "bank-sync": "tsx scripts/bank-sync/cli.ts",
     "bank-sync:schedule": "tsx scripts/bank-sync/schedule/cli.ts",
     "receipts-sync": "tsx scripts/receipts-sync/cli.ts",
+    "categorize-suggest": "tsx scripts/categorize-suggest/cli.ts",
     "pwa:icons": "tsx scripts/pwa-icons/generate.ts"
   },
   "dependencies": {

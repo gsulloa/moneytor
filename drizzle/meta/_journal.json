@@ -64,6 +64,13 @@
       "when": 1794352655696,
       "tag": "0008_receipt_fx_rate",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1794404599692,
+      "tag": "0009_categorize_suggestions",
+      "breakpoints": true
     }
   ]
 }
