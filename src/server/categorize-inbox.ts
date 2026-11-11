@@ -7,6 +7,7 @@ import {
   buildMerchantGroups,
   countPending,
   historySuggestion,
+  toAiSuggestion,
   type InboxItem,
   type MerchantGroup,
   type PendingGroupRow,
@@ -20,7 +21,7 @@ import {
 import type { CategoryOption, TransactionCursor } from "../lib/transactions";
 import { bankHistorySql, mapHistoryRow, rowsOf } from "./bank-imports";
 import { listCategories } from "./categories";
-import { listTransactions, uncategorizedSql } from "./transactions";
+import { listTransactionRows, uncategorizedSql } from "./transactions";
 
 /*
  * Bandeja «Por categorizar». Cada consulta es un SQL builder exportado más un mapper, igual que
@@ -42,7 +43,8 @@ export function categorizeTransactionsSql(userId: string, ids: string[], categor
       for share of c
     )
     update transactions t
-    set category_id = cat.id, updated_at = now()
+    set category_id = cat.id, updated_at = now(), suggested_category_id = null,
+        suggestion_confidence = null, suggestion_reason = null, suggestion_flag = null
     from cat, transactions prev
     where t.user_id = ${userId}::uuid
       and t.id in (select jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)::uuid)
@@ -50,6 +52,36 @@ export function categorizeTransactionsSql(userId: string, ids: string[], categor
       and t.type::text = cat.kind::text
       and prev.id = t.id and prev.user_id = ${userId}::uuid
     returning t.id::text as id, prev.category_id::text as previous_category_id`;
+}
+
+/**
+ * «Aceptar todas» en UNA sentencia. La categoría sale de la propia fila (`suggested_category_id`),
+ * nunca del cliente, y se revalida: del usuario, activa, mismo kind y no «Por categorizar». Solo
+ * filas aún pendientes, con confianza alta y sin bandera de traspaso propio.
+ */
+export function acceptSuggestionsSql(userId: string, ids: string[]): SQL {
+  return sql`
+    with cand as (
+      select t.id, c.id as cat_id, t.category_id as prev_cat
+      from transactions t
+      join categories c on c.id = t.suggested_category_id and c.user_id = ${userId}::uuid
+           and c.archived_at is null and c.kind::text = t.type::text
+           and lower(c.name) <> lower(${UNCATEGORIZED_CATEGORY_NAME})
+      left join categories cur on cur.id = t.category_id and cur.user_id = ${userId}::uuid
+      where t.user_id = ${userId}::uuid
+        and t.id in (select jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)::uuid)
+        and t.type in ('income', 'expense')
+        and (t.category_id is null or lower(cur.name) = lower(${UNCATEGORIZED_CATEGORY_NAME}))
+        and t.suggestion_confidence = 'high' and t.suggestion_flag is null
+      for share of c
+    )
+    update transactions t
+    set category_id = cand.cat_id, updated_at = now(), suggested_category_id = null,
+        suggestion_confidence = null, suggestion_reason = null, suggestion_flag = null
+    from cand
+    where t.id = cand.id and t.user_id = ${userId}::uuid
+    returning t.id::text as id, cand.cat_id::text as category_id,
+              cand.prev_cat::text as previous_category_id`;
 }
 
 /**
@@ -115,6 +147,24 @@ export async function categorizeTransactions(
   }));
 }
 
+export async function acceptHighConfidenceSuggestions(
+  userId: string,
+  ids: string[],
+): Promise<{ categoryId: string; undo: UndoEntry[] }[]> {
+  const res = await getDb().execute(acceptSuggestionsSql(userId, ids));
+  const groups = new Map<string, UndoEntry[]>();
+  for (const r of rowsOf(res)) {
+    const categoryId = String(r.category_id);
+    const list = groups.get(categoryId) ?? [];
+    list.push({
+      transactionId: String(r.id),
+      previousCategoryId: r.previous_category_id == null ? null : String(r.previous_category_id),
+    });
+    groups.set(categoryId, list);
+  }
+  return [...groups].map(([categoryId, undo]) => ({ categoryId, undo }));
+}
+
 /** Devuelve la cantidad de movimientos restaurados. */
 export async function undoCategorize(
   userId: string,
@@ -140,7 +190,7 @@ export async function getCategorizeInboxData(
   const db = getDb();
   const [categoryRows, page, g, h] = await Promise.all([
     listCategories(userId),
-    listTransactions(userId, { uncategorized: true }, cursor),
+    listTransactionRows(userId, { uncategorized: true }, cursor),
     db.execute(pendingGroupsSql(userId)),
     db.execute(bankHistorySql(userId)),
   ]);
@@ -157,27 +207,6 @@ export async function getCategorizeInboxData(
     }),
     rules: [],
   });
-  const items: InboxItem[] = page.items.flatMap((t) =>
-    t.type === "transfer"
-      ? []
-      : [
-          {
-            id: t.id,
-            type: t.type,
-            amountMinor: t.amountMinor,
-            currency: t.account.currency,
-            occurredAt: t.occurredAt,
-            note: t.note,
-            accountName: t.account.name,
-            suggestionId: historySuggestion(categorizer, t.type, t.note),
-          },
-        ],
-  );
-  const groupRows = rowsOf(g).map(mapPendingGroupRow);
-  const groups = buildMerchantGroups(groupRows).map((x) => ({
-    ...x,
-    suggestionId: historySuggestion(categorizer, x.type, x.sampleNote),
-  }));
   const fallback = UNCATEGORIZED_CATEGORY_NAME.toLowerCase();
   const pickerCategories: CategoryOption[] = categoryRows
     .filter((c) => c.archivedAt === null && c.name.trim().toLowerCase() !== fallback)
@@ -189,6 +218,31 @@ export async function getCategorizeInboxData(
       icon: c.icon,
       archived: false,
     }));
+  const validCategories = new Map<string, EntryKind>(
+    pickerCategories.map((c) => [c.id, c.kind as EntryKind]),
+  );
+  const items: InboxItem[] = page.rows.flatMap((r) => {
+    const type = r.type;
+    if (type !== "income" && type !== "expense") return [];
+    return [
+      {
+        id: r.id,
+        type,
+        amountMinor: r.amountMinor,
+        currency: r.accountCurrency,
+        occurredAt: r.occurredAt,
+        note: r.note,
+        accountName: r.accountName,
+        suggestionId: historySuggestion(categorizer, type, r.note),
+        aiSuggestion: toAiSuggestion(r, type, validCategories),
+      },
+    ];
+  });
+  const groupRows = rowsOf(g).map(mapPendingGroupRow);
+  const groups = buildMerchantGroups(groupRows).map((x) => ({
+    ...x,
+    suggestionId: historySuggestion(categorizer, x.type, x.sampleNote),
+  }));
   return {
     items,
     nextCursor: page.nextCursor,

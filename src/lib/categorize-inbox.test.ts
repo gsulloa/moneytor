@@ -4,7 +4,9 @@ import {
   buildMerchantGroups,
   categorizeInputSchema,
   countPending,
+  toAiSuggestion,
   type PendingGroupRow,
+  type RawSuggestion,
 } from "./categorize-inbox.ts";
 import { buildMovimientosHref, parseTransactionSearchParams } from "./transactions.ts";
 
@@ -89,4 +91,43 @@ test("category=none maps to the uncategorized filter", () => {
   const { filters } = parseTransactionSearchParams({ category: "none" });
   assert.deepEqual(filters, { uncategorized: true });
   assert.equal(buildMovimientosHref({ uncategorized: true }), "/movimientos?category=none");
+});
+
+const rawAi = (over: Partial<RawSuggestion> = {}): RawSuggestion => ({
+  suggestedCategoryId: U1,
+  suggestionConfidence: "high",
+  suggestionReason: "Coincide con un ejemplo",
+  suggestionFlag: null,
+  ...over,
+});
+
+test("toAiSuggestion: categoría válida del mismo kind", () => {
+  const valid = new Map([[U1, "expense" as const]]);
+  assert.deepEqual(toAiSuggestion(rawAi(), "expense", valid), {
+    categoryId: U1,
+    confidence: "high",
+    reason: "Coincide con un ejemplo",
+    ownTransfer: false,
+  });
+});
+
+test("toAiSuggestion: otro kind o categoría ausente → null", () => {
+  assert.equal(toAiSuggestion(rawAi(), "expense", new Map([[U1, "income" as const]])), null);
+  assert.equal(toAiSuggestion(rawAi(), "expense", new Map()), null);
+});
+
+test("toAiSuggestion: own_transfer", () => {
+  const r = toAiSuggestion(
+    rawAi({ suggestedCategoryId: null, suggestionFlag: "own_transfer" }),
+    "expense",
+    new Map(),
+  );
+  assert.equal(r?.ownTransfer, true);
+  assert.equal(r?.categoryId, null);
+});
+
+test("toAiSuggestion: confianza desconocida → null", () => {
+  const valid = new Map([[U1, "expense" as const]]);
+  assert.equal(toAiSuggestion(rawAi({ suggestionConfidence: "x" }), "expense", valid), null);
+  assert.equal(toAiSuggestion(rawAi({ suggestionConfidence: null }), "expense", valid), null);
 });

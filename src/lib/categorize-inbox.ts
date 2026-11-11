@@ -8,12 +8,14 @@ export const CATEGORIZE_MAX_IDS = 200;
 export const INBOX_GROUP_LIMIT = 10;
 export const INBOX_GROUP_MIN_COUNT = 2;
 
+const transactionIdsSchema = z
+  .array(z.uuid())
+  .min(1)
+  .max(CATEGORIZE_MAX_IDS)
+  .transform((ids) => [...new Set(ids.map((s) => s.toLowerCase()))]);
+
 export const categorizeInputSchema = z.strictObject({
-  transactionIds: z
-    .array(z.uuid())
-    .min(1)
-    .max(CATEGORIZE_MAX_IDS)
-    .transform((ids) => [...new Set(ids.map((s) => s.toLowerCase()))]),
+  transactionIds: transactionIdsSchema,
   categoryId: z.uuid(),
 });
 export type CategorizeInput = z.infer<typeof categorizeInputSchema>;
@@ -37,6 +39,54 @@ export type CategorizeActionResult =
   | { ok: true; message: string; categoryId: string; undo: UndoEntry[] }
   | { ok: false; message: string };
 
+// «Aceptar todas»: la categoría sale de la propia fila en la base, nunca del cliente.
+export const acceptSuggestionsInputSchema = z.strictObject({ transactionIds: transactionIdsSchema });
+export type AcceptSuggestionsActionResult =
+  | { ok: true; message: string; groups: { categoryId: string; undo: UndoEntry[] }[] }
+  | { ok: false; message: string };
+
+export const SUGGESTION_CONFIDENCES = ["high", "medium", "low"] as const;
+export type SuggestionConfidence = (typeof SUGGESTION_CONFIDENCES)[number];
+export const CONFIDENCE_LABELS: Record<SuggestionConfidence, string> = {
+  high: "Alta",
+  medium: "Media",
+  low: "Baja",
+};
+export type AiSuggestion = {
+  categoryId: string | null;
+  confidence: SuggestionConfidence;
+  reason: string | null;
+  ownTransfer: boolean;
+};
+export type RawSuggestion = {
+  suggestedCategoryId: string | null;
+  suggestionConfidence: string | null;
+  suggestionReason: string | null;
+  suggestionFlag: string | null;
+};
+
+/** null si no hay propuesta mostrable. `validCategories`: activas, sin «Por categorizar», del usuario. */
+export function toAiSuggestion(
+  raw: RawSuggestion,
+  type: EntryType,
+  validCategories: ReadonlyMap<string, EntryType>,
+): AiSuggestion | null {
+  const confidence = SUGGESTION_CONFIDENCES.find((c) => c === raw.suggestionConfidence);
+  if (!confidence) return null;
+  if (raw.suggestionFlag === "own_transfer") {
+    return { categoryId: null, confidence, reason: raw.suggestionReason, ownTransfer: true };
+  }
+  if (raw.suggestedCategoryId && validCategories.get(raw.suggestedCategoryId) === type) {
+    return {
+      categoryId: raw.suggestedCategoryId,
+      confidence,
+      reason: raw.suggestionReason,
+      ownTransfer: false,
+    };
+  }
+  return null;
+}
+
 export type InboxItem = {
   id: string;
   type: EntryType;
@@ -46,6 +96,7 @@ export type InboxItem = {
   note: string | null;
   accountName: string;
   suggestionId: string | null;
+  aiSuggestion: AiSuggestion | null;
 };
 export type PendingGroupRow = { type: EntryType; note: string | null; count: number; ids: string[] };
 export type MerchantGroup = {
