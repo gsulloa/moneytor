@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Logger } from "../../core/provider.ts";
-import { dismissOverlaysWith } from "./overlay.ts";
+import { dismissOverlaysWith, overlayDiagnostic } from "./overlay.ts";
 import type { OverlayPage, OverlayStep } from "./overlay.ts";
 
 type FakeState = {
@@ -127,4 +127,35 @@ test("si se va solo durante la espera queda dismissed", async () => {
   const { log } = makeLog();
   const r = await dismissOverlaysWith(page, { log, ...OPTS });
   assert.equal(r.status, "dismissed");
+});
+
+test("overlayDiagnostic: null and invalid shapes give found=false", () => {
+  const a = overlayDiagnostic(null, ["close", "escape"]);
+  assert.equal(a.meta.found, false);
+  assert.deepEqual(a.meta.steps, ["close", "escape"]);
+  assert.equal(a.text, "");
+  assert.equal(overlayDiagnostic({ nope: 1 }, []).meta.found, false);
+});
+
+test("overlayDiagnostic: valid summary keeps text and structure", () => {
+  const text = "Promo de ejemplo: 3x2 en lo que sea";
+  const d = overlayDiagnostic(
+    {
+      selector: "app-marketing",
+      tag: "app-marketing",
+      id: "",
+      className: "x",
+      role: "",
+      ariaLabel: "",
+      text,
+      buttons: Array.from({ length: 12 }, (_, i) => `b${i}`),
+    },
+    ["backdrop"],
+  );
+  assert.equal(d.text, text);
+  assert.equal((d.meta.buttons as string[]).length, 10);
+  assert.equal(d.meta.selector, "app-marketing");
+  assert.equal(d.meta.tag, "app-marketing");
+  assert.equal(d.meta.textLength, text.length);
+  assert.equal(d.meta.found, true);
 });

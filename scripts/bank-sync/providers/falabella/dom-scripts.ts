@@ -77,3 +77,22 @@ export const PAGE_SUMMARY = `(() => ({
     .slice(0, 20),
   text: document.body ? document.body.innerText : "",
 }))()`;
+
+export const OVERLAY_SUMMARY = `(() => {
+  for (const css of ${j([FALABELLA.overlay.backdropCss, ...FALABELLA.overlay.hostCss])}) {
+    const el = Array.from(document.querySelectorAll(css)).find((e) => e.getClientRects().length > 0);
+    if (!el) continue;
+    return {
+      selector: css,
+      tag: el.tagName.toLowerCase(),
+      id: el.id || "",
+      className: String(el.className || "").slice(0, 200),
+      role: el.getAttribute("role") || "",
+      ariaLabel: el.getAttribute("aria-label") || "",
+      text: (el.innerText || "").slice(0, 4000),
+      buttons: Array.from(el.querySelectorAll("button, [role=button], a")).slice(0, 10)
+        .map((b) => (b.getAttribute("aria-label") || b.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 80)),
+    };
+  }
+  return null;
+})()`;

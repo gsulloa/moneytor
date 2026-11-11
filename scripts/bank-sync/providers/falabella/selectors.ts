@@ -7,6 +7,8 @@ export const FALABELLA = {
     loggedInPath: "/web-clientes/techbank-client",
     // Solo con --connect, para reutilizar una sesión abierta. URL no verificada aún con el sitio real.
     loggedInUrl: "https://www.bancofalabella.cl/web-clientes/techbank-client",
+    // dominio propio: una URL fuera de él tras un error de red no es "sesión vencida"
+    bankDomain: "bancofalabella.cl",
   },
   // Solo para ESPERAR a que lleguen las peticiones; el cuerpo viene cifrado y nunca se lee.
   responses: {
@@ -100,5 +102,9 @@ export const FALABELLA = {
     productsSettle: 15_000,
     productsStableMs: 2_000,
     loginEntry: 15_000, // espera real a «Mi Cuenta» tras cargar el home
+    cookiesBanner: 3_000, // espera real al banner de cookies (opcional)
+    moreProducts: 2_000, // espera real a «Mostrar otros productos» (opcional)
+    sessionRetryMinMs: 3_000,
+    sessionRetryMaxMs: 6_000, // pausa antes del único reintento de navegación de la verificación de sesión
   },
 } as const;

@@ -2,6 +2,8 @@
 // La lógica de decisión (`dismissOverlaysWith`) es pura sobre `OverlayPage`; el adaptador
 // Playwright (`createOverlayPage`) se prueba a mano con `overlay.playwright.ts`.
 import type { Locator, Page } from "playwright";
+import { z } from "zod";
+import type { DiagnosticMeta } from "../../core/diagnostics.ts";
 import type { Logger } from "../../core/provider.ts";
 import { assertSafeToClick } from "./parse.ts";
 import { FALABELLA } from "./selectors.ts";
@@ -136,6 +138,47 @@ export function createOverlayPage(page: Page): OverlayPage {
 
     async wait(ms) {
       await page.waitForTimeout(ms);
+    },
+  };
+}
+
+const overlaySummarySchema = z
+  .object({
+    selector: z.string(),
+    tag: z.string(),
+    id: z.string(),
+    className: z.string(),
+    role: z.string(),
+    ariaLabel: z.string(),
+    text: z.string(),
+    buttons: z.array(z.string()),
+  })
+  .nullable();
+
+/** Diagnóstico sanitizable del aviso que no se pudo cerrar: texto del aviso + estructura. Nunca lanza. */
+export function overlayDiagnostic(
+  raw: unknown,
+  steps: readonly OverlayStep[],
+): { text: string; meta: DiagnosticMeta } {
+  const parsed = overlaySummarySchema.safeParse(raw);
+  if (!parsed.success || parsed.data === null) {
+    return { text: "", meta: { verdict: "overlay-still-visible", found: false, steps: [...steps] } };
+  }
+  const s = parsed.data;
+  return {
+    text: s.text,
+    meta: {
+      verdict: "overlay-still-visible",
+      found: true,
+      steps: [...steps],
+      selector: s.selector,
+      tag: s.tag,
+      id: s.id,
+      className: s.className,
+      role: s.role,
+      ariaLabel: s.ariaLabel,
+      buttons: s.buttons.slice(0, 10),
+      textLength: s.text.length,
     },
   };
 }

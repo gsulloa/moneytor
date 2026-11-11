@@ -183,6 +183,8 @@ test("antibot: notifica sin sonido y no pausa (distinto de blocked)", () => {
   assert.equal(d.pause, null);
   assert.equal(d.notifications.length, 1);
   assert.equal(d.notifications[0].sound, false);
+  assert.match(d.notifications[0].message, /página incompleta/);
+  assert.doesNotMatch(d.notifications[0].message, /captcha/i);
   const b = decideOutcome(outcome({ provider: "falabella", exitCode: 11 }), [], ctx);
   assert.notEqual(b.pause, null);
 });

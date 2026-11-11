@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { BankSyncError } from "../../core/errors.ts";
+import { FALABELLA } from "./selectors.ts";
 import { guardPreSubmit, homeErrorFor, visibleWithin } from "./site.ts";
 
 function timeout(): Error {
@@ -82,6 +84,36 @@ test("homeErrorFor: nunca blocked y muestra la ruta del diagnóstico solo si exi
 test("visibleWithin", async () => {
   assert.equal(await visibleWithin({ waitFor: () => Promise.resolve() }, 10), true);
   assert.equal(await visibleWithin({ waitFor: () => Promise.reject(new Error("t")) }, 10), false);
+});
+
+test("visibleWithin passes state and timeout to waitFor", async () => {
+  let seen: { state: string; timeout: number } | null = null;
+  await visibleWithin(
+    {
+      waitFor: (o) => {
+        seen = o;
+        return Promise.resolve();
+      },
+    },
+    1234,
+  );
+  assert.deepEqual(seen, { state: "visible", timeout: 1234 });
+});
+
+test("visibleWithin really waits for a late waitFor", async () => {
+  const late = (ok: boolean) => ({
+    waitFor: () =>
+      new Promise<void>((res, rej) => setTimeout(() => (ok ? res() : rej(new Error("t"))), 20)),
+  });
+  assert.equal(await visibleWithin(late(true), 1000), true);
+  assert.equal(await visibleWithin(late(false), 1000), false);
+});
+
+test("site.ts has no isVisible({ timeout }) (Playwright ignores it)", async () => {
+  const src = await readFile(new URL("./site.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /isVisible\(\s*\{[^}]*timeout/);
+  assert.ok(FALABELLA.timeouts.cookiesBanner > 0);
+  assert.ok(FALABELLA.timeouts.moreProducts > 0);
 });
 
 test("guardPreSubmit con onFail", async () => {
