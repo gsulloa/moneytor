@@ -1,5 +1,6 @@
 import { ArrowLeftRight, Plus } from "lucide-react";
 import Link from "next/link";
+import { ExportDialog } from "@/components/transactions/export-dialog";
 import { TransactionFilters } from "@/components/transactions/transaction-filters";
 import { TransactionFormDialog } from "@/components/transactions/transaction-form-dialog";
 import { TransactionOptionsProvider } from "@/components/transactions/transaction-options";
@@ -8,6 +9,7 @@ import { TransactionsList } from "@/components/transactions/transactions-list";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import type { CategoryKindValue } from "@/lib/categories";
+import { todayInTimeZone } from "@/lib/periods";
 import {
   parseTransactionSearchParams,
   type AccountOption,
@@ -44,6 +46,7 @@ export async function TransactionsSection({
   }));
   const activeAccounts = accounts.filter((a) => !a.archived).length;
   const hasActiveAccount = activeAccounts > 0;
+  const today = todayInTimeZone();
 
   return (
     <TransactionOptionsProvider accounts={accounts} categories={categories}>
@@ -66,16 +69,24 @@ export async function TransactionsSection({
                 }
               />
             ) : null}
+            <ExportDialog today={today} />
           </div>
         ) : (
-          <Card>
-            <CardContent className="flex flex-col items-start gap-2 text-sm text-muted-foreground">
-              <p>Para registrar movimientos primero crea una cuenta.</p>
-              <Link href="/cuentas" className={buttonVariants({ variant: "outline", size: "sm" })}>
-                Ir a Cuentas
-              </Link>
-            </CardContent>
-          </Card>
+          <>
+            {accounts.length > 0 ? (
+              <div className="flex flex-wrap gap-2">
+                <ExportDialog today={today} />
+              </div>
+            ) : null}
+            <Card>
+              <CardContent className="flex flex-col items-start gap-2 text-sm text-muted-foreground">
+                <p>Para registrar movimientos primero crea una cuenta.</p>
+                <Link href="/cuentas" className={buttonVariants({ variant: "outline", size: "sm" })}>
+                  Ir a Cuentas
+                </Link>
+              </CardContent>
+            </Card>
+          </>
         )}
         {accounts.length > 0 ? (
           <TransactionFilters filters={filters} accounts={accounts} categories={categories} />

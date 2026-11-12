@@ -1,5 +1,5 @@
 import "server-only";
-import { and, desc, eq, gte, inArray, lte, ne, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lte, ne, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb } from "../db";
 import {
@@ -13,6 +13,8 @@ import {
 } from "../db/schema";
 import type { CategoryKindValue } from "../lib/categories";
 import { isCurrencyCode, type CurrencyCode } from "../lib/money";
+import type { PeriodRange } from "../lib/periods";
+import { EXPORT_MAX_ROWS, type ExportRow } from "../lib/transactions-export";
 import {
   TRANSACTIONS_PAGE_SIZE,
   type EntryType,
@@ -231,6 +233,53 @@ export async function listRecentTransactions(
 ): Promise<TransactionListItem[]> {
   const rows = await listTransactionsQuery(userId, {}, null, limit);
   return rows.map(toTransactionListItem);
+}
+
+/** Movimientos del rango (ambas patas de transferencias), en orden cronológico. Pide EXPORT_MAX_ROWS + 1. */
+export async function listTransactionsForExport(
+  userId: string,
+  range: PeriodRange,
+): Promise<ExportRow[]> {
+  const rows = await getDb()
+    .select({
+      occurredAt: transactions.occurredAt,
+      accountName: accounts.name,
+      currency: accounts.currency,
+      type: transactions.type,
+      transferDirection: transactions.transferDirection,
+      amountMinor: transactions.amountMinor,
+      categoryName: categories.name,
+      note: transactions.note,
+    })
+    .from(transactions)
+    .innerJoin(accounts, and(eq(accounts.id, transactions.accountId), eq(accounts.userId, userId)))
+    .leftJoin(
+      categories,
+      and(eq(categories.id, transactions.categoryId), eq(categories.userId, userId)),
+    )
+    .where(
+      and(
+        eq(transactions.userId, userId),
+        gte(transactions.occurredAt, range.start),
+        lte(transactions.occurredAt, range.end),
+      ),
+    )
+    .orderBy(
+      asc(transactions.occurredAt),
+      sql`coalesce(${transactions.transferGroupId}, ${transactions.id})`,
+      sql`${transactions.transferDirection} asc nulls first`,
+    )
+    .limit(EXPORT_MAX_ROWS + 1);
+  return rows.map((r) => ({
+    occurredAt: r.occurredAt,
+    accountName: r.accountName,
+    currency: r.currency,
+    type: r.type as TransactionTypeValue,
+    transferDirection: r.transferDirection as TransferDirectionValue | null,
+    amountMinor: r.amountMinor,
+    categoryName: r.categoryName,
+    note: r.note,
+  }));
 }
 
 export function insertTransactionSql(userId: string, input: TransactionInput): SQL {

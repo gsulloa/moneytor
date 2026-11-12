@@ -188,3 +188,8 @@ export function formatSignedMoney(minor: number | bigint, currency: string): str
 export function formatMinorForInput(minor: number, currency: string): string {
   return decimalString(minor, displayExponent(currency), ",");
 }
+
+/** Monto para máquinas (CSV): punto decimal, sin miles, "-" si negativo. 123456 USD → "1234.56"; -5 CLP → "-5". */
+export function formatMinorPlain(minor: number | bigint, currency: string): string {
+  return decimalString(minor, displayExponent(currency), ".");
+}
