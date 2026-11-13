@@ -47,6 +47,8 @@ export type ExistingTx = {
   note: string | null;
   /** source de bank-sync Y cuelga de una importación de bank-sync (no un manual/Excel enlazado). */
   createdByBankSync: boolean;
+  /** #110: en un grupo de reverso; nunca se convierte en transferencia. */
+  reversed?: boolean;
 };
 export type SyncItem = {
   account: LinkedAccount;
@@ -553,6 +555,7 @@ export function planSync(input: PlanInput): SyncPlan {
       // Nunca propone patas de transferencias (`type` es income/expense).
       const cands = txSorted.filter((tx) => {
         if (
+          tx.reversed === true ||
           tx.type !== wantedType ||
           tx.accountId === item.account.accountId ||
           daysApart(tx.occurredAt, item.movement.date) > MATCH_WINDOW_DAYS ||

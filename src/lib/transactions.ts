@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { CategoryKindValue } from "./categories";
 import type { CurrencyCode } from "./money";
+import type { ReversalInfo } from "./reversals";
 
 export const ENTRY_TYPES = ["expense", "income"] as const;
 export type EntryType = (typeof ENTRY_TYPES)[number];
@@ -55,6 +56,7 @@ export type TransactionListItem = {
   transferDirection: TransferDirectionValue | null;
   counterpart: TransferCounterpart | null; // solo transfer: la otra pata
   receiptId: string | null; // ticket enlazado (a lo sumo uno, por receipts_transaction_id_uq)
+  reversal: ReversalInfo | null; // #110: grupo de reverso/devoluciones
 };
 
 export type TransferLeg = {

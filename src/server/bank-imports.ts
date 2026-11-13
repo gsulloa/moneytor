@@ -71,7 +71,8 @@ export function bankWindowSql(userId: string, from: string, to: string): SQL {
     select t.id, t.account_id, a.name as account_name, a.currency as account_currency, t.type::text as type,
            t.transfer_direction::text as transfer_direction, t.amount_minor::text as amount_minor,
            t.occurred_at::text as occurred_at, t.external_id, t.source, t.note,
-           coalesce(t.source like ${BANK_SYNC_LIKE} and i.file_name like ${BANK_SYNC_LIKE}, false) as created_by_bank_sync
+           coalesce(t.source like ${BANK_SYNC_LIKE} and i.file_name like ${BANK_SYNC_LIKE}, false) as created_by_bank_sync,
+           (t.reversal_group_id is not null) as reversed
     from transactions t
     join accounts a on a.id = t.account_id and a.user_id = ${userId}::uuid
     left join imports i on i.id = t.import_id and i.user_id = ${userId}::uuid
@@ -125,6 +126,7 @@ export function mapWindowRow(r: Record<string, unknown>): ExistingTx {
     source: r.source === null || r.source === undefined ? null : String(r.source),
     note: r.note === null || r.note === undefined ? null : String(r.note),
     createdByBankSync: r.created_by_bank_sync === true,
+    reversed: r.reversed === true,
   };
 }
 
@@ -206,6 +208,7 @@ export function bankImportSql(userId: string, input: BankImportSqlInput): SQL {
       select t.id from transactions t join v on v.transaction_id = t.id
       where t.user_id = ${userId}::uuid and t.account_id = v.account_id and t.type = v.type
         and t.amount_minor = v.amount_minor and t.transfer_group_id is null
+        and t.reversal_group_id is null
         and t.converted_by_import_id is null and t.source like ${BANK_SYNC_LIKE}
         and exists (select 1 from imports i where i.id = t.import_id and i.user_id = ${userId}::uuid
                     and i.file_name like ${BANK_SYNC_LIKE})
@@ -250,6 +253,7 @@ export function bankImportSql(userId: string, input: BankImportSqlInput): SQL {
       from v cross join imp
       where t.id = v.transaction_id and t.user_id = ${userId}::uuid and t.account_id = v.account_id
         and t.type = v.type and t.amount_minor = v.amount_minor and t.transfer_group_id is null
+        and t.reversal_group_id is null
         and t.converted_by_import_id is null and t.source like ${BANK_SYNC_LIKE}
       returning t.id, t.occurred_at, t.note, v.group_id, v.new_direction, v.new_amount_minor, v.external_id),
     ins as (

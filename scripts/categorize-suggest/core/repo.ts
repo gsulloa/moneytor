@@ -1,6 +1,7 @@
 // Consultas del script de propuestas. TODAS reciben `userId` (de findUserIdByEmail) y filtran por él.
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
+import { countedMinorSql } from "../../../src/db/reversal-sql.ts";
 import { categories, transactions } from "../../../src/db/schema.ts";
 import { UNCATEGORIZED_CATEGORY_NAME } from "../../../src/lib/sync-engine/categorize.ts";
 import type { ScriptDb } from "../../bank-sync/core/db.ts";
@@ -31,6 +32,7 @@ export async function listPendingForSuggestion(
         eq(transactions.userId, userId),
         inArray(transactions.type, ["income", "expense"]),
         sql`(${transactions.categoryId} is null or lower(${categories.name}) = lower(${UNCATEGORIZED_CATEGORY_NAME}))`,
+        sql`${countedMinorSql(userId, "transactions")} > 0`,
         sql`nullif(btrim(${transactions.note}), '') is not null`,
         o.redo ? undefined : isNull(transactions.suggestedAt),
       ),

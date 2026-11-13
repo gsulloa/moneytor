@@ -299,6 +299,11 @@ test("D9: nunca propone una pata que ya es transferencia", () => {
   assert.deepEqual(kinds(p), ["create"]);
 });
 
+test("D9: nunca convierte una pata en un grupo de reverso (#110)", () => {
+  const p = plan([{ account: B, movement: in22() }], { windowTxs: [looseA({ reversed: true })] });
+  assert.deepEqual(kinds(p), ["create"]);
+});
+
 test("D9: ventana de 3 días, monto distinto y falta de glosa no convierten", () => {
   const far = plan([{ account: B, movement: in22({ date: "2025-08-24" }) }], {
     windowTxs: [looseA({ occurredAt: "2025-08-20" })],

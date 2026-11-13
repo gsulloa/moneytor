@@ -25,6 +25,7 @@ function item(over: Partial<TransactionListItem>): TransactionListItem {
       amountMinor: 11,
     },
     receiptId: null,
+    reversal: null,
     ...over,
   };
 }
