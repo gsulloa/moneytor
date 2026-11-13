@@ -9,7 +9,10 @@ Aplicación web personal para controlar gastos. Funcionalidades:
 - Transferencias entre cuentas.
 - Categorías de ingreso y de gasto.
 - Presupuestos semanales o mensuales por categoría, con progreso calculado al leer.
-- Multimoneda por cuenta, **sin conversión automática**: los totales se agrupan por moneda.
+- Multimoneda por cuenta, **sin conversión automática** en saldos y dashboard: los totales se
+  agrupan por moneda. Excepción: los presupuestos convierten los gastos en otra moneda con el
+  promedio mensual de tasas propias y, si no hay, una tabla de respaldo fija (ver
+  `docs/architecture.md`).
 - Login con Google (Neon Auth).
 - Datos aislados por usuario: cada usuario ve solo lo suyo.
 

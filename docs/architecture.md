@@ -102,7 +102,7 @@ Consultas por carga de pantalla (todas filtradas por `user_id`, agregadas en SQL
 | `/movimientos/por-categorizar` | 4 | En paralelo: categorías, página de 50 por cursor, agregado de pendientes (conteo y grupos por `(type, note)`) e historial agregado; la página incluye las columnas de propuesta en la misma consulta. |
 | `/categorias` | 1 (3 la primera vez: select, seed y select) | `listCategories`. |
 | `/presupuestos` | 2 | Categorías y presupuestos con progreso en una sola consulta. |
-| `/tickets` | 3 (1 al paginar) | En paralelo: listado de 50 por cursor `(purchased_on, id)`, resumen de 12 meses agregado en SQL (gasto, visitas, ticket medio y máximo por ventana) y presupuestos con progreso (`listBudgetsQuery`). Con `?cursor` solo el listado. |
+| `/tickets` | 3 (1 al paginar) | En paralelo: listado de 50 por cursor `(purchased_on, id)`, resumen de 12 meses agregado en SQL (gasto, visitas, ticket medio y máximo por ventana) y presupuestos con progreso (`listBudgetsSql`). Con `?cursor` solo el listado. |
 | `/tickets/productos` | 1 | Top 50 productos por gasto o visitas en el rango (máx. 366 días), agregado en SQL. |
 | `/tickets/productos/[key]` | 2 | En paralelo: últimos 100 precios (con conteos por tipo en ventana) y gasto mensual de 12 meses del producto. |
 | `/tickets/[id]` | 1 | Cabecera, movimiento y cuenta enlazados y líneas en una consulta (`json_agg`). |
@@ -116,7 +116,7 @@ Consultas por carga de pantalla (todas filtradas por `user_id`, agregadas en SQL
 
 ## Modelo de datos
 
-El schema real está en `src/db/schema.ts` (migraciones en `drizzle/`). Cada cuenta tiene su propia moneda; no hay conversión automática y los totales se agrupan por moneda.
+El schema real está en `src/db/schema.ts` (migraciones en `drizzle/`). Cada cuenta tiene su propia moneda; no hay conversión automática y los totales se agrupan por moneda. Excepción: los presupuestos (ver Presupuestos).
 
 ### Convenciones comunes
 - `id uuid` (`gen_random_uuid()`).
@@ -176,7 +176,7 @@ Una transferencia son dos filas `transfer` con el mismo `transfer_group_id`: la 
 - Entrada es-CL: coma decimal, puntos de miles bien agrupados, punto decimal solo con 1-2 dígitos; `-` solo donde se permita (p. ej. saldo inicial).
 - `formatMoney` formatea con `es-CL`; sin aritmética float (strings + `BigInt`).
 - **Lectura tolerante:** `formatMoney`/`formatMinorForInput` aceptan cualquier código (p. ej. una moneda insertada a mano); exponente de la tabla, si no el de `Intl`, si no 2; si `Intl` rechaza el código, número es-CL + código. Nunca lanzan por la moneda. Las cuentas con moneda fuera de la tabla se muestran (saldos, dashboard, presupuestos) pero no admiten movimientos nuevos.
-- **Precisión:** los `sum()` se castean a `bigint` y se mapean con `Number` (`mapWith(Number)` en `listAccountsQuery`, `periodSummaryQuery`, `listBudgetsQuery`). Es exacto hasta 2^53−1 unidades menores (≈ 9×10^15: 90 billones de USD con centavos), suficiente para uso personal; los totales por moneda en JS usan `BigInt`. Por encima, `formatMoney` lanzaría «Monto fuera de rango».
+- **Precisión:** los `sum()` se castean a `bigint` y se mapean con `Number` (`mapWith(Number)` en `listAccountsQuery`, `periodSummaryQuery`). Los presupuestos reciben las sumas como texto y convierten con `BigInt`. Es exacto hasta 2^53−1 unidades menores (≈ 9×10^15: 90 billones de USD con centavos), suficiente para uso personal; los totales por moneda en JS usan `BigInt`. Por encima, `formatMoney` lanzaría «Monto fuera de rango».
 - Saldo de cuenta = inicial + ingresos − gastos − transferencias `out` + transferencias `in`, en una sola consulta SQL (`listAccountsQuery` en `src/server/accounts.ts`).
 
 ## Movimientos
@@ -226,7 +226,15 @@ Pantalla `/movimientos/por-categorizar` (y filtro «Sin categoría» en `/movimi
 
 - **Periodos**: semana ISO (lunes a domingo) y mes calendario (1 al último día), derivados al leer con `periodFor` (`src/lib/periods.ts`); sin cron.
 - **"Hoy"** se decide con `APP_TIME_ZONE = "Europe/Madrid"` (constante en `src/lib/periods.ts`; cambiar ahí).
-- **Progreso**: una sola consulta agregada para todos los presupuestos (`listBudgetsQuery` en `src/server/budgets.ts`). Suma solo `type = 'expense'` de la misma categoría, en cuentas del usuario con la moneda del presupuesto y dentro del rango del periodo. Las transferencias quedan fuera por tipo y porque el check de consistencia les prohíbe tener categoría.
+- **Progreso**: una sola sentencia para todos los presupuestos (`listBudgetsSql` en `src/server/budgets.ts`). Suma solo `type = 'expense'` de la misma categoría, en cuentas del usuario en **cualquier** moneda y dentro del rango del periodo, agregado por moneda y mes. Las transferencias quedan fuera por tipo y porque el check de consistencia les prohíbe tener categoría.
+- **Conversión**: el gasto en otra moneda se convierte a la moneda del presupuesto, por par directo (sin tercera moneda con tasas propias).
+  - Fuentes de tasas propias: transferencias entre monedas (pata `out` → pata `in`) y tickets con `fx_rate_micro` más el monto del movimiento enlazado; el mes es el `occurred_at` del movimiento. Cada observación cuenta en ambos sentidos y se descarta si cae fuera de `DEFAULT_FX_BANDS` cuando hay banda para el par.
+  - Tasa = promedio ponderado `Σ destino / Σ origen` por par y mes. Cada gasto usa la de su mes; si no hay, la del último mes anterior con datos (nunca posterior).
+  - Orden de preferencia: tasa del mes → último mes anterior con datos → **respaldo fijo** → sin tasa. La tabla de respaldo vive en `src/lib/fx-fallback.ts`, es **manual y debe actualizarse a mano** (hoy: USD/CLP 992,48 del Banco Central de Chile y EUR/CLP 1.099,25 de Infobae, obtenidas el 2026-11-13). Las inversas se derivan y EUR↔USD se cruza por CLP **solo** en el respaldo.
+  - El gasto sin tasa queda fuera del total y se informa como «N gastos sin tasa»; solo aplica a pares fuera de la tabla de respaldo.
+  - La conversión es en `BigInt` half-up por grupo (moneda, mes) en `src/lib/budget-fx.ts`. La UI muestra «≈» y la tasa o el mes usados.
+  - Si la consulta de tasas falla, se reintenta sin tasas y se usa el respaldo, registrando el error sin datos sensibles (solo nombre y SQLSTATE). Es la única ruta con 2 sentencias.
+  - El dashboard y los saldos siguen por moneda, sin mezclar.
 - **Umbrales**: aviso desde 80 %, excedido desde 100 % (comparación con `BigInt`, sin float).
 - **Otros periodos**: `?fecha=YYYY-MM-DD` muestra, para cada presupuesto, el periodo de su tipo que contiene esa fecha.
 - **Escrituras**: crear solo con categorías de gasto activas del usuario, validado en un `INSERT ... SELECT ... FOR SHARE`; editar monto, periodo y moneda (la categoría no se cambia).
@@ -234,7 +242,7 @@ Pantalla `/movimientos/por-categorizar` (y filtro «Sin categoría» en `/movimi
 ## Dashboard
 
 - **Estado en la URL** (parseado y validado en el servidor, `parseDashboardSearchParams` en `src/lib/dashboard-period.ts`): `?periodo=dia|semana|mes|anio|rango&fecha=YYYY-MM-DD` (`&desde=&hasta=` en rango, máx. 366 días) y `&moneda=CLP`. Por defecto: mes de hoy en `APP_TIME_ZONE`; los valores inválidos caen al defecto (un rango inválido cae al mes actual con un aviso). `?fecha=` solo (URL antigua) = mes de esa fecha. La moneda solo elige qué resumen mostrar; nunca entra a una consulta ni se suman monedas. Los presupuestos muestran el periodo de su tipo que contiene la fecha de referencia (`fecha`, o `hasta` en rango). Los últimos movimientos no dependen del periodo.
-- **4 peticiones por carga, en paralelo** (`getDashboardData` en `src/server/dashboard.ts`): saldos (`listAccountsQuery`), `db.batch` con el resumen del periodo (`periodSummaryQuery` sin cambios: un agregado por moneda/tipo/categoría + `sum() over` para los totales) y las categorías activas (`activeCategoriesQuery`, para el teclado y los íconos), presupuestos (`listBudgetsQuery`) y últimos 5 movimientos (`listTransactionsQuery` con `limit 5`). Si el usuario no tiene categorías activas, una vez se llama `listCategories` (siembra las por defecto). Sin migración: usan los índices `(user_id, occurred_at)` y `(user_id, account_id)`.
+- **4 peticiones por carga, en paralelo** (`getDashboardData` en `src/server/dashboard.ts`): saldos (`listAccountsQuery`), `db.batch` con el resumen del periodo (`periodSummaryQuery` sin cambios: un agregado por moneda/tipo/categoría + `sum() over` para los totales) y las categorías activas (`activeCategoriesQuery`, para el teclado y los íconos), presupuestos (`listBudgetsSql`) y últimos 5 movimientos (`listTransactionsQuery` con `limit 5`). Si el usuario no tiene categorías activas, una vez se llama `listCategories` (siembra las por defecto). Sin migración: usan los índices `(user_id, occurred_at)` y `(user_id, account_id)`.
 - Ingresos/gastos filtran `type in ('income','expense')`; los movimientos en cuentas archivadas cuentan en el resumen; los saldos y su total por moneda solo incluyen cuentas activas (total sumado en JS con BigInt sobre filas ya agregadas en SQL).
 - Dona en SVG propio, sin librería de gráficos. Son Server Components salvo el sheet de ingreso rápido (`src/components/quick-entry/*`, teclado calculadora que llama a `saveTransactionAction`), el swipe de periodo y el selector de tema. Las acciones de movimientos y transferencias revalidan también `/dashboard`.
 

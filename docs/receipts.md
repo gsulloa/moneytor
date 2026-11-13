@@ -423,7 +423,7 @@ Convenciones de [`architecture.md`](architecture.md#convenciones-comunes). Migra
 | `currency` | `char("currency", { length: 3 }).notNull()` | check `^[A-Z]{3}$` |
 | `payment_method` | `receiptPaymentMethod("payment_method").notNull()` | sin dígitos de tarjeta |
 | `transaction_id` | `uuid("transaction_id").references(() => transactions.id, { onDelete: "set null" })` | nullable |
-| `fx_rate_micro` | `bigint("fx_rate_micro", { mode: "number" })` | nullable. Tasa implícita del enlace en otra moneda: unidades mayores de la moneda de la cuenta por 1 unidad mayor de la del ticket, × 10^6 (p. ej. `1120004752` = 1.120,004752 CLP/€). `null` = enlace exacto o sin enlace. Check `receipts_fx_rate_micro_positive` (`is null or > 0`; migración `0008_receipt_fx_rate.sql`). No se ata a `transaction_id` con otro check: el `on delete set null` lo violaría y bloquearía el borrado; la tasa huérfana no se muestra y se sobrescribe al re-enlazar |
+| `fx_rate_micro` | `bigint("fx_rate_micro", { mode: "number" })` | nullable. Tasa implícita del enlace en otra moneda: unidades mayores de la moneda de la cuenta por 1 unidad mayor de la del ticket, × 10^6 (p. ej. `1120004752` = 1.120,004752 CLP/€). `null` = enlace exacto o sin enlace. Check `receipts_fx_rate_micro_positive` (`is null or > 0`; migración `0008_receipt_fx_rate.sql`). No se ata a `transaction_id` con otro check: el `on delete set null` lo violaría y bloquearía el borrado; la tasa huérfana no se muestra y se sobrescribe al re-enlazar. También alimenta las tasas mensuales con que los presupuestos convierten gastos en otra moneda (docs/architecture.md, Presupuestos) |
 | `import_id` | `uuid("import_id").references(() => imports.id, { onDelete: "cascade" })` | nullable (futuras fuentes sin corrida) |
 | `created_at`, `updated_at` | `...timestamps` | `updated_at` cambia al enlazar |
 
@@ -623,9 +623,9 @@ group by 1, 2
 order by 1 desc, 2
 ```
 
-Comparación con el presupuesto: `listBudgetsWithProgress(userId, …)` (usa `listBudgetsQuery`) y se
-muestra el presupuesto mensual de la categoría «Comida» en EUR si existe (filtrar una fila ya
-agregada no es agregar en JS). El presupuesto cuenta todo el gasto de «Comida», no solo Mercadona:
+Comparación con el presupuesto: `listBudgetsWithProgress(userId, …)` (usa `listBudgetsSql`) y se
+muestra el presupuesto mensual de la categoría «Comida» (prefiere EUR; si no, cualquier moneda), con gasto
+convertido según docs/architecture.md (filtrar una fila ya agregada no es agregar en JS). El presupuesto cuenta todo el gasto de «Comida», no solo Mercadona:
 se rotula así. Barras horizontales en SVG por mes.
 
 ### 7.3 `/tickets/[id]` — detalle (1 consulta)
