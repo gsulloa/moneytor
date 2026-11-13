@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { CategoryIcon } from "@/components/categories/category-icon";
+import { BudgetFxNote } from "@/components/budgets/budget-fx-note";
+import type { FxUsed } from "@/lib/fx-rates";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { categoryColorVar } from "@/lib/categories";
 import type { CategoryExpense } from "@/lib/dashboard";
@@ -16,9 +18,11 @@ export function ExpenseCategoryList({
   expenses,
   range,
   periodLabel,
+  fx,
 }: {
   currency: string;
   expenses: CategoryExpense[];
+  fx: { fxUsed: FxUsed[]; unconvertedCount: number };
   range: PeriodRange;
   periodLabel: string;
 }) {
@@ -31,6 +35,7 @@ export function ExpenseCategoryList({
         </CardDescription>
       </CardHeader>
       <CardContent>
+        <BudgetFxNote budget={fx} className="mb-3" />
         {expenses.length === 0 ? (
           <p className="text-sm text-muted-foreground">Sin gastos en este periodo.</p>
         ) : (
@@ -42,12 +47,18 @@ export function ExpenseCategoryList({
                     <CategoryIcon icon={e.icon} color={e.color} className="size-9" />
                     <span className="min-w-0 flex-1 truncate font-medium">{e.name}</span>
                     <span className="whitespace-nowrap tabular-nums">
+                      {e.approximate ? "≈ " : ""}
                       {formatMoney(e.amountMinor, currency)}
                     </span>
                     <span className="w-12 text-right text-xs tabular-nums text-muted-foreground">
                       {e.percent} %
                     </span>
                   </div>
+                  {e.approximate && e.originals ? (
+                    <p className="mt-0.5 truncate pl-11 text-xs tabular-nums text-muted-foreground">
+                      de {e.originals.map((o) => formatMoney(o.minor, o.currency)).join(" + ")}
+                    </p>
+                  ) : null}
                   <div aria-hidden="true" className="mt-1.5 h-1.5 rounded-full bg-muted">
                     <div
                       className="h-full rounded-full"
