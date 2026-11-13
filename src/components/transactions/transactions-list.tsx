@@ -48,7 +48,7 @@ export function TransactionsList({
         <CardContent>
           <ul className="divide-y">
             {items.map((t) => (
-              <li key={t.id} className="flex items-center gap-3 py-2">
+              <li key={t.id} id={`tx-${t.id}`} className="flex scroll-mt-20 items-center gap-3 py-2">
                 <TransactionRowSummary transaction={t} />
                 <TransactionRowActions transaction={t} />
               </li>

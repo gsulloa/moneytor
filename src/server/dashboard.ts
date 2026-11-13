@@ -1,6 +1,7 @@
 import "server-only";
 import { and, asc, desc, eq, gte, inArray, lte, sql, type SQL } from "drizzle-orm";
 import { getDb } from "../db";
+import { countedMinorSql } from "../db/reversal-sql";
 import { accounts, categories, transactions } from "../db/schema";
 import type { BudgetListItem } from "../lib/budgets";
 import {
@@ -27,12 +28,14 @@ import { listRecentTransactions, pendingCountQuery } from "./transactions";
 export function periodSummaryQuery(userId: string, range: PeriodRange) {
   const db = getDb();
   // Ingresos/gastos del periodo por (moneda de la cuenta, tipo, categoría). Transferencias fuera (MT-7).
+  // #110: devoluciones fuera y gastos por su neto (imputado en la fecha del gasto).
+  const counted = countedMinorSql(userId, "transactions");
   const agg = db
     .select({
       currency: accounts.currency,
       type: transactions.type,
       categoryId: transactions.categoryId,
-      totalMinor: sql<string>`sum(${transactions.amountMinor})`.as("total_minor"),
+      totalMinor: sql<string>`sum(${counted})`.as("total_minor"),
     })
     .from(transactions)
     .innerJoin(accounts, and(eq(accounts.id, transactions.accountId), eq(accounts.userId, userId)))
@@ -42,6 +45,7 @@ export function periodSummaryQuery(userId: string, range: PeriodRange) {
         inArray(transactions.type, ["income", "expense"]),
         gte(transactions.occurredAt, range.start),
         lte(transactions.occurredAt, range.end),
+        sql`${counted} > 0`,
       ),
     )
     .groupBy(accounts.currency, transactions.type, transactions.categoryId)
@@ -101,10 +105,10 @@ export function categorySpendFxSql(
     spend as (
       select t.category_id, a.currency::text as currency,
              to_char(t.occurred_at, 'YYYY-MM') as month,
-             sum(t.amount_minor)::text as minor, count(*)::int as n
+             sum(${countedMinorSql(userId, "t")})::text as minor, count(*)::int as n
       from transactions t
       join accounts a on a.id = t.account_id and a.user_id = ${u}
-      where t.user_id = ${u} and t.type = 'expense'
+      where t.user_id = ${u} and t.type = 'expense' and ${countedMinorSql(userId, "t")} > 0
         and t.occurred_at between ${range.start}::date and ${range.end}::date
       group by t.category_id, a.currency, to_char(t.occurred_at, 'YYYY-MM')
     )`;

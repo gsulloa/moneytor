@@ -216,6 +216,7 @@ export async function listWindowTransactions(
       note: transactions.note,
       // Creado por bank-sync = source de bank-sync Y cuelga de una importación de bank-sync
       // (`link:existing` también escribe source en movimientos manuales/Excel).
+      reversed: sql<boolean>`${transactions.reversalGroupId} is not null`,
       createdByBankSync: sql<boolean>`coalesce(${transactions.source} like ${BANK_SYNC_LIKE} and ${imports.fileName} like ${BANK_SYNC_LIKE}, false)`,
     })
     .from(transactions)
@@ -232,6 +233,7 @@ export async function listWindowTransactions(
     ...r,
     amountMinor: Number(r.amountMinor),
     createdByBankSync: r.createdByBankSync === true,
+    reversed: r.reversed === true,
   }));
 }
 

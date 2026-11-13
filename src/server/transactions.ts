@@ -1,7 +1,8 @@
 import "server-only";
-import { and, asc, desc, eq, gte, inArray, lte, ne, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lte, ne, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb } from "../db";
+import { countedMinorSql, groupRefundedMinorSql } from "../db/reversal-sql";
 import {
   accounts,
   categories,
@@ -14,6 +15,7 @@ import {
 import type { CategoryKindValue } from "../lib/categories";
 import { isCurrencyCode, type CurrencyCode } from "../lib/money";
 import type { PeriodRange } from "../lib/periods";
+import { buildReversalInfo } from "../lib/reversals";
 import { EXPORT_MAX_ROWS, type ExportRow } from "../lib/transactions-export";
 import {
   TRANSACTIONS_PAGE_SIZE,
@@ -29,10 +31,13 @@ import { UNCATEGORIZED_CATEGORY_NAME } from "../lib/sync-engine/categorize";
 import { getAccountQuery } from "./accounts";
 
 /**
- * Pendiente de categorizar: ingreso/gasto sin categoría o en «Por categorizar» (cualquier kind).
+ * Pendiente de categorizar: ingreso/gasto sin categoría o en «Por categorizar» (cualquier kind) y que
+ * cuente en totales: sin devoluciones ni reversos totales (#110).
  * Requiere `categories` unido (con user_id) y las tablas sin alias.
  */
-export const uncategorizedSql = sql`(transactions.type in ('income', 'expense') and (transactions.category_id is null or lower(categories.name) = lower(${UNCATEGORIZED_CATEGORY_NAME})))`;
+export function uncategorizedSql(userId: string): SQL {
+  return sql`(transactions.type in ('income', 'expense') and ${countedMinorSql(userId, "transactions")} > 0 and (transactions.category_id is null or lower(categories.name) = lower(${UNCATEGORIZED_CATEGORY_NAME})))`;
+}
 
 export function pendingCountQuery(userId: string) {
   return getDb()
@@ -42,7 +47,7 @@ export function pendingCountQuery(userId: string) {
       categories,
       and(eq(categories.id, transactions.categoryId), eq(categories.userId, userId)),
     )
-    .where(and(eq(transactions.userId, userId), uncategorizedSql));
+    .where(and(eq(transactions.userId, userId), uncategorizedSql(userId)));
 }
 
 // tsc falla si los enums de la DB y las constantes del cliente divergen.
@@ -81,6 +86,7 @@ export type TransactionFailureReason =
   | "category_invalid"
   | "category_archived"
   | "category_kind_mismatch"
+  | "reversal_locked"
   | "conflict";
 export type TransactionMutationResult =
   | { ok: true }
@@ -95,7 +101,7 @@ export function listTransactionsQuery(
   const conds: SQL[] = [eq(transactions.userId, userId)];
   if (filters.accountId) conds.push(eq(transactions.accountId, filters.accountId));
   if (filters.categoryId) conds.push(eq(transactions.categoryId, filters.categoryId));
-  if (filters.uncategorized) conds.push(uncategorizedSql);
+  if (filters.uncategorized) conds.push(uncategorizedSql(userId));
   if (filters.from) conds.push(gte(transactions.occurredAt, filters.from));
   if (filters.to) conds.push(lte(transactions.occurredAt, filters.to));
   // Una fila por transferencia: sin filtro de cuenta solo se muestra la pata de salida.
@@ -104,6 +110,7 @@ export function listTransactionsQuery(
   }
   const cp = alias(transactions, "cp");
   const cpa = alias(accounts, "cpa");
+  const rx = alias(transactions, "rx");
   if (cursor) {
     conds.push(
       sql`(${transactions.occurredAt}, ${transactions.id}) < (${cursor.occurredAt}::date, ${cursor.id}::uuid)`,
@@ -139,6 +146,11 @@ export function listTransactionsQuery(
       cpAccountCurrency: cpa.currency,
       cpAccountArchivedAt: cpa.archivedAt,
       receiptId: receipts.id,
+      reversalGroupId: transactions.reversalGroupId,
+      reversalRefundedMinor: sql<number>`${groupRefundedMinorSql(userId, "transactions")}`.mapWith(Number),
+      rxId: rx.id,
+      rxAmountMinor: rx.amountMinor,
+      rxOccurredAt: rx.occurredAt,
     })
     .from(transactions)
     .innerJoin(accounts, and(eq(accounts.id, transactions.accountId), eq(accounts.userId, userId)))
@@ -157,6 +169,16 @@ export function listTransactionsQuery(
     .leftJoin(cpa, and(eq(cpa.id, cp.accountId), eq(cpa.userId, userId)))
     // receipts_transaction_id_uq (único parcial) garantiza a lo sumo una fila: no duplica movimientos.
     .leftJoin(receipts, and(eq(receipts.transactionId, transactions.id), eq(receipts.userId, userId)))
+    // transactions_reversal_expense_uq garantiza a lo sumo un gasto por grupo: no duplica movimientos.
+    .leftJoin(
+      rx,
+      and(
+        eq(transactions.type, "income"),
+        eq(rx.reversalGroupId, transactions.reversalGroupId),
+        eq(rx.type, "expense"),
+        eq(rx.userId, userId),
+      ),
+    )
     .where(and(...conds))
     .orderBy(desc(transactions.occurredAt), desc(transactions.id))
     .limit(limit);
@@ -201,6 +223,17 @@ function toTransactionListItem(r: TransactionRow): TransactionListItem {
           }
         : null,
     receiptId: r.receiptId ?? null,
+    reversal: buildReversalInfo({
+      id: r.id,
+      type: r.type as TransactionTypeValue,
+      amountMinor: r.amountMinor,
+      occurredAt: r.occurredAt,
+      reversalGroupId: r.reversalGroupId,
+      refundedMinor: r.reversalRefundedMinor ?? 0,
+      rxId: r.rxId,
+      rxAmountMinor: r.rxAmountMinor,
+      rxOccurredAt: r.rxOccurredAt,
+    }),
   };
 }
 
@@ -316,6 +349,10 @@ export function updateTransactionSql(userId: string, id: string, input: Transact
         and categories.user_id = ${userId}::uuid
         and categories.kind = ${input.type}::category_kind
         and (categories.archived_at is null or categories.id = cur.category_id)
+        and (cur.reversal_group_id is null or (accounts.id = cur.account_id
+             and ${input.type}::transaction_type = cur.type
+             and ${input.amountMinor}::bigint = cur.amount_minor
+             and ${input.occurredAt}::date = cur.occurred_at))
       for share of accounts, categories
     )
     update transactions
@@ -337,6 +374,7 @@ export function deleteTransactionQuery(userId: string, id: string) {
         eq(transactions.id, id),
         eq(transactions.userId, userId),
         inArray(transactions.type, ["income", "expense"]),
+        isNull(transactions.reversalGroupId),
       ),
     )
     .returning({ id: transactions.id });
@@ -352,7 +390,14 @@ async function diagnose(
   const [cur, accRows, catRows] = await Promise.all([
     txId
       ? db
-          .select({ accountId: transactions.accountId, categoryId: transactions.categoryId })
+          .select({
+            accountId: transactions.accountId,
+            categoryId: transactions.categoryId,
+            type: transactions.type,
+            amountMinor: transactions.amountMinor,
+            occurredAt: transactions.occurredAt,
+            reversalGroupId: transactions.reversalGroupId,
+          })
           .from(transactions)
           .where(
             and(
@@ -378,6 +423,16 @@ async function diagnose(
   const acc = accRows[0];
   const cat = catRows[0];
   if (txId && !current) return "not_found";
+  if (
+    current &&
+    current.reversalGroupId !== null &&
+    (current.accountId !== input.accountId ||
+      current.type !== input.type ||
+      current.amountMinor !== input.amountMinor ||
+      current.occurredAt !== input.occurredAt)
+  ) {
+    return "reversal_locked";
+  }
   if (!acc) return "account_invalid";
   if (acc.archivedAt !== null && (!current || current.accountId !== input.accountId)) {
     return "account_archived";
@@ -423,5 +478,18 @@ export async function deleteTransaction(
   id: string,
 ): Promise<TransactionMutationResult> {
   const rows = await deleteTransactionQuery(userId, id);
-  return rows.length === 1 ? { ok: true } : { ok: false, reason: "not_found" };
+  if (rows.length === 1) return { ok: true };
+  const [locked] = await getDb()
+    .select({ reversalGroupId: transactions.reversalGroupId })
+    .from(transactions)
+    .where(
+      and(
+        eq(transactions.id, id),
+        eq(transactions.userId, userId),
+        inArray(transactions.type, ["income", "expense"]),
+      ),
+    )
+    .limit(1);
+  if (locked && locked.reversalGroupId !== null) return { ok: false, reason: "reversal_locked" };
+  return { ok: false, reason: "not_found" };
 }

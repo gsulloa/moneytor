@@ -1,6 +1,7 @@
 import "server-only";
 import { and, eq, sql, type SQL } from "drizzle-orm";
 import { getDb } from "../db";
+import { countedMinorSql } from "../db/reversal-sql";
 import { budgets, categories, type BudgetPeriod } from "../db/schema";
 import {
   BUDGET_PERIODS,
@@ -34,7 +35,7 @@ export type BudgetMutationResult = { ok: true } | { ok: false; error: BudgetMuta
  * Presupuestos del usuario con el gasto del periodo en curso, en UNA sentencia: tasas de
  * transferencias entre monedas y tickets enlazados (filtradas por banda), gasto por moneda y mes.
  * La conversión se hace en `summarizeBudgetSpend`. Con `withFx: false` omite las tasas (reintento).
- * Solo `expense` de la categoría, en cualquier moneda, dentro del rango del periodo.
+ * Solo `expense`, por su neto de devoluciones (#110), de la categoría, en cualquier moneda, dentro del rango del periodo.
  */
 export function listBudgetsSql(
   userId: string,
@@ -48,12 +49,12 @@ export function listBudgetsSql(
   const spendCte = sql`
     spend as (
       select b.id as budget_id, a.currency::text as currency, to_char(t.occurred_at, 'YYYY-MM') as month,
-             sum(t.amount_minor)::text as minor, count(*)::int as n
+             sum(${countedMinorSql(userId, "t")})::text as minor, count(*)::int as n
       from budgets b
       join transactions t on t.user_id = ${u} and t.category_id = b.category_id and t.type = 'expense'
                          and t.occurred_at between ${periodStart} and ${periodEnd}
       join accounts a on a.id = t.account_id and a.user_id = ${u}
-      where b.user_id = ${u}
+      where b.user_id = ${u} and ${countedMinorSql(userId, "t")} > 0
       group by b.id, a.currency, to_char(t.occurred_at, 'YYYY-MM')
     )`;
 

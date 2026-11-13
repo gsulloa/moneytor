@@ -18,9 +18,15 @@ import {
   buildCategorizer,
   type EntryKind,
 } from "../lib/sync-engine/categorize";
+import {
+  REVERSAL_PROPOSALS_SHOWN,
+  matchReversalPairs,
+  type ReversalProposal,
+} from "../lib/reversals";
 import type { CategoryOption, TransactionCursor } from "../lib/transactions";
 import { bankHistorySql, mapHistoryRow, rowsOf } from "./bank-imports";
 import { listCategories } from "./categories";
+import { mapReversalEdgeRow, reversalProposalsSql } from "./reversals";
 import { listTransactionRows, uncategorizedSql } from "./transactions";
 
 /*
@@ -118,7 +124,7 @@ export function pendingGroupsSql(userId: string): SQL {
            to_json((array_agg(transactions.id order by transactions.occurred_at desc, transactions.id desc))[1:${CATEGORIZE_MAX_IDS}::int]) as ids
     from transactions
     left join categories on categories.id = transactions.category_id and categories.user_id = ${userId}::uuid
-    where transactions.user_id = ${userId}::uuid and ${uncategorizedSql}
+    where transactions.user_id = ${userId}::uuid and ${uncategorizedSql(userId)}
     group by transactions.type, transactions.note`;
 }
 
@@ -181,6 +187,8 @@ export type CategorizeInboxData = {
   pendingCount: number;
   groups: MerchantGroup[];
   pickerCategories: CategoryOption[];
+  reversalProposals: ReversalProposal[];
+  reversalProposalCount: number;
 };
 
 export async function getCategorizeInboxData(
@@ -188,10 +196,10 @@ export async function getCategorizeInboxData(
   cursor: TransactionCursor | null,
 ): Promise<CategorizeInboxData> {
   const db = getDb();
-  const [categoryRows, page, g, h] = await Promise.all([
+  const [categoryRows, page, [g, rp], h] = await Promise.all([
     listCategories(userId),
     listTransactionRows(userId, { uncategorized: true }, cursor),
-    db.execute(pendingGroupsSql(userId)),
+    db.batch([db.execute(pendingGroupsSql(userId)), db.execute(reversalProposalsSql(userId))]),
     db.execute(bankHistorySql(userId)),
   ]);
   const categorizer = buildCategorizer({
@@ -243,11 +251,14 @@ export async function getCategorizeInboxData(
     ...x,
     suggestionId: historySuggestion(categorizer, x.type, x.sampleNote),
   }));
+  const pairs = matchReversalPairs(rowsOf(rp).map(mapReversalEdgeRow));
   return {
     items,
     nextCursor: page.nextCursor,
     pendingCount: countPending(groupRows),
     groups,
     pickerCategories,
+    reversalProposals: pairs.slice(0, REVERSAL_PROPOSALS_SHOWN),
+    reversalProposalCount: pairs.length,
   };
 }

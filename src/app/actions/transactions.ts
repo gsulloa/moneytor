@@ -60,6 +60,12 @@ function failureToResult(
   switch (reason) {
     case "not_found":
       return { ok: false, message: NOT_FOUND };
+    case "reversal_locked":
+      return {
+        ok: false,
+        message:
+          "Este movimiento tiene una devolución vinculada: quítala para cambiar la cuenta, el tipo, el monto o la fecha.",
+      };
     case "account_invalid":
       return fieldError("accountId", "Cuenta inválida.");
     case "account_archived":
@@ -162,7 +168,15 @@ export async function deleteTransactionAction(id: string): Promise<TransactionAc
     console.error(err);
     return { ok: false, message: "No pudimos eliminar el movimiento. Intenta de nuevo." };
   }
-  if (!res.ok) return { ok: false, message: NOT_FOUND };
+  if (!res.ok) {
+    if (res.reason === "reversal_locked") {
+      return {
+        ok: false,
+        message: "Este movimiento tiene una devolución vinculada: quítala antes de eliminarlo.",
+      };
+    }
+    return { ok: false, message: NOT_FOUND };
+  }
 
   revalidatePath("/movimientos");
   revalidatePath("/cuentas");

@@ -1,10 +1,12 @@
 "use client";
 
-import { Pencil, Trash2 } from "lucide-react";
+import { HandCoins, Pencil, Trash2, Undo2 } from "lucide-react";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
+import { unlinkRefundsAction } from "@/app/actions/reversals";
 import { deleteTransactionAction } from "@/app/actions/transactions";
 import { deleteTransferAction } from "@/app/actions/transfers";
+import { RefundDialog } from "@/components/transactions/refund-dialog";
 import { TransactionFormDialog } from "@/components/transactions/transaction-form-dialog";
 import { TransferFormDialog } from "@/components/transactions/transfer-form-dialog";
 import {
@@ -36,6 +38,14 @@ export function TransactionRowActions({ transaction }: { transaction: Transactio
           ? await deleteTransferAction(groupId)
           : await deleteTransactionAction(transaction.id);
       setConfirmOpen(false);
+      if (r.ok) toast.success(r.message);
+      else toast.error(r.message);
+    });
+  }
+
+  function unlinkRefund() {
+    startTransition(async () => {
+      const r = await unlinkRefundsAction({ incomeIds: [transaction.id] });
       if (r.ok) toast.success(r.message);
       else toast.error(r.message);
     });
@@ -74,6 +84,35 @@ export function TransactionRowActions({ transaction }: { transaction: Transactio
           }
         />
       )}
+      {transaction.type === "expense" ? (
+        <RefundDialog
+          expense={transaction}
+          trigger={
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Vincular devolución…"
+              title="Vincular devolución…"
+              disabled={pending}
+            >
+              <HandCoins />
+            </Button>
+          }
+        />
+      ) : null}
+      {transaction.type === "income" && transaction.reversal ? (
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Quitar devolución"
+          title="Quitar devolución"
+          disabled={pending}
+          onClick={unlinkRefund}
+        >
+          <Undo2 />
+        </Button>
+      ) : null}
+      {transaction.reversal ? null : (
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <AlertDialogTrigger
           render={
@@ -106,6 +145,7 @@ export function TransactionRowActions({ transaction }: { transaction: Transactio
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      )}
     </div>
   );
 }

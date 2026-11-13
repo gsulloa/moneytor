@@ -125,6 +125,8 @@ export const transactions = pgTable(
     note: text("note"),
     transferGroupId: uuid("transfer_group_id"),
     transferDirection: transferDirection("transfer_direction"),
+    // #110: grupo de reverso = 1 gasto + 1..N devoluciones (ingresos) de la misma cuenta. Ver docs/architecture.md#reversos-y-devoluciones.
+    reversalGroupId: uuid("reversal_group_id"),
     importId: uuid("import_id").references(() => imports.id, { onDelete: "cascade" }),
     // bank-sync (scripts locales): id del banco y origen (`bank-sync:<proveedor>`; null = manual).
     externalId: text("external_id"),
@@ -183,7 +185,36 @@ export const transactions = pgTable(
     uniqueIndex("transactions_user_account_external_id_uq")
       .on(t.userId, t.accountId, t.externalId)
       .where(sql`${t.externalId} is not null`),
+    check(
+      "transactions_reversal_type_check",
+      sql`${t.reversalGroupId} is null or ${t.type} in ('income', 'expense')`,
+    ),
+    // Exactamente un gasto por grupo de reverso.
+    uniqueIndex("transactions_reversal_expense_uq")
+      .on(t.reversalGroupId)
+      .where(sql`${t.reversalGroupId} is not null and ${t.type} = 'expense'`),
+    // Búsqueda de las filas de un grupo (Σ devoluciones, gasto del grupo). Parcial: solo filas con grupo.
+    index("transactions_reversal_group_idx")
+      .on(t.reversalGroupId)
+      .where(sql`${t.reversalGroupId} is not null`),
   ],
+);
+
+// #110: propuesta de reverso descartada (por par). Se borra con cualquiera de los dos movimientos.
+export const reversalDismissals = pgTable(
+  "reversal_dismissals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: userId(),
+    expenseId: uuid("expense_id")
+      .notNull()
+      .references(() => transactions.id, { onDelete: "cascade" }),
+    incomeId: uuid("income_id")
+      .notNull()
+      .references(() => transactions.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("reversal_dismissals_user_pair_uq").on(t.userId, t.expenseId, t.incomeId)],
 );
 
 // Enlace entre una cuenta externa de un proveedor de bank-sync y una cuenta de moneytor.
@@ -316,6 +347,7 @@ export type Category = typeof categories.$inferSelect;
 export type NewCategory = typeof categories.$inferInsert;
 export type Transaction = typeof transactions.$inferSelect;
 export type NewTransaction = typeof transactions.$inferInsert;
+export type ReversalDismissal = typeof reversalDismissals.$inferSelect;
 export type AccountLink = typeof accountLinks.$inferSelect;
 export type ImportRecord = typeof imports.$inferSelect;
 export type Budget = typeof budgets.$inferSelect;

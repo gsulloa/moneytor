@@ -71,6 +71,13 @@
       "when": 1794404599692,
       "tag": "0009_categorize_suggestions",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1794589243464,
+      "tag": "0010_reversal_pairs",
+      "breakpoints": true
     }
   ]
 }
