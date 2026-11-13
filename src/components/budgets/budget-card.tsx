@@ -8,10 +8,12 @@ import {
   budgetPercent,
   budgetStatus,
   formatPeriodLabel,
+  isBudgetApproximate,
   type BudgetListItem,
 } from "@/lib/budgets";
 import { formatMoney } from "@/lib/money";
 import { cn } from "@/lib/utils";
+import { BudgetFxNote } from "./budget-fx-note";
 import { BudgetRowActions } from "./budget-row-actions";
 
 export const BUDGET_STATUS_UI = {
@@ -39,13 +41,14 @@ export function BudgetCard({ budget }: { budget: BudgetListItem }) {
   const remaining = amount - spent;
   const fmt = (m: number) => formatMoney(m, currency);
   const ui = BUDGET_STATUS_UI[status];
+  const pre = isBudgetApproximate(budget) ? "≈ " : "";
 
   let statusText: string;
-  if (status === "ok") statusText = `En curso · te quedan ${fmt(remaining)}`;
+  if (status === "ok") statusText = `En curso · te quedan ${pre}${fmt(remaining)}`;
   else if (status === "warning")
-    statusText = `Aviso: llevas el ${percent} % · te quedan ${fmt(remaining)}`;
+    statusText = `Aviso: llevas el ${percent} % · te quedan ${pre}${fmt(remaining)}`;
   else if (spent === amount) statusText = "Excedido: alcanzaste el límite";
-  else statusText = `Excedido por ${fmt(spent - amount)}`;
+  else statusText = `Excedido por ${pre}${fmt(spent - amount)}`;
 
   return (
     <Card>
@@ -76,10 +79,15 @@ export function BudgetCard({ budget }: { budget: BudgetListItem }) {
         />
         <div className="flex items-baseline justify-between gap-2 text-sm">
           <span className="tabular-nums">
-            <span className="font-semibold">{fmt(spent)}</span> de {fmt(amount)}
+            <span className="font-semibold">
+              {pre}
+              {fmt(spent)}
+            </span>{" "}
+            de {fmt(amount)}
           </span>
           <span className="tabular-nums text-muted-foreground">{percent} %</span>
         </div>
+        <BudgetFxNote budget={budget} />
         <div className={cn("flex items-center gap-1.5 text-sm font-medium", ui.text)}>
           <ui.Icon aria-hidden="true" className="size-4" />
           <span>{statusText}</span>

@@ -266,14 +266,10 @@ export function monthBarSlots<T extends { month: string; currency: string }>(
   }));
 }
 
-/** Presupuesto mensual «Comida» en EUR (a lo sumo uno por los índices únicos). */
+/** Presupuesto mensual «Comida»; prefiere EUR (tickets de Mercadona), si no cualquier moneda. */
 export function findFoodBudget(budgets: BudgetListItem[]): BudgetListItem | null {
-  return (
-    budgets.find(
-      (b) =>
-        b.categoryName.toLowerCase() === "comida" &&
-        b.period === "monthly" &&
-        b.currency === "EUR",
-    ) ?? null
+  const food = budgets.filter(
+    (b) => b.categoryName.toLowerCase() === "comida" && b.period === "monthly",
   );
+  return food.find((b) => b.currency === "EUR") ?? food[0] ?? null;
 }

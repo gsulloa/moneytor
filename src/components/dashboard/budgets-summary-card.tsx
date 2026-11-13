@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { BUDGET_STATUS_UI } from "@/components/budgets/budget-card";
+import { BudgetFxNote } from "@/components/budgets/budget-fx-note";
 import { CategoryIcon } from "@/components/categories/category-icon";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
@@ -9,6 +10,7 @@ import {
   BUDGET_PERIOD_LABELS,
   budgetPercent,
   budgetStatus,
+  isBudgetApproximate,
   type BudgetListItem,
   type BudgetStatus,
 } from "@/lib/budgets";
@@ -89,6 +91,7 @@ export function BudgetsSummaryCard({
                     <div className="flex items-center justify-between gap-2 text-sm">
                       <span className="tabular-nums">
                         <span className="font-semibold">
+                          {isBudgetApproximate(b) ? "≈ " : ""}
                           {formatMoney(b.spentMinor, b.currency)}
                         </span>{" "}
                         de {formatMoney(b.amountMinor, b.currency)}
@@ -98,6 +101,7 @@ export function BudgetsSummaryCard({
                         {percent} %
                       </span>
                     </div>
+                    <BudgetFxNote budget={b} />
                   </li>
                 );
               })}

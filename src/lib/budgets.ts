@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { BudgetFxUsed } from "./budget-fx";
 import { CURRENCY_CODES, type CurrencyCode } from "./money";
 import type { Period, PeriodRange } from "./periods";
 import { isValidIsoDate } from "./transactions";
@@ -26,8 +27,16 @@ export type BudgetListItem = {
   startsOn: string; // "YYYY-MM-DD"
   periodStart: string; // periodo mostrado, inclusivo
   periodEnd: string;
-  spentMinor: number; // gasto del periodo mostrado
+  spentMinor: number; // total del periodo en la moneda del presupuesto: nativo + convertido
+  spentNativeMinor: number; // gastos en cuentas de la misma moneda
+  spentConvertedMinor: number; // gastos en otras monedas ya convertidos
+  unconvertedCount: number; // gastos en otra moneda sin tasa (fuera del total)
+  fxUsed: BudgetFxUsed[]; // tasas usadas (vacío = sin conversión)
 };
+
+export function isBudgetApproximate(b: Pick<BudgetListItem, "fxUsed">): boolean {
+  return b.fxUsed.length > 0;
+}
 
 export type BudgetCategoryOption = {
   id: string;

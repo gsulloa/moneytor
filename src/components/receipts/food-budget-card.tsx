@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { BUDGET_STATUS_UI } from "@/components/budgets/budget-card";
+import { BudgetFxNote } from "@/components/budgets/budget-fx-note";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
@@ -7,13 +8,14 @@ import {
   budgetPercent,
   budgetStatus,
   formatPeriodLabel,
+  isBudgetApproximate,
   type BudgetListItem,
 } from "@/lib/budgets";
 import { formatMoney } from "@/lib/money";
 import { cn } from "@/lib/utils";
 
 export function FoodBudgetCard({ budget }: { budget: BudgetListItem }) {
-  const { spentMinor: spent, amountMinor: amount } = budget;
+  const { spentMinor: spent, amountMinor: amount, currency } = budget;
   const percent = budgetPercent(spent, amount);
   const ui = BUDGET_STATUS_UI[budgetStatus(spent, amount)];
   return (
@@ -34,8 +36,9 @@ export function FoodBudgetCard({ budget }: { budget: BudgetListItem }) {
           className={cn("[&_[data-slot=progress-track]]:h-2", ui.bar)}
         />
         <p className="text-sm tabular-nums">
-          {`${formatMoney(spent, "EUR")} de ${formatMoney(amount, "EUR")} · ${percent} %`}
+          {`${isBudgetApproximate(budget) ? "≈ " : ""}${formatMoney(spent, currency)} de ${formatMoney(amount, currency)} · ${percent} %`}
         </p>
+        <BudgetFxNote budget={budget} />
         <Link
           href="/presupuestos"
           className={cn(buttonVariants({ variant: "outline", size: "sm" }), "self-start")}
