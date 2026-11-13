@@ -5,6 +5,7 @@ import { buildInboxHref, parseInboxSearchParams } from "@/lib/categorize-inbox";
 import { requireUser } from "@/server/auth";
 import { getCategorizeInboxData } from "@/server/categorize-inbox";
 import { CategorizeInbox } from "./categorize-inbox";
+import { ReversalProposals } from "./reversal-proposals";
 
 export async function CategorizeSection({
   searchParams,
@@ -13,9 +14,16 @@ export async function CategorizeSection({
   const { cursor } = parseInboxSearchParams(await searchParams);
   const data = await getCategorizeInboxData(userId, cursor);
 
+  const proposals =
+    data.reversalProposals.length > 0 ? (
+      <ReversalProposals proposals={data.reversalProposals} total={data.reversalProposalCount} />
+    ) : null;
+
   if (data.items.length === 0) {
     const allDone = data.pendingCount === 0;
     return (
+      <div className="flex flex-col gap-3">
+        {proposals}
       <Card>
         <CardContent className="flex flex-col items-start gap-2 text-sm text-muted-foreground">
           <p>
@@ -31,11 +39,13 @@ export async function CategorizeSection({
           </Link>
         </CardContent>
       </Card>
+      </div>
     );
   }
 
   return (
     <div className="flex flex-col gap-3">
+      {proposals}
       <CategorizeInbox
         items={data.items}
         groups={data.groups}
