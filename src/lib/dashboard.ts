@@ -41,6 +41,8 @@ export type CategoryExpense = {
   icon: string | null;
   amountMinor: number;
   percent: number; // % entero del gasto total de la moneda
+  approximate?: boolean; // incluye montos convertidos desde otra moneda
+  originals?: { currency: string; minor: number }[]; // montos incluidos, por moneda original
 };
 export type CurrencySummary = {
   currency: string;
@@ -145,13 +147,18 @@ export type DonutSegment = {
   isOther: boolean;
   amountMinor: number;
   percent: number; // % entero del gasto total (igual que la lista)
+  approximate: boolean; // incluye montos convertidos desde otra moneda
 };
 
 /**
  * Segmentos de la dona: top DASHBOARD_DONUT_TOP de `summary.topExpenses` + "Otras" si hay
  * `otherExpenses`. [] si no hay resumen o no hay gasto.
  */
-export function buildDonutSegments(summary: CurrencySummary | undefined): DonutSegment[] {
+export function buildDonutSegments(
+  summary:
+    | Pick<CurrencySummary, "expenseMinor" | "expenses" | "topExpenses" | "otherExpenses">
+    | undefined,
+): DonutSegment[] {
   if (!summary || summary.expenseMinor <= ZERO) return [];
   const segments: DonutSegment[] = summary.topExpenses.slice(0, DASHBOARD_DONUT_TOP).map((e) => ({
     key: e.categoryId ?? "none",
@@ -160,6 +167,7 @@ export function buildDonutSegments(summary: CurrencySummary | undefined): DonutS
     isOther: false,
     amountMinor: e.amountMinor,
     percent: e.percent,
+    approximate: e.approximate === true,
   }));
   if (summary.otherExpenses) {
     segments.push({
@@ -169,6 +177,9 @@ export function buildDonutSegments(summary: CurrencySummary | undefined): DonutS
       isOther: true,
       amountMinor: Number(summary.otherExpenses.amountMinor),
       percent: summary.otherExpenses.percent,
+      approximate: summary.expenses
+        .slice(summary.topExpenses.length)
+        .some((e) => e.approximate === true),
     });
   }
   return segments;
@@ -198,18 +209,31 @@ export function orderRingCategories(
   return { items: sorted, overflow: false };
 }
 
+/** Cookie de preferencia (solo la moneda; no es dato de sesión). */
+export const DASHBOARD_CURRENCY_COOKIE = "moneytor_dashboard_currency";
+export const DASHBOARD_CURRENCY_COOKIE_MAX_AGE = 60 * 60 * 24 * 365;
+
+/** Valor de la cookie → código ISO válido (^[A-Z]{3}$) o null. */
+export function parseCurrencyCookie(raw: string | undefined | null): string | null {
+  return typeof raw === "string" && /^[A-Z]{3}$/.test(raw) ? raw : null;
+}
+
 /**
- * Moneda mostrada: la pedida en la URL; si no, la activa con más gasto (heurística de
- * preselección: compara unidades menores, no suma ni convierte); si no hubo gasto, la de la
+ * Moneda mostrada, por precedencia: URL > cookie (si es de una cuenta activa) > moneda activa
+ * con más gasto (heurística de preselección: compara unidades menores, no suma ni convierte) >
  * primera cuenta activa. Empate: código ascendente (el resumen ya viene ordenado).
  */
 export function pickDashboardCurrency(input: {
   requested: string | null;
+  remembered?: string | null;
   activeCurrencies: string[];
   firstActiveCurrency: string;
   summary: CurrencySummary[];
 }): string {
   if (input.requested !== null) return input.requested;
+  if (input.remembered != null && input.activeCurrencies.includes(input.remembered)) {
+    return input.remembered;
+  }
   let best: CurrencySummary | null = null;
   for (const s of input.summary) {
     if (s.expenseMinor <= ZERO) continue;
