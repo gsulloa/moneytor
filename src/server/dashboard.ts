@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lte, sql, type SQL } from "drizzle-orm";
 import { getDb } from "../db";
 import { accounts, categories, transactions } from "../db/schema";
 import type { BudgetListItem } from "../lib/budgets";
@@ -11,11 +11,15 @@ import {
   type CurrencySummary,
   type PeriodSummaryRow,
 } from "../lib/dashboard";
+import type { CategorySpendGroup } from "../lib/dashboard-fx";
+import type { FxTable } from "../lib/fx-rates";
 import type { AccountListItem } from "../lib/accounts";
 import type { CategoryKindValue } from "../lib/categories";
 import type { PeriodRange } from "../lib/periods";
 import type { CategoryOption, TransactionListItem } from "../lib/transactions";
 import { listAccountsWithBalance } from "./accounts";
+import { rowsOf } from "./bank-imports";
+import { fxErrorCode, fxMonthJson, fxRateCtes, fxTableFromJson, jsonRows } from "./fx-rates";
 import { listBudgetsWithProgress } from "./budgets";
 import { activeCategoriesQuery, listCategories } from "./categories";
 import { listRecentTransactions, pendingCountQuery } from "./transactions";
@@ -82,6 +86,62 @@ export async function getPeriodSummary(
   return summaryFromRows(await periodSummaryQuery(userId, range));
 }
 
+/**
+ * Gasto del periodo por (categoría, moneda de la cuenta, mes) + tasas propias hasta el fin del
+ * periodo, en UNA sentencia que devuelve una fila con dos JSON. La conversión a la moneda
+ * elegida se hace en `summarizeCategorySpend`. Con `withFx: false` omite las tasas (reintento).
+ */
+export function categorySpendFxSql(
+  userId: string,
+  range: PeriodRange,
+  opts: { withFx: boolean } = { withFx: true },
+): SQL {
+  const u = sql`${userId}::uuid`;
+  const spendCte = sql`
+    spend as (
+      select t.category_id, a.currency::text as currency,
+             to_char(t.occurred_at, 'YYYY-MM') as month,
+             sum(t.amount_minor)::text as minor, count(*)::int as n
+      from transactions t
+      join accounts a on a.id = t.account_id and a.user_id = ${u}
+      where t.user_id = ${u} and t.type = 'expense'
+        and t.occurred_at between ${range.start}::date and ${range.end}::date
+      group by t.category_id, a.currency, to_char(t.occurred_at, 'YYYY-MM')
+    )`;
+  const withClause = opts.withFx
+    ? sql`${fxRateCtes(userId, range.end)}, ${spendCte}`
+    : spendCte;
+  const fxColumn = opts.withFx ? fxMonthJson() : sql`'[]'::json`;
+  return sql`
+    with ${withClause}
+    select
+      coalesce((select json_agg(json_build_object(
+                  'categoryId', s.category_id, 'name', c.name, 'color', c.color, 'icon', c.icon,
+                  'currency', s.currency, 'month', s.month, 'minor', s.minor, 'count', s.n))
+                from spend s
+                left join categories c on c.id = s.category_id and c.user_id = ${u}),
+               '[]'::json) as spend,
+      ${fxColumn} as fx`;
+}
+
+function categorySpendFromRow(row: Record<string, unknown> | undefined): {
+  groups: CategorySpendGroup[];
+  fxTable: FxTable;
+} {
+  const str = (v: unknown) => (v == null ? null : String(v));
+  const groups = jsonRows(row?.spend).map((g) => ({
+    categoryId: str(g.categoryId),
+    categoryName: str(g.name),
+    categoryColor: str(g.color),
+    categoryIcon: str(g.icon),
+    currency: String(g.currency),
+    month: String(g.month),
+    minor: BigInt(String(g.minor)),
+    count: Number(g.count),
+  }));
+  return { groups, fxTable: fxTableFromJson(row?.fx, "dashboard") };
+}
+
 export type DashboardData = {
   hasAnyAccount: boolean; // incluye archivadas
   accounts: AccountListItem[]; // todas, orden de listAccountsQuery (activas primero)
@@ -91,27 +151,39 @@ export type DashboardData = {
   budgets: BudgetListItem[];
   recent: TransactionListItem[];
   pendingCount: number; // ingresos/gastos por categorizar
+  categorySpend: CategorySpendGroup[]; // gasto del periodo por categoría/moneda/mes (todas las monedas)
+  fxTable: FxTable; // tasas propias por mes (solo server; no pasar al cliente)
 };
 
 /**
  * Dashboard en 4 peticiones en paralelo, todas filtradas por userId. Q2 es una sola petición
- * HTTP (db.batch) con 3 sentencias: resumen del periodo, categorías activas y conteo de pendientes por categorizar.
+ * HTTP (db.batch) con 4 sentencias: resumen del periodo, categorías activas, conteo de pendientes
+ * por categorizar y gasto por categoría/moneda/mes con tasas.
  */
 export async function getDashboardData(
   userId: string,
   range: PeriodRange,
   budgetReferenceDate: string,
 ): Promise<DashboardData> {
-  const [accountRows, [summaryRows, categoryRows, pendingRows], budgets, recent] = await Promise.all([
-    listAccountsWithBalance(userId), // Q1
+  const periodBatch = (withFx: boolean) =>
     getDb().batch([
       periodSummaryQuery(userId, range),
       activeCategoriesQuery(userId),
       pendingCountQuery(userId),
-    ]), // Q2
+      getDb().execute(categorySpendFxSql(userId, range, { withFx })),
+    ]);
+  const q2 = periodBatch(true).catch((err: unknown) => {
+    console.error("[dashboard] Falló la consulta con tasas; se usa el respaldo fijo.", fxErrorCode(err));
+    return periodBatch(false);
+  });
+  const [accountRows, [summaryRows, categoryRows, pendingRows, spendRes], budgets, recent] =
+    await Promise.all([
+    listAccountsWithBalance(userId), // Q1
+    q2, // Q2
     listBudgetsWithProgress(userId, budgetReferenceDate), // Q3
     listRecentTransactions(userId, DASHBOARD_RECENT_LIMIT), // Q4
   ]);
+  const { groups, fxTable } = categorySpendFromRow(rowsOf(spendRes)[0]);
   let catRows = categoryRows;
   if (catRows.length === 0) {
     // Solo la primera vez: siembra las categorías por defecto si el usuario no tiene ninguna.
@@ -134,5 +206,7 @@ export async function getDashboardData(
     budgets,
     recent,
     pendingCount: pendingRows[0]?.count ?? 0,
+    categorySpend: groups,
+    fxTable,
   };
 }

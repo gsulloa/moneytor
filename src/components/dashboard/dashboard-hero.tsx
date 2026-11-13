@@ -15,6 +15,8 @@ export type DashboardHeroProps = {
   incomeMinor: bigint;
   expenseMinor: bigint;
   segments: DonutSegment[];
+  donutTotalMinor: bigint;
+  approximate: boolean;
   ring: { items: CategoryOption[]; overflow: boolean };
   canRegister: boolean;
 };
@@ -26,6 +28,8 @@ export function DashboardHero({
   incomeMinor,
   expenseMinor,
   segments,
+  donutTotalMinor,
+  approximate,
   ring,
   canRegister,
 }: DashboardHeroProps) {
@@ -48,7 +52,14 @@ export function DashboardHero({
             canRegister={canRegister}
             prevHref={nav.prevHref}
             nextHref={nav.nextHref}
-            donut={<ExpenseDonut segments={segments} currency={currency} totalMinor={expenseMinor} />}
+            donut={
+              <ExpenseDonut
+                segments={segments}
+                currency={currency}
+                totalMinor={donutTotalMinor}
+                approximate={approximate}
+              />
+            }
           />
         </div>
         <div className="lg:col-start-1">

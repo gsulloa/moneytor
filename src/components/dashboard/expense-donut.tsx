@@ -16,10 +16,12 @@ export function ExpenseDonut({
   segments,
   currency,
   totalMinor,
+  approximate,
 }: {
   segments: DonutSegment[];
   currency: string;
   totalMinor: bigint;
+  approximate: boolean;
 }) {
   const total = Number(totalMinor);
   const arcs: DonutArc[] = segments.map((seg, i) => {
@@ -33,7 +35,7 @@ export function ExpenseDonut({
       stroke: seg.isOther ? CATEGORY_OTHER_COLOR_VAR : categoryColorVar(seg.color),
       offset: before,
       dash: segments.length > 1 ? Math.max(len - GAP, 0.5) : len,
-      amountText: formatMoney(seg.amountMinor, currency),
+      amountText: `${seg.approximate ? "≈ " : ""}${formatMoney(seg.amountMinor, currency)}`,
       percent: seg.percent,
     };
   });
@@ -41,7 +43,7 @@ export function ExpenseDonut({
   return (
     <ExpenseDonutChart
       arcs={arcs}
-      totalText={formatMoney(totalMinor, currency)}
+      totalText={`${approximate ? "≈ " : ""}${formatMoney(totalMinor, currency)}`}
       circumference={C}
       radius={R}
       stroke={STROKE}

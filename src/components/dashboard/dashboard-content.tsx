@@ -9,7 +9,15 @@ import {
   todayPeriod,
   type DashboardPeriod,
 } from "@/lib/dashboard-period";
-import { buildDonutSegments, orderRingCategories, pickDashboardCurrency } from "@/lib/dashboard";
+import { cookies } from "next/headers";
+import {
+  DASHBOARD_CURRENCY_COOKIE,
+  buildDonutSegments,
+  orderRingCategories,
+  parseCurrencyCookie,
+  pickDashboardCurrency,
+} from "@/lib/dashboard";
+import { summarizeCategorySpend } from "@/lib/dashboard-fx";
 import { DEFAULT_CURRENCY, isCurrencyCode, type CurrencyCode } from "@/lib/money";
 import { PERIOD_KINDS, todayInTimeZone } from "@/lib/periods";
 import type { QuickEntryAccount } from "@/lib/quick-entry";
@@ -29,6 +37,7 @@ export async function DashboardContent({
 }: Pick<PageProps<"/dashboard">, "searchParams">) {
   const userId = await requireUser(); // primero: hace await connection()
   const today = todayInTimeZone(); // después de requireUser (cacheComponents)
+  const remembered = parseCurrencyCookie((await cookies()).get(DASHBOARD_CURRENCY_COOKIE)?.value);
   const params = parseDashboardSearchParams(await searchParams, today);
   const period: DashboardPeriod = {
     kind: params.kind,
@@ -43,11 +52,14 @@ export async function DashboardContent({
   const firstActive = data.accounts.find((a) => !a.archived)?.currency ?? DEFAULT_CURRENCY;
   const currency = pickDashboardCurrency({
     requested: params.currency,
+    remembered,
     activeCurrencies,
     firstActiveCurrency: firstActive,
     summary: data.summary,
   });
   const cs = data.summary.find((s) => s.currency === currency);
+  const view = summarizeCategorySpend(currency, data.categorySpend, data.fxTable);
+  const approximate = view.fxUsed.length > 0;
   const keep = params.currency; // se preserva solo una moneda pedida explícitamente
   const quickAccounts: QuickEntryAccount[] = data.accounts
     .filter((a) => !a.archived && isCurrencyCode(a.currency))
@@ -98,14 +110,17 @@ export async function DashboardContent({
         currency={currency}
         incomeMinor={cs?.incomeMinor ?? BigInt(0)}
         expenseMinor={cs?.expenseMinor ?? BigInt(0)}
-        segments={buildDonutSegments(cs)}
-        ring={orderRingCategories(data.categories, cs?.expenses ?? [])}
+        segments={buildDonutSegments(view)}
+        donutTotalMinor={view.expenseMinor}
+        approximate={approximate}
+        ring={orderRingCategories(data.categories, view.expenses)}
         canRegister={canRegister}
       />
       <div className="grid gap-4 lg:grid-cols-2 lg:gap-6">
         <ExpenseCategoryList
           currency={currency}
-          expenses={cs?.expenses ?? []}
+          expenses={view.expenses}
+          fx={{ fxUsed: view.fxUsed, unconvertedCount: view.unconvertedCount }}
           range={period.range}
           periodLabel={label}
         />

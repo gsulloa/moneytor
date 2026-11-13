@@ -9,17 +9,10 @@ import {
   type BudgetPeriodValue,
   type BudgetUpdateInput,
 } from "../lib/budgets";
-import {
-  buildFxTable,
-  summarizeBudgetSpend,
-  type BudgetSpendGroup,
-  type FxMonthRow,
-  type FxTable,
-} from "../lib/budget-fx";
-import { CURRENCY_CODES, currencyExponent } from "../lib/money";
-import { DEFAULT_FX_BANDS } from "../lib/sync-engine/fx";
+import { summarizeBudgetSpend, type BudgetSpendGroup } from "../lib/budget-fx";
 import { budgetStartsOn, periodFor, todayInTimeZone, type PeriodRange } from "../lib/periods";
 import { rowsOf } from "./bank-imports";
+import { fxErrorCode, fxMonthJson, fxRateCtes, fxTableFromJson, jsonRows } from "./fx-rates";
 import { UNIQUE_VIOLATION, pgErrorCode } from "./pg-errors";
 
 // tsc falla si el enum de la DB y la constante del cliente divergen.
@@ -83,79 +76,13 @@ export function listBudgetsSql(
   }
 
   const maxEnd = ranges.weekly.end > ranges.monthly.end ? ranges.weekly.end : ranges.monthly.end;
-  const curValues = sql.join(
-    CURRENCY_CODES.map((c) => sql`(${c}::text, ${currencyExponent(c)}::int)`),
-    sql`, `,
-  );
-  // DEFAULT_FX_BANDS tiene entradas fijas; si quedara vacío, esta VALUES sería inválida.
-  const bandValues = sql.join(
-    [...DEFAULT_FX_BANDS.values()].map((bd) => {
-      const [lo, hi] = [bd.numerator, bd.denominator].sort();
-      return sql`(${lo}::text, ${hi}::text, ${bd.numerator}::text, ${String(bd.min)}::numeric, ${String(bd.max)}::numeric)`;
-    }),
-    sql`, `,
-  );
-
-  const fxColumn = sql`coalesce((select json_agg(json_build_object('from', f.from_cur, 'to', f.to_cur, 'month', f.month,
-                                                   'fromMajor', f.from_major, 'toMajor', f.to_major))
-                 from fx_month f
-                 where f.from_cur = b.currency::text or f.to_cur = b.currency::text), '[]'::json)`;
+  const fxColumn = fxMonthJson(sql`f.from_cur = b.currency::text or f.to_cur = b.currency::text`);
 
   return sql`
     with
-    cur_exp(code, exp) as (values ${curValues}),
-    bands(lo, hi, num, min_rate, max_rate) as (values ${bandValues}),
-    fx_obs as (
-      select ao.currency::text as from_cur, ai.currency::text as to_cur,
-             to_char(o.occurred_at, 'YYYY-MM') as month,
-             o.amount_minor::numeric / power(10::numeric, eo.exp) as from_major,
-             i.amount_minor::numeric / power(10::numeric, ei.exp) as to_major
-      from transactions o
-      join transactions i on i.transfer_group_id = o.transfer_group_id and i.user_id = ${u}
-                         and i.type = 'transfer' and i.transfer_direction = 'in'
-      join accounts ao on ao.id = o.account_id and ao.user_id = ${u}
-      join accounts ai on ai.id = i.account_id and ai.user_id = ${u}
-      join cur_exp eo on eo.code = ao.currency::text
-      join cur_exp ei on ei.code = ai.currency::text
-      where o.user_id = ${u} and o.type = 'transfer' and o.transfer_direction = 'out'
-        and ao.currency <> ai.currency and o.occurred_at <= ${maxEnd}::date
-      union all
-      select r.currency::text, a.currency::text, to_char(t.occurred_at, 'YYYY-MM'),
-             (t.amount_minor::numeric / power(10::numeric, ea.exp)) * 1000000 / r.fx_rate_micro,
-             t.amount_minor::numeric / power(10::numeric, ea.exp)
-      from receipts r
-      join transactions t on t.id = r.transaction_id and t.user_id = ${u}
-      join accounts a on a.id = t.account_id and a.user_id = ${u}
-      join cur_exp er on er.code = r.currency::text
-      join cur_exp ea on ea.code = a.currency::text
-      where r.user_id = ${u} and r.transaction_id is not null and r.fx_rate_micro is not null
-        and r.currency <> a.currency and t.occurred_at <= ${maxEnd}::date
-    ),
-    fx_ok as (
-      select o.* from fx_obs o
-      left join bands bd on bd.lo = least(o.from_cur, o.to_cur) and bd.hi = greatest(o.from_cur, o.to_cur)
-      where o.from_major > 0 and o.to_major > 0
-        and (bd.lo is null or
-             (case when bd.num = o.to_cur then o.to_major / o.from_major
-                   else o.from_major / o.to_major end) between bd.min_rate and bd.max_rate)
-    ),
-    fx_month as (
-      select from_cur, to_cur, month,
-             round(sum(from_major), 6)::text as from_major, round(sum(to_major), 6)::text as to_major
-      from fx_ok group by from_cur, to_cur, month
-    ),
+    ${fxRateCtes(userId, maxEnd)},
     ${spendCte}
     ${finalSelect(fxColumn)}`;
-}
-
-function jsonRows(v: unknown): Record<string, unknown>[] {
-  const raw: unknown = typeof v === "string" ? JSON.parse(v) : v;
-  return Array.isArray(raw) ? (raw as Record<string, unknown>[]) : [];
-}
-
-/** Solo nombre y SQLSTATE: nunca el mensaje, la query, los parámetros ni el userId. */
-function errorCode(err: unknown): { name: string; code: string | undefined } {
-  return { name: err instanceof Error ? err.name : typeof err, code: pgErrorCode(err) };
 }
 
 /** Presupuestos del usuario con el gasto del periodo que contiene `referenceDate` ("YYYY-MM-DD"). */
@@ -171,7 +98,7 @@ export async function listBudgetsWithProgress(
   try {
     res = await getDb().execute(listBudgetsSql(userId, ranges));
   } catch (err) {
-    console.error("[budgets] Falló la consulta con tasas; se usa el respaldo fijo.", errorCode(err));
+    console.error("[budgets] Falló la consulta con tasas; se usa el respaldo fijo.", fxErrorCode(err));
     res = await getDb().execute(listBudgetsSql(userId, ranges, { withFx: false }));
   }
   const items: BudgetListItem[] = [];
@@ -184,20 +111,7 @@ export async function listBudgetsWithProgress(
       minor: BigInt(String(g.minor)),
       count: Number(g.count),
     }));
-    let table: FxTable;
-    try {
-      const fxRows: FxMonthRow[] = jsonRows(r.fx).map((f) => ({
-        from: String(f.from),
-        to: String(f.to),
-        month: String(f.month),
-        fromMajor: String(f.fromMajor),
-        toMajor: String(f.toMajor),
-      }));
-      table = buildFxTable(fxRows);
-    } catch (err) {
-      console.error("[budgets] Tasas con formato inválido; se usa el respaldo fijo.", errorCode(err));
-      table = buildFxTable([]);
-    }
+    const table = fxTableFromJson(r.fx, "budgets");
     items.push({
       id: String(r.id),
       categoryId: String(r.category_id),

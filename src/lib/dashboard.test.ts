@@ -5,6 +5,7 @@ import {
   buildPeriodSummary,
   groupBalancesByCurrency,
   orderRingCategories,
+  parseCurrencyCookie,
   pickDashboardCurrency,
   sharePercent,
   type PeriodSummaryRow,
@@ -175,4 +176,23 @@ test("pickDashboardCurrency", () => {
   assert.equal(pickDashboardCurrency({ ...base, requested: null, activeCurrencies: ["CLP"] }), "CLP");
   const tie = buildPeriodSummary([row("USD", "expense", "A", 5, 5), row("CLP", "expense", "A", 5, 5)]);
   assert.equal(pickDashboardCurrency({ ...base, requested: null, summary: tie }), "CLP");
+});
+
+test("pickDashboardCurrency precedence URL > cookie > default", () => {
+  const [clp, usd] = buildPeriodSummary([
+    row("CLP", "expense", "A", 1000, 1000),
+    row("USD", "expense", "A", 2000, 2000),
+  ]);
+  const base = { activeCurrencies: ["CLP", "USD"], firstActiveCurrency: "CLP", summary: [clp, usd] };
+  assert.equal(pickDashboardCurrency({ ...base, requested: "EUR", remembered: "USD" }), "EUR");
+  assert.equal(pickDashboardCurrency({ ...base, requested: null, remembered: "CLP" }), "CLP");
+  assert.equal(pickDashboardCurrency({ ...base, requested: null, remembered: "EUR" }), "USD");
+  assert.equal(pickDashboardCurrency({ ...base, requested: null, remembered: null }), "USD");
+});
+
+test("parseCurrencyCookie", () => {
+  assert.equal(parseCurrencyCookie("EUR"), "EUR");
+  for (const bad of ["eur", "EURO", "", undefined, null]) {
+    assert.equal(parseCurrencyCookie(bad), null);
+  }
 });

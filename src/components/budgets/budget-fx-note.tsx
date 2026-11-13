@@ -1,12 +1,11 @@
-import { formatFxUsed, formatUnconvertedCount } from "@/lib/budget-fx";
-import type { BudgetListItem } from "@/lib/budgets";
+import { formatFxUsed, formatUnconvertedCount, type FxUsed } from "@/lib/fx-rates";
 import { cn } from "@/lib/utils";
 
 export function BudgetFxNote({
   budget,
   className,
 }: {
-  budget: Pick<BudgetListItem, "fxUsed" | "unconvertedCount">;
+  budget: { fxUsed: FxUsed[]; unconvertedCount: number };
   className?: string;
 }) {
   const lines = budget.fxUsed.map(formatFxUsed);
