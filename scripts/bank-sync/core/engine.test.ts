@@ -283,6 +283,7 @@ test("D9: pata manual (sin external_id) queda en review", () => {
   });
   assert.deepEqual(kinds(p), ["review"]);
   assert.match(p.actions[0].reason, /no creó bank-sync/);
+  assert.match(p.actions[0].reason, /Convertir en transferencia/);
 });
 
 test("D9: pata manual enlazada (con external_id) queda en review", () => {
@@ -930,4 +931,94 @@ test("4b ambigüedad → review", () => {
 
 test("isBridgeAdoption exige providerId", () => {
   assert.equal(isBridgeAdoption(undefined, { ...sanItem(), amountMinor: 180000 }, wiseLeg()), false);
+});
+
+// #89: "Convertir en transferencia" (modo crear la otra pata) deja una pata `transfer in` sin external_id.
+const app89Wallet = acc("W", "EUR", "Billetera EUR");
+const app89Leg = () =>
+  tx({
+    accountId: "W",
+    accountName: "Billetera EUR",
+    accountCurrency: "EUR",
+    type: "transfer",
+    transferDirection: "in",
+    amountMinor: 60000,
+    occurredAt: "2025-08-18",
+    externalId: null,
+  });
+const app89BankOut = () =>
+  tx({
+    accountId: "S",
+    accountName: "Banco EUR",
+    accountCurrency: "EUR",
+    type: "transfer",
+    transferDirection: "out",
+    amountMinor: 60000,
+    occurredAt: "2025-08-18",
+    externalId: "ses:inventado",
+    source: "import:santander-es",
+  });
+const app89Topup = (date: string) =>
+  mv({
+    externalId: "app89Topup-1",
+    date,
+    direction: "in",
+    amountMinor: BigInt(60000),
+    description: "CARGA DE SALDO WISE A EUR",
+  });
+
+test("#89: la pata creada en la app (transfer in sin external_id) se enlaza con la carga entrante a 2 días; la segunda corrida la omite", () => {
+  const leg = app89Leg();
+  const out = app89BankOut();
+  const p1 = plan([{ account: app89Wallet, movement: app89Topup("2025-08-20") }], {
+    windowTxs: [leg, out],
+    providerId: "wise",
+    providerLabel: "Wise",
+  });
+  assert.deepEqual(kinds(p1), ["link:existing"]);
+  assert.deepEqual(p1.links[0], {
+    transactionId: leg.id,
+    accountId: "W",
+    amountMinor: 60000,
+    externalId: "app89Topup-1",
+  });
+  assert.equal(p1.counts.link, 1);
+
+  const p2 = plan([{ account: app89Wallet, movement: app89Topup("2025-08-20") }], {
+    existingExternalKeys: new Set(["W|app89Topup-1"]),
+    windowTxs: [{ ...leg, externalId: "app89Topup-1", source: "bank-sync:wise" }, out],
+    providerId: "wise",
+    providerLabel: "Wise",
+  });
+  assert.deepEqual(kinds(p2), ["skip:existing"]);
+  assert.equal(p2.creates.length, 0);
+});
+
+test("#89: a más de 3 días la pata creada no se enlaza (por eso la fecha es editable)", () => {
+  const p = plan([{ account: app89Wallet, movement: app89Topup("2025-08-22") }], {
+    windowTxs: [app89Leg(), app89BankOut()],
+    providerId: "wise",
+    providerLabel: "Wise",
+  });
+  assert.deepEqual(kinds(p), ["create"]);
+});
+
+test("#89: una pata convertida en la app nunca entra a D9", () => {
+  const p = plan(
+    [{ account: B, movement: mv({ direction: "in", date: "2025-08-21", amountMinor: BigInt(10000), description: "TRASPASO DE CUENTA A" }) }],
+    {
+      windowTxs: [
+        tx({
+          accountId: "A",
+          type: "transfer",
+          transferDirection: "out",
+          externalId: "x",
+          source: "bank-sync:bancochile",
+          createdByBankSync: true,
+        }),
+      ],
+    },
+  );
+  assert.deepEqual(kinds(p), ["create"]);
+  assert.equal(p.conversions.length, 0);
 });
