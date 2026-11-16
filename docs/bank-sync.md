@@ -219,6 +219,7 @@ Si la otra pata ya existe como gasto o ingreso suelto **creado por bank-sync** (
 - La pata nueva toma la fecha y la nota de la existente (las dos patas de una transferencia comparten ambas), su propio monto y `external_id`, y cuelga de la importación de la corrida actual.
 - Entre monedas, solo si no hay candidato con monto exacto: glosa de transferencia en la nota existente y tasa dentro de la banda `fx`.
 - Varias contrapartes posibles, o varios movimientos del banco que reclaman la misma, van a `review`.
+- Una pata manual, de Excel o enlazada sigue en `review`: se resuelve en la app con **«Convertir en transferencia»** (emparejar con ese movimiento o crear la otra pata). Si creas la otra pata y luego llega el movimiento del banco, el motor la enlaza (`link:existing`: misma cuenta, monto exacto, ±3 días y pata `in`/`out` compatible) y en la corrida siguiente da `skip:existing`. Por eso conviene poner la fecha real de esa cuenta. A más de 3 días no enlaza y la carga se crea como movimiento nuevo.
 
 Ejemplo con las fixtures de prueba:
 
@@ -232,6 +233,17 @@ pnpm bank-sync fake --email tu@email.com --file fixtures/fake-d9-run2.json --fro
 `/movimientos/importar` → **Deshacer importación** en la fila `bank-sync:<proveedor> <desde>..<hasta>`. Revierte los movimientos creados. Los movimientos enlazados (`link:existing`) **conservan** su `external_id` y `source` (no llevan `import_id`, para no borrar algo cargado a mano), así que una nueva corrida los ve como existentes y no duplica. Una corrida que solo enlaza no crea fila de importación. Las categorías creadas se mantienen.
 
 **Garantía con conversiones (D9).** Deshacer la corrida que convirtió restaura la pata original exactamente (tipo, categoría, grupo y dirección nulos, `external_id` e importación originales) gracias a `converted_by_import_id` y `pre_conversion_category_id`, todo en una sola sentencia. En cambio, deshacer una corrida cuyas filas fueron convertidas por una corrida **posterior** se bloquea con un mensaje: hay que deshacer en orden inverso (la última primero).
+
+Si la importación tiene filas que la app convirtió en transferencia («Convertir en transferencia»), deshacerla se bloquea hasta usar **«Volver a ingreso/gasto»** en esas transferencias.
+
+## Billetera intermedia (A → billetera → B)
+
+Cuando la billetera (Global66, Wise) tiene saldo previo, el dinero no va de A a B: son **dos** transferencias independientes.
+
+1. A → billetera: misma moneda y monto exacto del cargo en A.
+2. Billetera → B: entre monedas, con el monto que realmente salió de la billetera.
+
+Nunca empareses el monto de A directo con B: la tasa implícita sale mal aunque caiga dentro de la banda `fx`. Ejemplo con montos inventados: sales de «Banco EUR» con 600,00 EUR hacia «Billetera EUR» (que ya tenía 100,00 EUR) y luego envías 700,00 EUR a «Cuenta CLP», que recibe 840.000 CLP. Las transferencias son Banco EUR → Billetera EUR por 600,00 EUR y Billetera EUR → Cuenta CLP por 700,00 EUR / 840.000 CLP (1.200 CLP/EUR). Emparejar los 600,00 EUR con los 840.000 CLP daría 1.400 CLP/EUR: parece válido dentro de la banda, pero es falso.
 
 ## Sesión y capturas
 

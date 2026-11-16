@@ -255,6 +255,11 @@ export function undoImportSql(userId: string, importId: string): SQL {
       order by c.created_at desc
       limit 1
     ),
+    app_blocker as (
+      select t.id from transactions t join target on t.import_id = target.id
+      where t.user_id = ${userId}::uuid and t.app_converted_at is not null
+      limit 1
+    ),
     restored as (
       update transactions t
       set type = case when t.transfer_direction = 'out' then 'expense'::transaction_type else 'income'::transaction_type end,
@@ -268,24 +273,28 @@ export function undoImportSql(userId: string, importId: string): SQL {
         and t.type = 'transfer'
         and t.import_id is distinct from target.id
         and not exists (select 1 from blocker)
+        and not exists (select 1 from app_blocker)
       returning t.id
     ),
     deleted as (
       delete from imports i using target
       where i.id = target.id and i.user_id = ${userId}::uuid and not exists (select 1 from blocker)
+        and not exists (select 1 from app_blocker)
       returning i.id
     )
     select (select count(*) from target)::int as found,
            (select count(*) from deleted)::int as deleted,
            (select count(*) from restored)::int as restored,
            (select file_name from blocker) as blocked_by_file_name,
-           (select created_at from blocker) as blocked_by_created_at`;
+           (select created_at from blocker) as blocked_by_created_at,
+           (select count(*) from app_blocker)::int as blocked_by_app_conversion`;
 }
 
 export type DeleteImportResult =
   | { ok: true; restored: number }
   | { ok: false; reason: "not_found" }
-  | { ok: false; reason: "blocked"; blockedBy: { fileName: string; createdAt: string } };
+  | { ok: false; reason: "blocked"; blockedBy: { fileName: string; createdAt: string } }
+  | { ok: false; reason: "blocked_app_conversion" }; // #89: filas convertidas desde la app
 
 export async function deleteImport(userId: string, importId: string): Promise<DeleteImportResult> {
   const res = await getDb().execute(undoImportSql(userId, importId));
@@ -296,6 +305,7 @@ export async function deleteImport(userId: string, importId: string): Promise<De
         restored: number;
         blocked_by_file_name: string | null;
         blocked_by_created_at: string | Date | null;
+        blocked_by_app_conversion: number;
       }
     | undefined;
   if (!row || Number(row.found) === 0) return { ok: false, reason: "not_found" };
@@ -309,6 +319,7 @@ export async function deleteImport(userId: string, importId: string): Promise<De
       },
     };
   }
+  if (Number(row.blocked_by_app_conversion) > 0) return { ok: false, reason: "blocked_app_conversion" };
   if (Number(row.deleted) === 0) return { ok: false, reason: "not_found" };
   return { ok: true, restored: Number(row.restored) };
 }

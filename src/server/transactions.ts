@@ -147,6 +147,7 @@ export function listTransactionsQuery(
       cpAccountArchivedAt: cpa.archivedAt,
       receiptId: receipts.id,
       reversalGroupId: transactions.reversalGroupId,
+      appConverted: sql<boolean>`(${transactions.appConvertedAt} is not null or ${cp.appConvertedAt} is not null)`,
       reversalRefundedMinor: sql<number>`${groupRefundedMinorSql(userId, "transactions")}`.mapWith(Number),
       rxId: rx.id,
       rxAmountMinor: rx.amountMinor,
@@ -223,6 +224,7 @@ function toTransactionListItem(r: TransactionRow): TransactionListItem {
           }
         : null,
     receiptId: r.receiptId ?? null,
+    appConverted: r.type === "transfer" && r.appConverted === true,
     reversal: buildReversalInfo({
       id: r.id,
       type: r.type as TransactionTypeValue,

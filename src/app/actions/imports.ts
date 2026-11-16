@@ -155,6 +155,13 @@ export async function undoImportAction(
         message: `No se puede deshacer todavía: la importación «${res.blockedBy.fileName}» del ${fecha} convirtió movimientos de esta en transferencias. Deshaz esa primero.`,
       };
     }
+    if (res.reason === "blocked_app_conversion") {
+      return {
+        ok: false,
+        message:
+          "No se puede deshacer todavía: algunos movimientos de esta importación forman parte de transferencias que convertiste en la app. Usa «Volver a ingreso/gasto» en esas transferencias y vuelve a intentar.",
+      };
+    }
     return { ok: false, message: "No encontramos esa importación." };
   }
   revalidatePath("/movimientos");

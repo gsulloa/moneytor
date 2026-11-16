@@ -1,0 +1,2 @@
+ALTER TABLE "transactions" ADD COLUMN "app_converted_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "transactions" ADD CONSTRAINT "transactions_app_conversion_type_check" CHECK ("transactions"."app_converted_at" is null or "transactions"."type" = 'transfer');

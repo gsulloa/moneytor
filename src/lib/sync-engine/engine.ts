@@ -606,7 +606,7 @@ export function planSync(input: PlanInput): SyncPlan {
         decided.set(entry, {
           kind: "review",
           item,
-          reason: `La otra pata parece ser el ${typeLabel(c.type)} del ${formatIsoDmy(c.occurredAt)} en «${c.accountName}», que no creó bank-sync (manual o Excel); conviértelo en transferencia en la app (no se modificó).`,
+          reason: `La otra pata parece ser el ${typeLabel(c.type)} del ${formatIsoDmy(c.occurredAt)} en «${c.accountName}», que no creó bank-sync (manual o Excel); en la app usa «Convertir en transferencia» sobre ese movimiento (no se modificó).`,
         });
       } else {
         const c = cands[0];
