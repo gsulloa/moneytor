@@ -2,7 +2,8 @@
 // Precedencia por movimiento (la primera regla que aplica decide):
 //   0 validación → review · 1 pendiente → skip:pending · 2 cuota > 1 → skip:installment ·
 //   3 ya existe → skip:existing · 3b marcado por el proveedor (reviewReason) → review · 4 calza con uno sin enlazar → link:existing ·
-//   4b adopción entre proveedores (abono de envío Wise ↔ banco destinatario) → link:existing (adoptado, sin escritura) ·
+//   4b adopción entre proveedores (abono de envío Wise ↔ banco destinatario) → link:existing (adoptado, sin escritura);
+//      en Wise, si la llegada ya guardada es la pata `in` de una transferencia → skip:existing (#113) ·
 //   5 transferencia dentro del lote (explícita → monto exacto o monto exacto entre monedas informado
 //     (counterAmount) → entre monedas con tasa en banda; 1 a 1) → transfer ·
 //   6 contraparte suelta en la base (monto exacto o counterAmount exacto, luego entre monedas con tasa en banda)
@@ -17,7 +18,7 @@ import { DEFAULT_FX_BANDS, formatRate, impliedRate } from "./fx.ts";
 import type { FxBands } from "./fx.ts";
 import { hasTransferHint } from "./text.ts";
 import type { ProviderId } from "./types.ts";
-import { BANK_SYNC_SOURCE_PREFIX, sourceLabel } from "../transaction-source.ts";
+import { sourceLabel } from "../transaction-source.ts";
 
 export const MATCH_WINDOW_DAYS = 3;
 export const WISE_SOURCE = "bank-sync:wise";
@@ -208,7 +209,7 @@ function cmp(a: string, b: string): number {
 /**
  * Paso 4b: ¿el movimiento ya guardado por otro proveedor es el mismo abono que `item`?
  * (A) Santander (u otro banco) contra la pata `:target` que dejó Wise; (B) Wise en una cuenta destinataria
- * contra lo que guardó el banco. Misma cuenta de moneytor, monto exacto, ±3 días y tipo compatible.
+ * contra lo ya guardado por cualquier otro origen (bank-sync de otro banco, import de archivo `import:*`, o sin origen) (#113). Misma cuenta de moneytor, monto exacto, ±3 días y tipo compatible.
  */
 export function isBridgeAdoption(
   providerId: ProviderId | undefined,
@@ -228,12 +229,7 @@ export function isBridgeAdoption(
   if (providerId !== "wise") {
     return tx.source === WISE_SOURCE && tx.externalId.endsWith(WISE_RECIPIENT_LEG_SUFFIX);
   }
-  return (
-    item.account.externalRef.startsWith(WISE_RECIPIENT_REF_PREFIX) &&
-    tx.source !== null &&
-    tx.source.startsWith(BANK_SYNC_SOURCE_PREFIX) &&
-    tx.source !== WISE_SOURCE
-  );
+  return item.account.externalRef.startsWith(WISE_RECIPIENT_REF_PREFIX) && tx.source !== WISE_SOURCE;
 }
 
 export function planSync(input: PlanInput): SyncPlan {
@@ -398,7 +394,13 @@ export function planSync(input: PlanInput): SyncPlan {
     }
     for (const [txId, claimants] of adoptClaims) {
       const tx = adoptTx.get(txId)!;
-      if (claimants.length === 1) {
+      if (claimants.length === 1 && input.providerId === "wise" && tx.type === "transfer") {
+        decided.set(claimants[0], {
+          kind: "skip:existing",
+          item: claimants[0].item,
+          reason: `Ya está en moneytor como la pata de entrada de la transferencia del ${formatIsoDmy(tx.occurredAt)} (la guardó ${sourceLabel(tx.source) ?? "otro origen"}); no se crea otro ni se escribe nada`,
+        });
+      } else if (claimants.length === 1) {
         decided.set(claimants[0], {
           kind: "link:existing",
           adopted: true,

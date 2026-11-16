@@ -876,13 +876,29 @@ test("4b orden B: Wise adopta lo que guardó el banco", () => {
   assert.equal(p.counts.adopted, 1);
 });
 
-test("4b orden B con la entrada del banco ya convertida en transferencia", () => {
+test("4b orden B: la entrada del banco ya es pata in de transferencia → skip:existing (#113)", () => {
   const p = plan([wiseItem()], {
     windowTxs: [sanTx({ type: "transfer", transferDirection: "in" })],
     providerId: "wise",
   });
+  assert.deepEqual(adoptedKinds(p), ["skip:existing"]);
+  assert.equal(p.counts.skipExisting, 1);
+  assert.equal(p.counts.adopted, 0);
+  assert.equal(p.creates.length, 0);
+  assert.equal(p.links.length, 0);
+  assert.equal(p.conversions.length, 0);
+  const a = p.actions[0];
+  assert.ok(a.kind === "skip:existing" && a.reason.includes("pata de entrada de la transferencia"));
+});
+
+test("4b orden B: llegada sin origen (source null) con external_id también se adopta (#113)", () => {
+  const p = plan([wiseItem()], {
+    windowTxs: [sanTx({ source: null, createdByBankSync: false })],
+    providerId: "wise",
+  });
   assert.deepEqual(adoptedKinds(p), ["link:existing"]);
-  assert.equal(p.counts.adopted, 1);
+  const a = p.actions[0];
+  assert.ok(a.kind === "link:existing" && a.adopted === true);
 });
 
 test("4b rerun de Wise en orden A: skip:existing", () => {
@@ -911,10 +927,6 @@ test("4b negativos → create", () => {
   // Orden B: cuenta Wise que no es destinatario, y tx manual.
   const notRec = { account: { ...REC, externalRef: "wise:balance:EUR" }, movement: wiseItem().movement };
   assert.deepEqual(adoptedKinds(plan([notRec], { windowTxs: [sanTx()], providerId: "wise" })), ["create"]);
-  assert.deepEqual(
-    adoptedKinds(plan([wiseItem()], { windowTxs: [sanTx({ source: null, createdByBankSync: false })], providerId: "wise" })),
-    ["create"],
-  );
 });
 
 test("4b ambigüedad → review", () => {
@@ -1021,4 +1033,159 @@ test("#89: una pata convertida en la app nunca entra a D9", () => {
   );
   assert.deepEqual(kinds(p), ["create"]);
   assert.equal(p.conversions.length, 0);
+});
+
+// ---- #113: envío de Wise a cuenta propia con la llegada ya guardada ----
+const W113_EUR = 60000; // 600,00 EUR
+const W113_CLP = 640000; // pagado en Banco de Chile
+const w113Item = (over: Partial<ExternalMovement> = {}) => ({
+  account: REC,
+  movement: mv({
+    externalId: "w113:target",
+    date: "2025-09-03",
+    amountMinor: BigInt(W113_EUR),
+    direction: "in",
+    description: "TRANSFERENCIA WISE - 640.000 CLP - COMISION WISE 6.000 CLP",
+    counterAmount: { amountMinor: BigInt(W113_CLP), currency: "CLP" },
+    ...over,
+  }),
+});
+// Llegada importada del .xls de Santander (no la creó bank-sync).
+const xls113 = (over: Partial<ExistingTx> = {}) =>
+  tx({
+    accountId: "S",
+    accountName: "Santander EUR",
+    accountCurrency: "EUR",
+    type: "income",
+    amountMinor: W113_EUR,
+    occurredAt: "2025-09-02",
+    externalId: "ses:inventado113",
+    source: "import:santander-es",
+    createdByBankSync: false,
+    note: "TRANSFERENCIA INMEDIATA DE WISE EUROPE SA",
+    ...over,
+  });
+// Traspaso de Banco de Chile a Wise, creado por bank-sync (suelto: gasto).
+const bch113 = (over: Partial<ExistingTx> = {}) =>
+  tx({
+    accountId: "BCH",
+    accountName: "Banco de Chile",
+    accountCurrency: "CLP",
+    type: "expense",
+    amountMinor: W113_CLP,
+    occurredAt: "2025-09-02",
+    externalId: "bch:inventado113",
+    source: "bank-sync:bancochile",
+    createdByBankSync: true,
+    note: "TRASPASO A:WISE CHILE SPA",
+    ...over,
+  });
+const wise113 = { providerId: "wise" as const, providerLabel: "Wise" };
+
+test("#113 .xls primero y Wise después: el ingreso suelto se adopta (no crea ni convierte)", () => {
+  const arrival = xls113();
+  const p = plan([w113Item()], { ...wise113, windowTxs: [arrival, bch113()] });
+  assert.deepEqual(kinds(p), ["link:existing"]);
+  const a = p.actions[0];
+  assert.ok(a.kind === "link:existing" && a.adopted === true && a.existing.id === arrival.id);
+  assert.equal(p.creates.length, 0);
+  assert.equal(p.links.length, 0);
+  assert.equal(p.conversions.length, 0);
+  assert.equal(p.transfers.length, 0);
+  assert.equal(p.counts.adopted, 1);
+  assert.equal(p.counts.create, 0);
+});
+
+test("#113 llegada ya pareada como transferencia (Banco de Chile → Santander desde el .xls): skip:existing, idempotente", () => {
+  const windowTxs = [
+    xls113({ type: "transfer", transferDirection: "in", note: "TRASPASO A:WISE CHILE SPA" }),
+    bch113({ type: "transfer", transferDirection: "out" }),
+  ];
+  for (let run = 0; run < 2; run++) {
+    const p = plan([w113Item()], { ...wise113, windowTxs });
+    assert.deepEqual(kinds(p), ["skip:existing"]);
+    assert.equal(p.counts.skipExisting, 1);
+    assert.equal(p.counts.adopted, 0);
+    assert.equal(p.creates.length, 0);
+    assert.equal(p.links.length, 0);
+    assert.equal(p.conversions.length, 0);
+    assert.equal(p.transfers.length, 0);
+    const a = p.actions[0];
+    assert.ok(a.kind === "skip:existing");
+    assert.match(a.reason, /pata de entrada de la transferencia del 02-09-2025/);
+    assert.match(a.reason, /Santander España \(archivo\)/);
+  }
+});
+
+test("#113 Wise primero y .xls después: Santander adopta el ingreso :target de Wise", () => {
+  const p = plan(
+    [
+      {
+        account: SAN,
+        movement: mv({
+          externalId: "ses:inventado113",
+          date: "2025-09-02",
+          amountMinor: BigInt(W113_EUR),
+          direction: "in",
+          description: "TRANSFERENCIA INMEDIATA DE WISE EUROPE SA",
+        }),
+      },
+    ],
+    {
+      providerId: "santander-es",
+      windowTxs: [
+        tx({
+          accountId: "S",
+          accountName: "Santander EUR",
+          accountCurrency: "EUR",
+          type: "income",
+          amountMinor: W113_EUR,
+          occurredAt: "2025-09-03",
+          externalId: "w113:target",
+          source: "bank-sync:wise",
+          createdByBankSync: true,
+          note: "TRANSFERENCIA WISE - 640.000 CLP - COMISION WISE 6.000 CLP",
+        }),
+        bch113(),
+      ],
+    },
+  );
+  assert.deepEqual(kinds(p), ["link:existing"]);
+  const a = p.actions[0];
+  assert.ok(a.kind === "link:existing" && a.adopted === true);
+  assert.equal(p.creates.length, 0);
+  assert.equal(p.conversions.length, 0);
+});
+
+test("#113 sin llegada previa: Wise crea el ingreso; con el traspaso de Banco de Chile suelto, lo convierte", () => {
+  const a = plan([w113Item()], { ...wise113, windowTxs: [] });
+  assert.deepEqual(kinds(a), ["create"]);
+  assert.equal(a.creates[0].accountId, "S");
+  assert.equal(a.creates[0].type, "income");
+  assert.equal(a.creates[0].externalId, "w113:target");
+  assert.equal(a.creates[0].amountMinor, W113_EUR);
+  const b = plan([w113Item()], { ...wise113, windowTxs: [bch113()] });
+  assert.deepEqual(kinds(b), ["convert:transfer"]);
+});
+
+test("#113 negativos: otro envío de Wise, 1 centavo de diferencia o 4 días → no adopta", () => {
+  const cases = [
+    [xls113({ source: "bank-sync:wise", externalId: "w999:target" })],
+    [xls113({ amountMinor: W113_EUR + 1 })],
+    [xls113({ occurredAt: "2025-08-30" })],
+  ];
+  for (const windowTxs of cases) {
+    const p = plan([w113Item()], { ...wise113, windowTxs });
+    assert.deepEqual(kinds(p), ["create"]);
+    assert.equal(p.counts.adopted, 0);
+  }
+});
+
+test("#113 ambigüedad: dos llegadas equivalentes → review", () => {
+  const p = plan([w113Item()], {
+    ...wise113,
+    windowTxs: [xls113(), xls113({ externalId: "ses:otro113", occurredAt: "2025-09-04" })],
+  });
+  assert.deepEqual(kinds(p), ["review"]);
+  assert.equal(p.creates.length, 0);
 });

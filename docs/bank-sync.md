@@ -107,12 +107,12 @@ Para cada movimiento decide la primera regla que aplica:
 | 3 | `(cuenta, external_id)` ya existe | `skip:existing` (un id repetido en el mismo lote va a `review`) |
 | 3b | El proveedor marcó el movimiento para revisión (`reviewReason`, p. ej. Wise sin detalle). Se evalúa después de `skip:existing`, así que lo ya importado no reaparece | `review` |
 | 4 | Un movimiento **sin enlazar** de la misma cuenta, mismo monto, mismo tipo y ±3 días | `link:existing` (si hay varios candidatos, o varios movimientos reclaman el mismo, `review`) |
-| 4b | Entrada que coincide, en la misma cuenta de moneytor, con monto exacto y ±3 días, con un movimiento ya guardado por otro proveedor en el caso del envío puente de Wise (Santander contra la pata `:target` de Wise, o Wise en un destinatario contra lo guardado por el banco) | `link:existing` **adoptado**: no se escribe nada y se cuenta como «adoptados». Si hay varios candidatos, `review` |
+| 4b | Entrada que coincide, en la misma cuenta de moneytor, con monto exacto y ±3 días, con un movimiento ya guardado por otro proveedor en el caso del envío puente de Wise (Santander contra la pata `:target` de Wise, o Wise en un destinatario contra lo guardado por **cualquier otro origen**: bank-sync de otro banco, import de archivo como `import:santander-es`, o manual con `external_id`) | `link:existing` **adoptado**: no se escribe nada y se cuenta como «adoptados». En Wise, si la llegada ya es la pata `in` de una transferencia: `skip:existing`. Si hay varios candidatos, `review` |
 | 5 | Otra pata de transferencia dentro del lote (ver abajo): explícita, monto exacto (misma moneda, o monto exacto entre monedas informado por el proveedor: `counterAmount`) o entre monedas con tasa en banda | `transfer` |
 | 6 | Glosa de transferencia y la contraparte ya existe suelta (ingreso o gasto) en otra cuenta, ±3 días: misma moneda y mismo monto, o `counterAmount` exacto contra la pata guardada (`amount_minor` en la moneda de su cuenta), o, si no hay ningún candidato con monto exacto, monedas distintas con glosa también en la nota existente y tasa dentro de la banda `fx` | `convert:transfer` si la creó bank-sync; `review` si es manual, de Excel o ambigua |
 | 7 | Nada de lo anterior | `create` (`out` → gasto, `in` → ingreso) |
 
-**Adopción (4b) y por qué no se guarda otro id.** Un movimiento de moneytor tiene un solo `external_id`. Reemplazar el de Wise por el del banco rompería la siguiente corrida de Wise (no encontraría `<id>:target` y duplicaría), y guardar ambos exigiría una columna nueva. Por eso la adopción no escribe: se recalcula igual en cada corrida (determinista) y la transferencia Banco de Chile → Santander sigue siendo una sola. Costo aceptado: si hay dos envíos del mismo monto a ±3 días, el par queda en `review` en cada corrida (seguro: nunca duplica).
+**Adopción (4b) y por qué no se guarda otro id.** Un movimiento de moneytor tiene un solo `external_id`. Reemplazar el de Wise por el del banco rompería la siguiente corrida de Wise (no encontraría `<id>:target` y duplicaría), y guardar ambos exigiría una columna nueva. Por eso la adopción no escribe: se recalcula igual en cada corrida (determinista) y la transferencia Banco de Chile → Santander sigue siendo una sola. Costo aceptado: si hay dos envíos del mismo monto a ±3 días, el par queda en `review` en cada corrida (seguro: nunca duplica). Desde #113 también se adopta la llegada importada desde el `.xls` de Santander. Si esa llegada ya está pareada como transferencia (p. ej. Banco de Chile → Santander), Wise da `skip:existing`. Re-correr Wise dentro de la ventana de 30 días no recrea el ingreso. Costo aceptado: un abono no relacionado del mismo monto a ±3 días se toma como la llegada; es seguro, porque no duplica.
 
 **Mismo tipo** en el enlace: una salida calza con un gasto o con una pata `out` de transferencia; una entrada, con un ingreso o una pata `in`. Así también se enlazan transferencias registradas a mano.
 
@@ -805,6 +805,25 @@ falta, se compara su nombre con el del titular (leído de la respuesta de perfil
 crean cuenta destinatario: pagados con saldo son un gasto del balance; como puente no se importan
 desde Wise (el gasto ya está en tu banco).
 
+#### Envío a una cuenta propia que ya sincroniza su banco (#113)
+
+El destinatario puede tener dos enlaces: `wise:recipient:…` y el del banco o import
+(`santander-es:cc:…`). Antes de crear, la pata `:target` busca la llegada en esa cuenta (monto exacto
+en la moneda destino, ±3 días, ingreso o pata `in`, con `external_id` y no creada por Wise):
+
+- ingreso → adoptado (`link:existing`, sin escribir);
+- pata `in` de una transferencia → `skip:existing`;
+- nada → `create`, y si calza con el traspaso de tu banco, el paso 6 lo convierte en transferencia;
+- varias → `review`.
+
+Decisión: se mantiene el enlace `wise:recipient:…`, sin marca «solo emparejar», sin migración y sin
+acción del usuario. Con la búsqueda previa el destinatario ya empareja primero y crea solo si no hay
+llegada; quitar el enlace exigiría intervención manual y rompería el caso «Wise primero» (Wise deja la
+llegada y convierte el traspaso antes de subir el `.xls`), y la marca exigiría una migración.
+
+Limitación: si el banco descuenta comisión al recibir (montos distintos), no se empareja y se crea el
+ingreso.
+
 #### Otros casos
 
 - **Envío sin detalle:** si no se pudo leer el detalle de un envío entre monedas y hay exactamente un
@@ -1005,9 +1024,11 @@ ambos órdenes (paso 4b):
 
 - **Wise primero:** Wise ya dejó el ingreso `<id>:target` en «Santander EUR»; el abono de Santander
   (mismo monto, ±3 días) sale como `link:existing` adoptado y no se crea otro.
-- **Santander primero:** Santander guardó el ingreso; en la corrida de Wise, su pata `:target` en el
-  destinatario `wise:recipient:4242:EUR` se adopta. Si ese ingreso coincide con el traspaso de Banco
-  de Chile, el paso 6 lo convierte en transferencia.
+- **Santander primero** (CLI `bank-sync:santander-es` o import `.xls` `import:santander-es`):
+  en la corrida de Wise, su pata `:target` en el destinatario `wise:recipient:4242:EUR` se adopta si
+  la llegada es un ingreso, o da `skip:existing` si ya es pata `in` de una transferencia (p. ej.
+  pareada con el traspaso de Banco de Chile al importar). La corrida de Wise ya no llega al paso 6 en
+  ese caso; la conversión ocurre (o no) al importar la llegada.
 
 ### Privacidad
 
