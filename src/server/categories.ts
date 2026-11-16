@@ -8,7 +8,7 @@ import { FOREIGN_KEY_VIOLATION, UNIQUE_VIOLATION, pgErrorCode } from "./pg-error
 
 // Uso de la categoría (correlacionado con la fila externa de `categories`, que ya está filtrada por user_id).
 // Se repite user_id como defensa en profundidad (auditoría MT-10).
-const categoryInUse = sql`(exists (select 1 from ${transactions} where ${transactions.categoryId} = ${categories.id} and ${transactions.userId} = ${categories.userId}) or exists (select 1 from ${budgets} where ${budgets.categoryId} = ${categories.id} and ${budgets.userId} = ${categories.userId}))`;
+const categoryInUse = sql`(exists (select 1 from ${transactions} where ${transactions.categoryId} = ${categories.id} and ${transactions.userId} = ${categories.userId}) or exists (select 1 from ${transactions} where ${transactions.preConversionCategoryId} = ${categories.id} and ${transactions.userId} = ${categories.userId}) or exists (select 1 from ${budgets} where ${budgets.categoryId} = ${categories.id} and ${budgets.userId} = ${categories.userId}))`;
 
 export type CategoryRow = Pick<
   Category,
