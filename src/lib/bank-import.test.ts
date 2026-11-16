@@ -131,6 +131,16 @@ test("adopta el abono puente de Wise sin escribir", () => {
   assert.ok(!plan.links.some((l) => l.transactionId === "a"));
 });
 
+test("#113 Wise primero como ingreso suelto: el .xls lo adopta sin escribir", () => {
+  const wiseIncome = { ...wiseLeg, id: "a2", type: "income" as const, transferDirection: null };
+  const { plan, preview } = run({ windowTxs: [wiseIncome] });
+  const r = row(preview, 3);
+  assert.equal(r.action, "link");
+  assert.equal(r.adopted, true);
+  assert.ok(!plan.creates.some((c) => c.externalId === byLine(3).externalId));
+  assert.ok(!plan.links.some((l) => l.transactionId === "a2"));
+});
+
 test("enlaza un manual y convierte la pata de Wise", () => {
   const { plan, preview } = run();
   const r = row(preview, 2);
