@@ -119,6 +119,9 @@ export const transactions = pgTable(
     categoryId: uuid("category_id").references(() => categories.id, {
       onDelete: "no action",
     }),
+    // #89: fila convertida en transferencia desde la app ("Convertir en transferencia"). La pata creada por la
+    // conversión (modo b) queda en null. Ver docs/architecture.md#movimientos.
+    appConvertedAt: timestamp("app_converted_at", { withTimezone: true }),
     type: transactionType("type").notNull(),
     amountMinor: bigint("amount_minor", { mode: "number" }).notNull(),
     occurredAt: date("occurred_at", { mode: "string" }).notNull(),
@@ -185,6 +188,10 @@ export const transactions = pgTable(
     uniqueIndex("transactions_user_account_external_id_uq")
       .on(t.userId, t.accountId, t.externalId)
       .where(sql`${t.externalId} is not null`),
+    check(
+      "transactions_app_conversion_type_check",
+      sql`${t.appConvertedAt} is null or ${t.type} = 'transfer'`,
+    ),
     check(
       "transactions_reversal_type_check",
       sql`${t.reversalGroupId} is null or ${t.type} in ('income', 'expense')`,

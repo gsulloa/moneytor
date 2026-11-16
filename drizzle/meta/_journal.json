@@ -78,6 +78,13 @@
       "when": 1794589243464,
       "tag": "0010_reversal_pairs",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1794827909557,
+      "tag": "0011_app_conversion",
+      "breakpoints": true
     }
   ]
 }
