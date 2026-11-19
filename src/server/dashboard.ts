@@ -23,6 +23,7 @@ import { rowsOf } from "./bank-imports";
 import { fxErrorCode, fxMonthJson, fxRateCtes, fxTableFromJson, jsonRows } from "./fx-rates";
 import { listBudgetsWithProgress } from "./budgets";
 import { activeCategoriesQuery, listCategories } from "./categories";
+import { openReviewsCountQuery } from "./sync-reviews";
 import { listRecentTransactions, pendingCountQuery } from "./transactions";
 
 export function periodSummaryQuery(userId: string, range: PeriodRange) {
@@ -155,14 +156,15 @@ export type DashboardData = {
   budgets: BudgetListItem[];
   recent: TransactionListItem[];
   pendingCount: number; // ingresos/gastos por categorizar
+  reviewCount: number; // revisiones de bank-sync abiertas (#115)
   categorySpend: CategorySpendGroup[]; // gasto del periodo por categoría/moneda/mes (todas las monedas)
   fxTable: FxTable; // tasas propias por mes (solo server; no pasar al cliente)
 };
 
 /**
  * Dashboard en 4 peticiones en paralelo, todas filtradas por userId. Q2 es una sola petición
- * HTTP (db.batch) con 4 sentencias: resumen del periodo, categorías activas, conteo de pendientes
- * por categorizar y gasto por categoría/moneda/mes con tasas.
+ * HTTP (db.batch) con 5 sentencias: resumen del periodo, categorías activas, conteo de pendientes
+ * por categorizar, gasto por categoría/moneda/mes con tasas y conteo de revisiones abiertas (#115).
  */
 export async function getDashboardData(
   userId: string,
@@ -175,12 +177,13 @@ export async function getDashboardData(
       activeCategoriesQuery(userId),
       pendingCountQuery(userId),
       getDb().execute(categorySpendFxSql(userId, range, { withFx })),
+      openReviewsCountQuery(userId),
     ]);
   const q2 = periodBatch(true).catch((err: unknown) => {
     console.error("[dashboard] Falló la consulta con tasas; se usa el respaldo fijo.", fxErrorCode(err));
     return periodBatch(false);
   });
-  const [accountRows, [summaryRows, categoryRows, pendingRows, spendRes], budgets, recent] =
+  const [accountRows, [summaryRows, categoryRows, pendingRows, spendRes, reviewRows], budgets, recent] =
     await Promise.all([
     listAccountsWithBalance(userId), // Q1
     q2, // Q2
@@ -210,6 +213,7 @@ export async function getDashboardData(
     budgets,
     recent,
     pendingCount: pendingRows[0]?.count ?? 0,
+    reviewCount: reviewRows[0]?.count ?? 0,
     categorySpend: groups,
     fxTable,
   };
