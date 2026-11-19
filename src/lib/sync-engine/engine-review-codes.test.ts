@@ -17,7 +17,6 @@ function acc(id: string, currency = "CLP", name = `Cuenta ${id}`): LinkedAccount
 }
 const A = acc("A");
 const B = acc("B");
-const C = acc("C");
 
 let seq = 0;
 function mv(over: Partial<ExternalMovement> = {}): ExternalMovement {
