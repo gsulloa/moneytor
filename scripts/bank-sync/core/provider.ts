@@ -9,6 +9,7 @@
 // Reglas: máximo 1 intento de login por corrida. Sin bypass de 2FA ni captcha.
 import type { BrowserContext, Page } from "playwright";
 
+import type { BankBalanceReport } from "../../../src/lib/balance-reconciliation.ts";
 import type { Diagnostics } from "./diagnostics.ts";
 import type { HumanWaitKind } from "./events.ts";
 
@@ -20,6 +21,7 @@ export type {
   ExternalMovement,
   ProviderId,
 } from "../../../src/lib/sync-engine/types.ts";
+export type { BankBalanceReport } from "../../../src/lib/balance-reconciliation.ts";
 export type Credentials = Readonly<Record<string, string | undefined>>;
 export type ProviderParamSpec = {
   name: string; // clave en Credentials, p. ej. "rut"
@@ -78,6 +80,12 @@ export type ProviderNote = {
   summary: string; // montos y tipo, sin nombres. P. ej. "1.800,00 EUR (2.160.000 CLP) · TRANSFER"
   reason: string; // motivo en español
 };
+/** Saldo real que el proveedor vio de una cuenta externa (#116). */
+export type ProviderBalance = {
+  ref: string; // ExternalAccount.ref
+  asOf?: string; // YYYY-MM-DD si el banco fecha el saldo; si falta, "hoy" de la corrida (solo si --to es hoy)
+  report: BankBalanceReport;
+};
 export interface BankProvider {
   readonly id: ProviderId;
   readonly label: string; // "Banco Falabella"
@@ -94,5 +102,7 @@ export interface BankProvider {
   notes?(): readonly ProviderNote[];
   /** Avisos no fatales de la corrida (p. ej. datos que el banco aún no publica); van al resumen y no cambian la salida. */
   warnings?(): readonly string[];
+  /** Saldos reales que el proveedor ya vio en esta corrida (sin navegar de más). Se leen después de fetchMovements. */
+  balances?(): readonly ProviderBalance[];
 }
 export type ProviderFactory = () => BankProvider;
