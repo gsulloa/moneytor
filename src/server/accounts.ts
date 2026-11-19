@@ -277,7 +277,8 @@ export async function adjustAccountBalance(
           with d as (
             select coalesce(sum(${TX_DELTA_SQL}), 0)::bigint as delta
             from transactions t
-            where t.user_id = ${userId}::uuid and t.account_id = ${id}::uuid),
+            where t.user_id = ${userId}::uuid and t.account_id = ${id}::uuid
+              and t.occurred_at <= ${input.asOf}::date),
           upd as (
             update accounts a
             set initial_balance_minor = ${String(input.realMinor)}::bigint - d.delta, updated_at = now()

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { latestFileBalance } from "./latest-balance.ts";
+import { acceptFileBalance, latestFileBalance } from "./latest-balance.ts";
 import type { BankFormatMovement } from "./types.ts";
 import { SAMPLE_ROWS, santanderSheet } from "./santander-es.fixture.ts";
 import { santanderEs } from "./santander-es.ts";
@@ -60,4 +60,11 @@ test("fixture sintético de Santander", () => {
   const p = santanderEs.parse(santanderSheet(SAMPLE_ROWS));
   assert.ok(p.ok);
   assert.deepEqual(latestFileBalance(p.movements), { asOf: "2026-11-08", balanceMinor: 255280 });
+});
+
+test("acceptFileBalance: rechaza fecha futura y acepta hoy o pasado", () => {
+  const b = { asOf: "2026-11-20", balanceMinor: 100 };
+  assert.deepEqual(acceptFileBalance(b, "2026-11-19"), { balance: null, rejected: true });
+  assert.deepEqual(acceptFileBalance(b, "2026-11-20"), { balance: b, rejected: false });
+  assert.deepEqual(acceptFileBalance(null, "2026-11-19"), { balance: null, rejected: false });
 });

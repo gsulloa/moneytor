@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { getBankFormat } from "@/lib/bank-formats";
-import { latestFileBalance } from "@/lib/bank-formats/latest-balance";
+import { acceptFileBalance, latestFileBalance } from "@/lib/bank-formats/latest-balance";
 import {
   bankExternalAccount,
   bankImportRange,
@@ -18,6 +18,7 @@ import {
   type PreviewBankImportResult,
 } from "@/lib/bank-import";
 import { importFileBaseName } from "@/lib/import";
+import { todayInTimeZone } from "@/lib/periods";
 import { importSource } from "@/lib/transaction-source";
 import { requireUser } from "@/server/auth";
 import { executeBankImport, loadBankImportData } from "@/server/bank-imports";
@@ -151,6 +152,8 @@ export async function confirmBankImportAction(input: unknown): Promise<ConfirmBa
     };
   }
 
+  // Saldo con fecha futura: no se guarda el snapshot y se avisa.
+  const fileBalance = acceptFileBalance(latestFileBalance(parsed.movements), todayInTimeZone());
   let result;
   try {
     result = await executeBankImport(userId, {
@@ -162,7 +165,7 @@ export async function confirmBankImportAction(input: unknown): Promise<ConfirmBa
       externalRef: external.ref,
       source: importSource(format.id),
       // Del archivo reparseado aquí, nunca del cliente (#116).
-      balanceSnapshot: latestFileBalance(parsed.movements),
+      balanceSnapshot: fileBalance.balance,
     });
   } catch (err) {
     console.error(err);
@@ -197,6 +200,9 @@ export async function confirmBankImportAction(input: unknown): Promise<ConfirmBa
     );
   }
   if (result.categoriesCreated > 0) parts.push("Se creó la categoría «Por categorizar».");
+  if (fileBalance.rejected) {
+    parts.push("Aviso: el saldo del archivo tiene fecha futura y no se guardó.");
+  }
   if (result.importId === null) {
     parts.push("No se creó una importación: no hay nada que deshacer.");
   }

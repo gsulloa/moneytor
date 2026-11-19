@@ -10,6 +10,7 @@ import type { SyncRule } from "./categorize.ts";
 import {
   balanceDiffFingerprints,
   planBalanceSnapshots,
+  readProviderBalances,
   renderBalanceSnapshots,
 } from "./balances.ts";
 import { persistAndCompareBalances } from "./balances-repo.ts";
@@ -289,7 +290,7 @@ export async function runSync(
       for (const movement of movements) items.push({ account: linked[i], movement });
     }
     const balancePlan = planBalanceSnapshots({
-      balances: provider.balances?.() ?? [],
+      balances: readProviderBalances(provider, (m) => log.warn(m)),
       linked,
       range,
       today: opts.today,

@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   balanceDiffFingerprints,
   planBalanceSnapshots,
+  readProviderBalances,
   renderBalanceSnapshots,
   type ComparedSnapshot,
 } from "./balances.ts";
@@ -147,4 +148,26 @@ test("huellas: solo diferencias, estables, ordenadas y únicas; sin fecha", () =
   assert.notDeepEqual(a, c);
   const d = balanceDiffFingerprints("falabella", [compared(), compared()]);
   assert.equal(d.length, 1);
+});
+
+test("readProviderBalances: un lector que lanza avisa y devuelve [] sin propagar", () => {
+  const warnings: string[] = [];
+  const boom = {
+    label: "Banco Falso",
+    balances: (): readonly ProviderBalance[] => {
+      throw new SyntaxError("token=secreto");
+    },
+  };
+  assert.deepEqual(readProviderBalances(boom, (m) => warnings.push(m)), []);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /Banco Falso/);
+  assert.doesNotMatch(warnings[0], /secreto/);
+});
+
+test("readProviderBalances: sin lector o con lector sano", () => {
+  const warnings: string[] = [];
+  assert.deepEqual(readProviderBalances({ label: "X" }, (m) => warnings.push(m)), []);
+  const ok = { label: "X", balances: () => [bal("cc:1", 5)] };
+  assert.equal(readProviderBalances(ok, (m) => warnings.push(m)).length, 1);
+  assert.deepEqual(warnings, []);
 });

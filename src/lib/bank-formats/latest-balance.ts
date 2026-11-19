@@ -32,3 +32,12 @@ export function latestFileBalance(movements: readonly BankFormatMovement[]): Fil
   const pick = order === "asc" ? sameDay[sameDay.length - 1] : sameDay[0];
   return { asOf: maxDate, balanceMinor: bal(pick) };
 }
+
+/** Rechaza el saldo de un archivo con fecha futura (`asOf > today`); `rejected` avisa al usuario. */
+export function acceptFileBalance(
+  balance: FileBalance | null,
+  today: string,
+): { balance: FileBalance | null; rejected: boolean } {
+  if (balance !== null && balance.asOf > today) return { balance: null, rejected: true };
+  return { balance, rejected: false };
+}

@@ -5,7 +5,7 @@ import { formatDayMonth, snapshotBalanceMinor } from "../../../src/lib/balance-r
 import { formatMoney, formatSignedMoney } from "../../../src/lib/money.ts";
 import { isValidIsoDate } from "../../../src/lib/transactions.ts";
 import type { LinkedAccount } from "./engine.ts";
-import type { DateRange, ProviderBalance, ProviderId } from "./provider.ts";
+import type { BankProvider, DateRange, ProviderBalance, ProviderId } from "./provider.ts";
 
 export type PlannedSnapshot = {
   accountId: string;
@@ -19,6 +19,24 @@ export type ComparedSnapshot = PlannedSnapshot & { appMinor: bigint; diffMinor: 
 
 const ZERO = BigInt(0);
 const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
+
+/**
+ * Lee los saldos del proveedor en modo best-effort: si el lector lanza, devuelve [] y avisa
+ * (sin el mensaje del error, que podría traer datos sensibles). Nunca altera la salida.
+ */
+export function readProviderBalances(
+  provider: Pick<BankProvider, "label" | "balances">,
+  warn: (message: string) => void,
+): readonly ProviderBalance[] {
+  if (!provider.balances) return [];
+  try {
+    return provider.balances();
+  } catch (err) {
+    const kind = err instanceof Error ? err.name : "error";
+    warn(`No se pudieron leer los saldos de ${provider.label} (${kind}): se sigue sin saldos del banco.`);
+    return [];
+  }
+}
 
 export function planBalanceSnapshots(input: {
   balances: readonly ProviderBalance[];
