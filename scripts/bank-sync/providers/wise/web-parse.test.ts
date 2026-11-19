@@ -193,10 +193,10 @@ const STD = (id: number, currency: string): WebBalance => ({ id, currency, type:
 test("cuentas y balances", () => {
   const balances = parseWebBalances(fx("balances.json"));
   assert.deepEqual(balances, [
-    { id: 1001, currency: "EUR", type: "STANDARD", name: null },
-    { id: 1002, currency: "EUR", type: "SAVINGS", name: "Bote" },
-    { id: 1003, currency: "CLP", type: "STANDARD", name: null },
-    { id: 1004, currency: "JPY", type: "STANDARD", name: null },
+    { id: 1001, currency: "EUR", type: "STANDARD", name: null, amountMinor: null },
+    { id: 1002, currency: "EUR", type: "SAVINGS", name: "Bote", amountMinor: null },
+    { id: 1003, currency: "CLP", type: "STANDARD", name: null, amountMinor: null },
+    { id: 1004, currency: "JPY", type: "STANDARD", name: null, amountMinor: null },
   ]);
   const accounts = webAccounts("12345678", balances!);
   assert.deepEqual(
@@ -214,6 +214,20 @@ test("cuentas y balances", () => {
   assert.throws(() => webAccounts("abc", []), BankSyncError);
   assert.equal(parseWebBalances({}), null);
   assert.equal(parseWebBalances({ balances: [STD(1, "EUR")] })?.length, 1);
+});
+
+test("parseWebBalances lee el saldo (amount) de cada balance", () => {
+  const bs7 = parseWebBalances(fx("balances-bs7.json"))!;
+  assert.equal(bs7.find((b) => b.type === "STANDARD")?.amountMinor, BigInt(100050));
+  assert.equal(bs7.find((b) => b.type === "SAVINGS")?.amountMinor, BigInt(30000));
+  const accounts = webAccounts("123456789", bs7);
+  assert.equal(accounts.find((a) => a.balanceType === "STANDARD")?.amountMinor, BigInt(100050));
+  assert.equal(accounts.find((a) => a.balanceType === "SAVINGS")?.amountMinor, BigInt(30000));
+  // moneda distinta entre balance y amount: no se confía
+  const mismatch = parseWebBalances([
+    { id: 1, currency: "EUR", type: "STANDARD", name: null, amount: { value: 5, currency: "USD" } },
+  ]);
+  assert.equal(mismatch?.[0].amountMinor, null);
 });
 
 test("jarSlug", () => {
