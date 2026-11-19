@@ -10,13 +10,17 @@ import {
   type AccountFormState,
   type AccountInput,
 } from "@/lib/accounts";
-import { CURRENCY_CODES, parseMoneyInput } from "@/lib/money";
+import { CURRENCY_CODES, isCurrencyCode, parseMoneyInput } from "@/lib/money";
+import { todayInTimeZone } from "@/lib/periods";
 import { requireUser } from "@/server/auth";
 import {
+  adjustAccountBalance,
   createAccount,
   deleteAccount,
+  getAccountQuery,
   setAccountArchived,
   updateAccount,
+  type AdjustBalanceResult,
   type AccountMutationResult,
 } from "@/server/accounts";
 
@@ -176,4 +180,59 @@ export async function deleteAccountAction(id: string): Promise<AccountActionResu
     "Cuenta eliminada.",
     "La cuenta tiene movimientos: archívala en vez de eliminarla.",
   );
+}
+
+const adjustSchema = z.discriminatedUnion("mode", [
+  z.strictObject({ accountId: idSchema, mode: z.literal("snapshot") }),
+  z.strictObject({
+    accountId: idSchema,
+    mode: z.literal("manual"),
+    amount: z.string().trim().min(1, { error: INVALID_MONEY }).max(30, { error: INVALID_MONEY }),
+  }),
+]);
+
+/** Ajusta el saldo inicial para que el saldo de la app coincida con el real (#116). */
+export async function adjustAccountBalanceAction(input: unknown): Promise<AccountActionResult> {
+  const userId = await requireUser();
+  const parsed = adjustSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, message: "Datos inválidos." };
+  const data = parsed.data;
+  let res: AdjustBalanceResult;
+  try {
+    if (data.mode === "manual") {
+      const [acc] = await getAccountQuery(userId, data.accountId);
+      if (!acc) return { ok: false, message: "No encontramos esa cuenta." };
+      if (!isCurrencyCode(acc.currency)) {
+        return { ok: false, message: "Esta cuenta tiene una moneda no soportada." };
+      }
+      const money = parseMoneyInput(data.amount, acc.currency, { allowNegative: true });
+      if (!money.ok) return { ok: false, message: money.error };
+      res = await adjustAccountBalance(userId, {
+        accountId: data.accountId,
+        mode: "manual",
+        realMinor: money.minor,
+        asOf: todayInTimeZone(),
+      });
+    } else {
+      res = await adjustAccountBalance(userId, { accountId: data.accountId, mode: "snapshot" });
+    }
+  } catch (err) {
+    console.error(err);
+    return { ok: false, message: GENERIC_ERROR };
+  }
+  if (!res.ok) {
+    return {
+      ok: false,
+      message:
+        res.reason === "not_found"
+          ? "No encontramos esa cuenta."
+          : "No se pudo ajustar: la cuenta está archivada o no tiene saldo del banco.",
+    };
+  }
+  revalidatePath("/cuentas");
+  revalidatePath("/dashboard");
+  return {
+    ok: true,
+    message: data.mode === "snapshot" ? "Saldo ajustado al del banco." : "Saldo ajustado.",
+  };
 }

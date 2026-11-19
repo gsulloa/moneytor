@@ -1,6 +1,7 @@
 // Helpers puros del dashboard. Solo `import type` (lo corre `node --test`).
 // Sin literales BigInt (target ES2017): usar BigInt(n).
 import type { AccountListItem, AccountTypeValue } from "./accounts";
+import type { AccountReconciliation } from "./balance-reconciliation";
 import type { CategoryOption } from "./transactions";
 
 export const DASHBOARD_TOP_CATEGORIES = 5;
@@ -16,6 +17,7 @@ export type BalanceAccount = {
   name: string;
   type: AccountTypeValue;
   balanceMinor: number;
+  reconciliation: AccountReconciliation | null;
 };
 export type CurrencyBalances = {
   currency: string;
@@ -77,7 +79,10 @@ export function groupBalancesByCurrency(accounts: AccountListItem[]): CurrencyBa
       group = { currency: a.currency, totalMinor: ZERO, accounts: [] };
       byCurrency.set(a.currency, group);
     }
-    group.accounts.push({ id: a.id, name: a.name, type: a.type, balanceMinor: a.balanceMinor });
+    group.accounts.push({ id: a.id, name: a.name, type: a.type,
+      balanceMinor: a.balanceMinor,
+      reconciliation: a.reconciliation ?? null,
+    });
     group.totalMinor += BigInt(a.balanceMinor);
   }
   return [...byCurrency.values()].sort((a, b) => cmp(a.currency, b.currency));

@@ -1,4 +1,5 @@
 // Constantes y tipos de cuentas seguros para el cliente (sin imports de db ni server).
+import type { AccountReconciliation } from "./balance-reconciliation";
 import type { CurrencyCode } from "./money";
 
 export const ACCOUNT_TYPES = ["bank", "credit_card", "cash", "wallet", "other"] as const;
@@ -21,7 +22,12 @@ export type AccountListItem = {
   balanceMinor: number;
   archived: boolean;
   hasTransactions: boolean;
+  reconciliation?: AccountReconciliation | null; // #116: saldo del banco vs app a la fecha del snapshot
 };
+
+export type AdjustBalanceInput =
+  | { accountId: string; mode: "snapshot" }
+  | { accountId: string; mode: "manual"; amount: string };
 
 export type AccountInput = {
   name: string;

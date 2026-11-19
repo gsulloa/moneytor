@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { getBankFormat } from "@/lib/bank-formats";
+import { latestFileBalance } from "@/lib/bank-formats/latest-balance";
 import {
   bankExternalAccount,
   bankImportRange,
@@ -160,6 +161,8 @@ export async function confirmBankImportAction(input: unknown): Promise<ConfirmBa
       provider: format.providerId,
       externalRef: external.ref,
       source: importSource(format.id),
+      // Del archivo reparseado aquí, nunca del cliente (#116).
+      balanceSnapshot: latestFileBalance(parsed.movements),
     });
   } catch (err) {
     console.error(err);
