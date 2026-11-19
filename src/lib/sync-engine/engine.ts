@@ -26,6 +26,34 @@ export const WISE_SOURCE = "bank-sync:wise";
 export const WISE_RECIPIENT_LEG_SUFFIX = ":target";
 export const WISE_RECIPIENT_REF_PREFIX = "wise:recipient:";
 
+export const REVIEW_CODES = [
+  "invalid_amount",
+  "out_of_range",
+  "missing_id",
+  "invalid_direction",
+  "invalid_status",
+  "duplicate_in_batch",
+  "provider_flag",
+  "link_ambiguous",
+  "link_contested",
+  "adopt_ambiguous",
+  "adopt_contested",
+  "transfer_ambiguous",
+  "counterpart_ambiguous",
+  "counterpart_manual",
+  "counterpart_contested",
+] as const;
+export type ReviewCode = (typeof REVIEW_CODES)[number];
+/** Códigos de validación: errores del proveedor o fuera de rango; no se persisten en la bandeja (#115). */
+export const VALIDATION_REVIEW_CODES: readonly ReviewCode[] = [
+  "invalid_amount",
+  "out_of_range",
+  "missing_id",
+  "invalid_direction",
+  "invalid_status",
+  "duplicate_in_batch",
+];
+
 export type LinkedAccount = {
   externalRef: string;
   accountId: string;
@@ -70,7 +98,7 @@ export type SyncAction =
       note: string | null;
       reason: string;
     }
-  | { kind: "review"; item: SyncItem; reason: string };
+  | { kind: "review"; item: SyncItem; reason: string; code: ReviewCode; candidateIds: string[] };
 export type SyncCounts = {
   create: number;
   link: number;
@@ -259,25 +287,26 @@ export function planSync(input: PlanInput): SyncPlan {
   for (const entry of entries) {
     const { item } = entry;
     const m = item.movement;
-    const review = (reason: string) => decided.set(entry, { kind: "review", item, reason });
+    const review = (code: ReviewCode, reason: string) =>
+      decided.set(entry, { kind: "review", item, reason, code, candidateIds: [] });
     if (item.amountMinor <= 0) {
-      review("Monto inválido");
+      review("invalid_amount", "Monto inválido");
       continue;
     }
     if (!isValidIsoDate(m.date) || m.date < range.from || m.date > range.to) {
-      review("Fecha fuera del rango pedido");
+      review("out_of_range", "Fecha fuera del rango pedido");
       continue;
     }
     if (!m.externalId) {
-      review("Movimiento sin identificador");
+      review("missing_id", "Movimiento sin identificador");
       continue;
     }
     if (m.direction !== "in" && m.direction !== "out") {
-      review("Dirección inválida");
+      review("invalid_direction", "Dirección inválida");
       continue;
     }
     if (m.status !== "posted" && m.status !== "pending") {
-      review("Estado inválido");
+      review("invalid_status", "Estado inválido");
       continue;
     }
     if (m.status === "pending" && !input.includePending) {
@@ -302,12 +331,12 @@ export function planSync(input: PlanInput): SyncPlan {
       continue;
     }
     if (seen.has(key)) {
-      review("Identificador repetido en el lote (revisa el proveedor)");
+      review("duplicate_in_batch", "Identificador repetido en el lote (revisa el proveedor)");
       continue;
     }
     seen.add(key);
     if (typeof m.reviewReason === "string" && m.reviewReason.trim() !== "") {
-      review(m.reviewReason.trim());
+      review("provider_flag", m.reviewReason.trim());
       continue;
     }
     pending.push(entry);
@@ -336,6 +365,8 @@ export function planSync(input: PlanInput): SyncPlan {
     } else if (cands.length > 1) {
       decided.set(entry, {
         kind: "review",
+        code: "link_ambiguous",
+        candidateIds: cands.map((c) => c.id),
         item: entry.item,
         reason: `Hay ${cands.length} movimientos sin enlazar que calzan (fechas ${cands
           .map((c) => formatIsoDmy(c.occurredAt))
@@ -362,6 +393,8 @@ export function planSync(input: PlanInput): SyncPlan {
       for (const c of claimants) {
         decided.set(c, {
           kind: "review",
+          code: "link_contested",
+          candidateIds: [tx.id],
           item: c.item,
           reason: `Varios movimientos del banco calzan con el mismo movimiento existente del ${formatIsoDmy(tx.occurredAt)}`,
         });
@@ -382,6 +415,8 @@ export function planSync(input: PlanInput): SyncPlan {
       } else if (cands.length > 1) {
         decided.set(entry, {
           kind: "review",
+          code: "adopt_ambiguous",
+          candidateIds: cands.map((c) => c.id),
           item: entry.item,
           reason: `Hay ${cands.length} movimientos ya guardados por otro proveedor que calzan (fechas ${cands
             .map((c) => formatIsoDmy(c.occurredAt))
@@ -412,6 +447,8 @@ export function planSync(input: PlanInput): SyncPlan {
         for (const c of claimants) {
           decided.set(c, {
             kind: "review",
+            code: "adopt_contested",
+            candidateIds: [tx.id],
             item: c.item,
             reason: `Varios movimientos del banco calzan con el mismo movimiento ya guardado del ${formatIsoDmy(tx.occurredAt)}`,
           });
@@ -523,6 +560,8 @@ export function planSync(input: PlanInput): SyncPlan {
     for (const entry of ambiguous) {
       decided.set(entry, {
         kind: "review",
+        code: "transfer_ambiguous",
+        candidateIds: [],
         item: entry.item,
         reason: `Varias posibles contrapartes de transferencia: ${partnersOf
           .get(entry)!
@@ -597,6 +636,8 @@ export function planSync(input: PlanInput): SyncPlan {
       } else if (cands.length > 1) {
         decided.set(entry, {
           kind: "review",
+          code: "counterpart_ambiguous",
+          candidateIds: cands.map((c) => c.id),
           item,
           reason: `Varias posibles contrapartes ya guardadas: ${cands
             .map((c) => `${typeLabel(c.type)} del ${formatIsoDmy(c.occurredAt)} en «${c.accountName}»`)
@@ -607,6 +648,8 @@ export function planSync(input: PlanInput): SyncPlan {
         convTaken.add(c.id);
         decided.set(entry, {
           kind: "review",
+          code: "counterpart_manual",
+          candidateIds: [c.id],
           item,
           reason: `La otra pata parece ser el ${typeLabel(c.type)} del ${formatIsoDmy(c.occurredAt)} en «${c.accountName}», que no creó bank-sync (manual o Excel); en la app usa «Convertir en transferencia» sobre ese movimiento (no se modificó).`,
         });
@@ -637,6 +680,8 @@ export function planSync(input: PlanInput): SyncPlan {
         for (const entry of claimants) {
           decided.set(entry, {
             kind: "review",
+            code: "counterpart_contested",
+            candidateIds: [tx.id],
             item: entry.item,
             reason: `Varios movimientos del banco calzan con el mismo ${typeLabel(tx.type)} del ${formatIsoDmy(tx.occurredAt)} en «${tx.accountName}»; revísalo en la app (no se modificó).`,
           });
