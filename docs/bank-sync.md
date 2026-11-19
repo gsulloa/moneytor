@@ -219,7 +219,7 @@ Si la otra pata ya existe como gasto o ingreso suelto **creado por bank-sync** (
 - La pata nueva toma la fecha y la nota de la existente (las dos patas de una transferencia comparten ambas), su propio monto y `external_id`, y cuelga de la importación de la corrida actual.
 - Entre monedas, solo si no hay candidato con monto exacto: glosa de transferencia en la nota existente y tasa dentro de la banda `fx`.
 - Varias contrapartes posibles, o varios movimientos del banco que reclaman la misma, van a `review`.
-- Una pata manual, de Excel o enlazada sigue en `review`: se resuelve en la app con **«Convertir en transferencia»** (emparejar con ese movimiento o crear la otra pata). Si creas la otra pata y luego llega el movimiento del banco, el motor la enlaza (`link:existing`: misma cuenta, monto exacto, ±3 días y pata `in`/`out` compatible) y en la corrida siguiente da `skip:existing`. Por eso conviene poner la fecha real de esa cuenta. A más de 3 días no enlaza y la carga se crea como movimiento nuevo.
+- Una pata manual, de Excel o enlazada sigue en `review`: se resuelve en la app con **«Convertir en transferencia»** o desde la bandeja «Por revisar» (emparejar con ese movimiento o crear la otra pata). Si creas la otra pata y luego llega el movimiento del banco, el motor la enlaza (`link:existing`: misma cuenta, monto exacto, ±3 días y pata `in`/`out` compatible) y en la corrida siguiente da `skip:existing`. Por eso conviene poner la fecha real de esa cuenta. A más de 3 días no enlaza y la carga se crea como movimiento nuevo.
 
 Ejemplo con las fixtures de prueba:
 
@@ -227,6 +227,17 @@ Ejemplo con las fixtures de prueba:
 pnpm bank-sync fake --email tu@email.com --file fixtures/fake-d9-run1.json --from 2026-10-01 --to 2026-11-05 --commit  # cuenta A: gasto suelto
 pnpm bank-sync fake --email tu@email.com --file fixtures/fake-d9-run2.json --from 2026-10-01 --to 2026-11-05          # cuenta B: convert:transfer
 ```
+
+## Bandeja «Por revisar» (app)
+
+Con `--commit` (también en las corridas programadas), los movimientos que el motor deja en `review` se guardan en la tabla `sync_reviews` y se resuelven en `/movimientos/por-revisar` (#115). Con dry-run no se escribe nada.
+
+- **Qué se guarda:** los `review` que el usuario puede resolver (`link_*`, `adopt_*`, `transfer_ambiguous`, `counterpart_*`, `provider_flag`). Los de validación (monto inválido, fuera del rango, sin identificador, dirección o estado inválidos, repetido en el lote) son errores del proveedor y quedan solo en la salida.
+- **Upsert idempotente** por `(cuenta, external_id)`: cada corrida refresca el motivo y los candidatos y conserva «en revisión desde».
+- **Descartados no vuelven; resueltos se reabren:** una revisión descartada sigue descartada. Si una resuelta (creada o convertida desde la app) vuelve a quedar en `review`, se reabre para que el problema no quede silencioso.
+- **Autoresolución:** si el movimiento se escribe (`create`, `transfer`, `convert:transfer`) la revisión queda `created`; si se enlaza o ya existe (`link:existing`, `skip:existing`), queda `linked`.
+- **Por qué la pata se crea sin `external_id`:** al resolver desde la app, la pata del banco se crea con la fecha y el monto exactos del banco y sin `external_id`. La corrida siguiente la enlaza con el paso 4 (misma cuenta, monto exacto, ±3 días, pata compatible) y luego da `skip:existing`. Si el movimiento ya no entra en el rango de la corrida (más de 30 días), simplemente no vuelve a aparecer.
+- Un fallo al guardar deja `AVISO:` en la salida y en `summary.warnings`, y no cambia el código de salida; la corrida siguiente lo reintenta.
 
 ## Deshacer
 
@@ -338,7 +349,7 @@ polling en Vercel o Neon: todo corre en tu Mac. Wise y Santander España no se a
 | Mi Pass | Al empezar a esperar la aprobación llega una notificación con sonido, antes de que corran los 180 s. |
 | Modo del navegador | Por banco, guardado en `schedule.json` (`modes`): `bancochile: headful` y `falabella: headful` por defecto; `schedule.json` guarda solo los cambios respecto del default (`modesVersion: 2`). Un `schedule.json` de una instalación anterior se migra solo: lo que tenía el default de entonces (`bancochile: headless`) pasa al nuevo default sin reinstalar; para seguir sin ventana, `install --headless bancochile`. Se cambia con `install --headful <lista>` / `--headless <lista>` (ids separados por coma); `install --dry-run` y `status` muestran el modo efectivo. |
 | Pausa | `auth` y `blocked` pausan ese banco: las corridas siguientes lo saltan sin reintentar (no se bloquea la clave). `second_factor`, `captcha`, `maintenance`, `antibot`, `network` y `partial` no pausan. |
-| Ítems en revisión | Se notifican solo los que no se habían visto (huella `sha256(proveedor\|cuenta\|id)` truncada; no se guardan glosas). |
+| Ítems en revisión | Se guardan en la base (`sync_reviews`) con `--commit` y se resuelven en la app (`/movimientos/por-revisar`). La notificación sigue disparándose solo con huellas no vistas (`sha256(proveedor\|cuenta\|id)` truncada; no se guardan glosas). |
 | Timeout | 15 min por banco; al vencer se corta el proceso y se notifica. |
 | Desinstalar | Quita el agente, `schedule.json`, `state.json` y el lock. Conserva logs, sesiones y, salvo `--forget-credentials`, el Llavero. |
 
@@ -388,7 +399,7 @@ Título: `moneytor · <banco>`.
 | Mi Pass (segundo factor) | Aprueba el ingreso en Mi Pass en tu celular (tienes 3 min). | sí |
 | Paso manual | El banco pide un paso manual (tienes N min). | sí |
 | Se escribió algo | Sincronizado: N nuevos · N transferencias · … Deshacer en Movimientos → Importar. | no |
-| Ítems nuevos en revisión | N movimientos nuevos en revisión. Detalle en `.bank-sync/logs/…`. | no |
+| Ítems nuevos en revisión | N movimientos por revisar en la app (M nuevos). Ábrelos en /movimientos/por-revisar. Si no se pudo guardar en la base, queda «N movimientos nuevos en revisión. Detalle en `.bank-sync/logs/…`». | no |
 | Clave rechazada (`auth`) | Agenda pausada para este banco. | sí |
 | Clave bloqueada (`blocked`) | Agenda pausada: desbloquéala y corre a mano. | sí |
 | Segundo factor sin completar | Se reintenta en la próxima corrida. | no |
