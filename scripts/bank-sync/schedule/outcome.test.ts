@@ -217,3 +217,41 @@ test("partial sin evento de resultado igual notifica", () => {
   assert.equal(d.notifications.length, 1);
   assert.equal(d.pause, null);
 });
+
+test("diferencias de saldo nuevas notifican sin sonido y guardan las huellas", () => {
+  const d = decideOutcome(outcome({ result: result({ balanceDiffs: ["a", "b"] }) }), [], {
+    ...ctx,
+    prevSeenBalanceDiffs: ["a"],
+  });
+  assert.equal(d.notifications.length, 1);
+  assert.equal(
+    d.notifications[0].message,
+    "Saldo distinto al del banco en 1 cuenta. Revisa Cuentas en moneytor.",
+  );
+  assert.equal(d.notifications[0].sound, false);
+  assert.deepEqual(d.seenBalanceDiffs, ["a", "b"]);
+});
+
+test("diferencias de saldo ya vistas no notifican; sin resultado no se tocan", () => {
+  const seen = decideOutcome(outcome({ result: result({ balanceDiffs: ["a"] }) }), [], {
+    ...ctx,
+    prevSeenBalanceDiffs: ["a"],
+  });
+  assert.deepEqual(seen.notifications, []);
+  assert.equal(decideOutcome(outcome(), [], ctx).seenBalanceDiffs, null);
+});
+
+test("sincronización parcial con diferencias nuevas incluye el aviso de saldo", () => {
+  const d = decideOutcome(
+    outcome({
+      exitCode: 24,
+      result: result({ missingLinked: ["X"], balanceDiffs: ["a", "b"] }),
+    }),
+    [],
+    ctx,
+  );
+  assert.equal(d.code, "partial");
+  assert.ok(
+    d.notifications.some((n) => n.message.startsWith("Saldo distinto al del banco en 2 cuentas.")),
+  );
+});

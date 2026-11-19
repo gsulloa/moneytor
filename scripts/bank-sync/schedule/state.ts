@@ -20,6 +20,8 @@ export type ProviderState = {
   paused: PauseInfo | null;
   lastRun: ProviderRun | null;
   seenReviews: string[];
+  /** Huellas de diferencias de saldo ya notificadas (#116). */
+  seenBalanceDiffs?: string[];
 };
 export type ScheduleState = {
   version: 1;
@@ -44,6 +46,7 @@ const providerStateSchema = z.object({
   paused: z.object({ since: z.string(), code: z.enum(["auth", "blocked"]) }).nullable(),
   lastRun: providerRunSchema.nullable(),
   seenReviews: z.array(z.string()),
+  seenBalanceDiffs: z.array(z.string()).default([]),
 });
 const stateSchema = z.object({
   version: z.literal(1),
@@ -66,7 +69,7 @@ export function emptyState(): ScheduleState {
 }
 
 export function providerState(s: ScheduleState, p: SchedulableProviderId): ProviderState {
-  return s.providers[p] ?? { paused: null, lastRun: null, seenReviews: [] };
+  return s.providers[p] ?? { paused: null, lastRun: null, seenReviews: [], seenBalanceDiffs: [] };
 }
 
 export function readState(path: string): ScheduleState {
