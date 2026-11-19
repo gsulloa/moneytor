@@ -1,6 +1,7 @@
 // Lógica pura del proveedor Banco Falabella: sin Playwright ni red. Normaliza lo que lee `site.ts`
 // del DOM renderizado (el sitio cifra sus APIs, así que no hay JSON que interceptar).
 import { createHash } from "node:crypto";
+import type { BankBalanceReport } from "../../../../src/lib/balance-reconciliation.ts";
 import { addDays } from "../../../../src/lib/periods.ts";
 import { isValidIsoDate } from "../../../../src/lib/transactions.ts";
 import { BankSyncError } from "../../core/errors.ts";
@@ -143,6 +144,99 @@ export function parseProductLinks(texts: string[]): ProductLink[] {
     out.push(p);
   }
   return out;
+}
+
+export type HomeBalance = { ref: string; report: BankBalanceReport };
+
+const AMOUNT_ONLY = /^-?\$\s*-?[\d.]+$/;
+const AMOUNT_AND_LABEL = /^(-?\$\s*-?[\d.]+)\s+(.+)$/;
+
+function normalizeLabel(s: string): string {
+  return cellText(s)
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+}
+
+function signedAmount(text: string): bigint | null {
+  try {
+    const a = parseClpAmount(text);
+    if (!a) return null;
+    return a.negative ? -a.minor : a.minor;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Saldos que muestra el home (#116): «Saldo contable» de la cuenta y «Cupo utilizado» de la CMR.
+ * Recorre el texto visible llevando el producto actual; cualquier otra etiqueta se ignora.
+ * Si un producto muestra dos valores distintos, se descarta con un aviso.
+ */
+export function parseHomeBalances(
+  text: string,
+  links: readonly ProductLink[],
+): { balances: HomeBalance[]; warnings: string[] } {
+  const byRef = new Map(links.map((l) => [l.account.ref, l.account]));
+  const found = new Map<string, bigint>();
+  const conflicted = new Set<string>();
+  const warnings: string[] = [];
+  let current: ExternalAccount | null = null;
+  let lastAmount: bigint | null = null;
+
+  const apply = (label: string, amount: bigint | null) => {
+    if (!current || amount === null) return;
+    const l = normalizeLabel(label);
+    const wants =
+      (l === "saldo contable" && current.kind === "checking") ||
+      (l === "cupo utilizado" && current.kind === "credit_card");
+    if (!wants || conflicted.has(current.ref)) return;
+    const prev = found.get(current.ref);
+    if (prev !== undefined && prev !== amount) {
+      found.delete(current.ref);
+      conflicted.add(current.ref);
+      warnings.push(
+        `Banco Falabella: el home muestra dos saldos distintos para ${current.name}; no se guarda el saldo.`,
+      );
+      return;
+    }
+    found.set(current.ref, amount);
+  };
+
+  const tokens = text
+    .split(/\n|·/)
+    .map(cellText)
+    .filter(Boolean);
+  for (const token of tokens) {
+    const product = productFromText(token);
+    if (product && byRef.has(product.account.ref)) {
+      current = byRef.get(product.account.ref) ?? null;
+      lastAmount = null;
+      continue;
+    }
+    const both = AMOUNT_AND_LABEL.exec(token);
+    if (both) {
+      apply(both[2], signedAmount(both[1]));
+      lastAmount = null;
+    } else if (AMOUNT_ONLY.test(token)) {
+      lastAmount = signedAmount(token);
+    } else if (lastAmount !== null) {
+      apply(token, lastAmount);
+      lastAmount = null;
+    }
+  }
+
+  const balances: HomeBalance[] = [];
+  for (const [ref, amount] of found) {
+    const acc = byRef.get(ref);
+    if (!acc) continue;
+    balances.push(
+      acc.kind === "credit_card"
+        ? { ref, report: { kind: "card", usedMinor: amount } }
+        : { ref, report: { kind: "balance", balanceMinor: amount } },
+    );
+  }
+  return { balances, warnings };
 }
 
 export function monthsInRange(range: DateRange): string[] {

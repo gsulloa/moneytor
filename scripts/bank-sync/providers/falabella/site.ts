@@ -38,6 +38,8 @@ export interface FalabellaSite {
   login(input: { rut: string; password: string }): Promise<void>;
   /** En el home; expande "Mostrar otros productos" si existe. */
   productLinkTexts(): Promise<string[]>;
+  /** Texto visible del home (solo lectura, sin navegar). */
+  homeText?(): Promise<string>;
   openCc(ref: string): Promise<SelectOption[]>;
   ccRows(option: SelectOption): Promise<CcRowRaw[]>;
   openCmr(ref: string): Promise<CmrTableRaw[]>;
@@ -559,6 +561,11 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
 
   return {
     login,
+
+    async homeText() {
+      const page = await getPage();
+      return bodyText(page);
+    },
 
     async productLinkTexts() {
       const page = await getPage();
