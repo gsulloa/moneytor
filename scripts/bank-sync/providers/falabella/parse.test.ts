@@ -445,7 +445,7 @@ test("classifyHomePage", () => {
 const HOME_CC = "Cuenta Corriente 0 000 123456 7";
 const HOME_CMR = "CMR Mastercard •••• 4321";
 const homeLinks = parseProductLinks([HOME_CC, HOME_CMR]);
-const CC_REF = "falabella:cc:3456";
+const CC_REF = "falabella:cc:4567";
 const CMR_REF = "falabella:cmr:4321";
 const homeSummary = (text: string) => {
   const r = parseHomeBalances(text, homeLinks);
