@@ -383,7 +383,7 @@ export function deleteTransactionQuery(userId: string, id: string) {
 }
 
 // Solo se llama cuando la escritura devolvió 0 filas, para dar un mensaje específico.
-async function diagnose(
+export async function diagnoseTransaction(
   userId: string,
   input: TransactionInput,
   txId?: string,
@@ -462,7 +462,7 @@ export async function createTransaction(
 ): Promise<TransactionMutationResult> {
   const res = await getDb().execute(insertTransactionSql(userId, input));
   if ((res.rows as { id: string }[]).length === 1) return { ok: true };
-  return { ok: false, reason: await diagnose(userId, input) };
+  return { ok: false, reason: await diagnoseTransaction(userId, input) };
 }
 
 export async function updateTransaction(
@@ -472,7 +472,7 @@ export async function updateTransaction(
 ): Promise<TransactionMutationResult> {
   const res = await getDb().execute(updateTransactionSql(userId, id, input));
   if ((res.rows as { id: string }[]).length === 1) return { ok: true };
-  return { ok: false, reason: await diagnose(userId, input, id) };
+  return { ok: false, reason: await diagnoseTransaction(userId, input, id) };
 }
 
 export async function deleteTransaction(

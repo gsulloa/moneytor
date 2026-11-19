@@ -25,6 +25,8 @@ export type RunSummary = {
   missingLinked: string[];
   /** Avisos no fatales del proveedor (no cambian el código de salida). */
   warnings: string[];
+  /** #115: revisiones abiertas del usuario tras persistir (null/ausente: dry-run o falló). */
+  openReviews?: number | null;
 };
 export type BankSyncEvent =
   | { v: 1; type: "waiting_human"; provider: ProviderId; kind: HumanWaitKind; timeoutSec: number }
@@ -89,6 +91,7 @@ const eventSchema = z.discriminatedUnion("type", [
       unlinkedAccounts: count,
       missingLinked: z.array(z.string()).default([]),
       warnings: z.array(z.string()).default([]),
+      openReviews: z.number().int().nonnegative().nullable().optional(),
     }),
   }),
   z.object({

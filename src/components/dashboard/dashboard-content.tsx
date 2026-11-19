@@ -30,6 +30,7 @@ import { DashboardHero } from "./dashboard-hero";
 import { DashboardOnboarding } from "./dashboard-onboarding";
 import { ExpenseCategoryList } from "./expense-category-list";
 import { PendingCategorizationBanner } from "./pending-categorization-banner";
+import { ReviewsPendingBanner } from "./reviews-pending-banner";
 import { RecentTransactionsCard } from "./recent-transactions-card";
 
 export async function DashboardContent({
@@ -77,6 +78,7 @@ export async function DashboardContent({
           today={today}
         />
       ) : null}
+      {data.reviewCount > 0 ? <ReviewsPendingBanner count={data.reviewCount} /> : null}
       {data.pendingCount > 0 ? <PendingCategorizationBanner count={data.pendingCount} /> : null}
       <DashboardHero
         nav={{

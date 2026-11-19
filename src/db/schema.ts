@@ -9,6 +9,7 @@ import {
   date,
   index,
   integer,
+  jsonb,
   pgEnum,
   pgTable,
   text,
@@ -348,6 +349,69 @@ export const receiptItems = pgTable(
   ],
 );
 
+// #115: movimientos que bank-sync dejó en `review`, para resolverlos en /movimientos/por-revisar.
+export const syncReviews = pgTable(
+  "sync_reviews",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: userId(),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => accounts.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(),
+    externalId: text("external_id").notNull(),
+    occurredAt: date("occurred_at", { mode: "string" }).notNull(),
+    amountMinor: bigint("amount_minor", { mode: "number" }).notNull(),
+    currency: char("currency", { length: 3 }).notNull(),
+    description: text("description").notNull(),
+    entryType: text("entry_type").notNull(), // 'income' | 'expense'
+    direction: text("direction").notNull(), // 'in' | 'out'
+    reasonCode: text("reason_code").notNull(),
+    reasonText: text("reason_text").notNull(),
+    candidateIds: jsonb("candidate_ids")
+      .$type<string[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    resolution: text("resolution"), // 'created' | 'linked' | 'converted' | 'dismissed'
+    resolutionNote: text("resolution_note"),
+    ...timestamps,
+  },
+  (t) => [
+    check("sync_reviews_amount_minor_positive", sql`${t.amountMinor} > 0`),
+    check("sync_reviews_currency_iso4217", sql`${t.currency} ~ '^[A-Z]{3}$'`),
+    check(
+      "sync_reviews_entry_direction_check",
+      sql`(${t.entryType} = 'expense' and ${t.direction} = 'out') or (${t.entryType} = 'income' and ${t.direction} = 'in')`,
+    ),
+    check("sync_reviews_reason_code_format", sql`${t.reasonCode} ~ '^[a-z_]{1,40}$'`),
+    check(
+      "sync_reviews_text_length",
+      sql`char_length(${t.description}) <= 500 and char_length(${t.reasonText}) <= 500`,
+    ),
+    check(
+      "sync_reviews_candidates_check",
+      sql`case when jsonb_typeof(${t.candidateIds}) = 'array' then jsonb_array_length(${t.candidateIds}) <= 10 else false end`,
+    ),
+    check(
+      "sync_reviews_resolution_check",
+      sql`(${t.resolvedAt} is null and ${t.resolution} is null) or (${t.resolvedAt} is not null and ${t.resolution} in ('created', 'linked', 'converted', 'dismissed'))`,
+    ),
+    check(
+      "sync_reviews_resolution_note_length",
+      sql`${t.resolutionNote} is null or char_length(${t.resolutionNote}) <= 200`,
+    ),
+    // Idempotencia del upsert de bank-sync.
+    uniqueIndex("sync_reviews_user_account_external_id_uq").on(t.userId, t.accountId, t.externalId),
+    // Abiertas por usuario: conteo del dashboard y listado de la bandeja.
+    index("sync_reviews_user_open_idx")
+      .on(t.userId, t.occurredAt)
+      .where(sql`${t.resolvedAt} is null`),
+  ],
+);
+
 export type Account = typeof accounts.$inferSelect;
 export type NewAccount = typeof accounts.$inferInsert;
 export type Category = typeof categories.$inferSelect;
@@ -356,6 +420,7 @@ export type Transaction = typeof transactions.$inferSelect;
 export type NewTransaction = typeof transactions.$inferInsert;
 export type ReversalDismissal = typeof reversalDismissals.$inferSelect;
 export type AccountLink = typeof accountLinks.$inferSelect;
+export type SyncReview = typeof syncReviews.$inferSelect;
 export type ImportRecord = typeof imports.$inferSelect;
 export type Budget = typeof budgets.$inferSelect;
 export type NewBudget = typeof budgets.$inferInsert;

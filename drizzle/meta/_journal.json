@@ -85,6 +85,13 @@
       "when": 1794827909557,
       "tag": "0011_app_conversion",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1795110701047,
+      "tag": "0012_sync_reviews",
+      "breakpoints": true
     }
   ]
 }

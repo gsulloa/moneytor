@@ -2,6 +2,7 @@
 import { codeForExitCode } from "../core/errors.ts";
 import type { BankSyncErrorCode } from "../core/errors.ts";
 import type { HumanWaitKind, RunSummary } from "../core/events.ts";
+import { REVIEWS_PATH } from "../../../src/lib/sync-reviews.ts";
 import { SCHEDULE_LABELS } from "./constants.ts";
 import type { SchedulableProviderId } from "./constants.ts";
 import type { Notification } from "./notify.ts";
@@ -34,6 +35,28 @@ const note = (p: SchedulableProviderId, message: string, sound: boolean): Notifi
 
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
+}
+
+/** #115: con revisiones guardadas en la app, apunta a la bandeja; si no, al log (ruta relativa: no hay URL base). */
+export function reviewNotification(
+  p: SchedulableProviderId,
+  fresh: number,
+  openReviews: number | null | undefined,
+  logRef: string,
+): Notification | null {
+  if (fresh <= 0) return null;
+  if (typeof openReviews === "number" && openReviews > 0) {
+    return note(
+      p,
+      `${plural(openReviews, "movimiento", "movimientos")} por revisar en la app (${plural(fresh, "nuevo", "nuevos")}). Ábrelos en ${REVIEWS_PATH}.`,
+      false,
+    );
+  }
+  return note(
+    p,
+    `${plural(fresh, "movimiento nuevo", "movimientos nuevos")} en revisión. Detalle en ${logRef}.`,
+    false,
+  );
 }
 
 export function waitingNotification(
@@ -106,15 +129,8 @@ export function decideOutcome(
       if (o.result) {
         const seen = new Set(prevSeen);
         const fresh = o.result.reviewFingerprints.filter((f) => !seen.has(f)).length;
-        if (fresh > 0) {
-          notifications.push(
-            note(
-              p,
-              `${plural(fresh, "movimiento nuevo", "movimientos nuevos")} en revisión. Detalle en ${logRef}.`,
-              false,
-            ),
-          );
-        }
+        const reviewNote = reviewNotification(p, fresh, o.result.openReviews, logRef);
+        if (reviewNote) notifications.push(reviewNote);
       }
       return { ...base, notifications, summary };
     }
@@ -177,11 +193,8 @@ export function decideOutcome(
           true,
         ),
       ];
-      if (fresh > 0) {
-        notifications.push(
-          note(p, `${plural(fresh, "movimiento nuevo", "movimientos nuevos")} en revisión. Detalle en ${logRef}.`, false),
-        );
-      }
+      const reviewNote = reviewNotification(p, fresh, o.result?.openReviews, logRef);
+      if (reviewNote) notifications.push(reviewNote);
       return { ...base, notifications, summary: "Parcial: cuenta enlazada no encontrada" };
     }
     case "second_factor":
