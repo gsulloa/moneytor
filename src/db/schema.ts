@@ -243,6 +243,33 @@ export const accountLinks = pgTable(
   ],
 );
 
+// Saldo real que informó el banco (o el usuario) para una cuenta en una fecha. Uno por (cuenta, día, fuente).
+export const accountBalanceSnapshots = pgTable(
+  "account_balance_snapshots",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: userId(),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => accounts.id, { onDelete: "cascade" }),
+    asOf: date("as_of", { mode: "string" }).notNull(),
+    balanceMinor: bigint("balance_minor", { mode: "number" }).notNull(), // signo moneytor: deuda de tarjeta negativa
+    source: text("source").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("account_balance_snapshots_account_as_of_source_uq").on(
+      t.accountId,
+      t.asOf,
+      t.source,
+    ),
+    check(
+      "account_balance_snapshots_source_check",
+      sql`${t.source} ~ '^(manual|bank-sync:[a-z0-9-]+|import:[a-z0-9-]+)$'`,
+    ),
+  ],
+);
+
 export const budgets = pgTable(
   "budgets",
   {
@@ -421,6 +448,7 @@ export type NewTransaction = typeof transactions.$inferInsert;
 export type ReversalDismissal = typeof reversalDismissals.$inferSelect;
 export type AccountLink = typeof accountLinks.$inferSelect;
 export type SyncReview = typeof syncReviews.$inferSelect;
+export type AccountBalanceSnapshot = typeof accountBalanceSnapshots.$inferSelect;
 export type ImportRecord = typeof imports.$inferSelect;
 export type Budget = typeof budgets.$inferSelect;
 export type NewBudget = typeof budgets.$inferInsert;
