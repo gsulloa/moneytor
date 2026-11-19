@@ -16,6 +16,7 @@ import {
   normalizeRut,
   parseClpAmount,
   parseDmy,
+  parseHomeBalances,
   parseInstallments,
   parseProductLinks,
   parseSortvalueDate,
@@ -439,4 +440,64 @@ test("classifyHomePage", () => {
     ],
   ];
   for (const [name, input, expected] of cases) assert.equal(classifyHomePage(input), expected, name);
+});
+
+const HOME_CC = "Cuenta Corriente 0 000 123456 7";
+const HOME_CMR = "CMR Mastercard •••• 4321";
+const homeLinks = parseProductLinks([HOME_CC, HOME_CMR]);
+const CC_REF = "falabella:cc:4567";
+const CMR_REF = "falabella:cmr:4321";
+const homeSummary = (text: string) => {
+  const r = parseHomeBalances(text, homeLinks);
+  return { ...r, byRef: new Map(r.balances.map((b) => [b.ref, b.report])) };
+};
+
+test("parseHomeBalances: monto y etiqueta en la misma línea", () => {
+  const r = homeSummary(
+    [
+      HOME_CC,
+      "$1.234.567 Saldo contable",
+      "$1.200.000 Saldo disponible",
+      HOME_CMR,
+      "$500.000 Cupo de compras",
+      "$123.456 Cupo utilizado",
+    ].join("\n"),
+  );
+  assert.deepEqual(r.byRef.get(CC_REF), { kind: "balance", balanceMinor: BigInt(1234567) });
+  assert.deepEqual(r.byRef.get(CMR_REF), { kind: "card", usedMinor: BigInt(123456) });
+  assert.equal(r.balances.length, 2);
+  assert.deepEqual(r.warnings, []);
+});
+
+test("parseHomeBalances: monto y etiqueta en líneas separadas", () => {
+  const r = homeSummary([HOME_CC, "$1.234.567", "Saldo contable", HOME_CMR, "$123.456", "Cupo utilizado"].join("\n"));
+  assert.deepEqual(r.byRef.get(CC_REF), { kind: "balance", balanceMinor: BigInt(1234567) });
+  assert.deepEqual(r.byRef.get(CMR_REF), { kind: "card", usedMinor: BigInt(123456) });
+});
+
+test("parseHomeBalances: separador · y etiquetas con tildes o mayúsculas", () => {
+  const r = homeSummary(`${HOME_CC} · $-5.000 SALDO CONTABLE · ${HOME_CMR} · $10 Cupo Utilizado`);
+  assert.deepEqual(r.byRef.get(CC_REF), { kind: "balance", balanceMinor: BigInt(-5000) });
+  assert.deepEqual(r.byRef.get(CMR_REF), { kind: "card", usedMinor: BigInt(10) });
+});
+
+test("parseHomeBalances: navegación duplicada sin montos no afecta", () => {
+  const r = homeSummary(
+    [HOME_CC, HOME_CMR, "Mi Cuenta", HOME_CC, "$1.000 Saldo contable"].join("\n"),
+  );
+  assert.equal(r.balances.length, 1);
+  assert.deepEqual(r.byRef.get(CC_REF), { kind: "balance", balanceMinor: BigInt(1000) });
+});
+
+test("parseHomeBalances: dos valores distintos se descartan con un aviso; el mismo valor repetido se acepta", () => {
+  const dup = homeSummary([HOME_CC, "$1.000 Saldo contable", HOME_CC, "$2.000 Saldo contable"].join("\n"));
+  assert.equal(dup.balances.length, 0);
+  assert.equal(dup.warnings.length, 1);
+  const same = homeSummary([HOME_CC, "$1.000 Saldo contable", HOME_CC, "$1.000 Saldo contable"].join("\n"));
+  assert.equal(same.balances.length, 1);
+  assert.deepEqual(same.warnings, []);
+});
+
+test("parseHomeBalances: texto sin etiquetas no da saldos", () => {
+  assert.deepEqual(homeSummary([HOME_CC, HOME_CMR, "Hola"].join("\n")).balances, []);
 });

@@ -22,6 +22,8 @@ export type Decision = {
   pause: PauseInfo | null;
   /** null = no tocar (falló antes del plan) */
   seenReviews: string[] | null;
+  /** null = no tocar (sin resultado) */
+  seenBalanceDiffs: string[] | null;
   code: string;
   summary: string;
 };
@@ -32,6 +34,23 @@ const note = (p: SchedulableProviderId, message: string, sound: boolean): Notifi
   message,
   sound,
 });
+
+/** Diferencias de saldo nuevas (huellas no vistas); sin sonido (#116). */
+function balanceNotification(
+  p: SchedulableProviderId,
+  result: RunSummary | null,
+  prev: ReadonlySet<string>,
+): Notification[] {
+  const fresh = (result?.balanceDiffs ?? []).filter((f) => !prev.has(f)).length;
+  if (fresh === 0) return [];
+  return [
+    note(
+      p,
+      `Saldo distinto al del banco en ${plural(fresh, "cuenta", "cuentas")}. Revisa Cuentas en moneytor.`,
+      false,
+    ),
+  ];
+}
 
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
@@ -96,7 +115,7 @@ export function preflightNotification(
 export function decideOutcome(
   o: ChildOutcome,
   prevSeen: readonly string[],
-  ctx: { now: Date; logName: string },
+  ctx: { now: Date; logName: string; prevSeenBalanceDiffs?: readonly string[] },
 ): Decision {
   const p = o.provider;
   const code: string = o.timedOut
@@ -105,9 +124,11 @@ export function decideOutcome(
       ? "interrupted"
       : (o.errorCode ?? codeForExitCode(o.exitCode));
   const seenReviews = o.result ? o.result.reviewFingerprints : null;
+  const seenBalanceDiffs = o.result ? (o.result.balanceDiffs ?? []) : null;
+  const prevBalance = new Set(ctx.prevSeenBalanceDiffs ?? []);
   const logRef = `.bank-sync/logs/${ctx.logName}`;
   const since = ctx.now.toISOString();
-  const base = { notifications: [] as Notification[], pause: null, seenReviews, code };
+  const base = { notifications: [] as Notification[], pause: null, seenReviews, seenBalanceDiffs, code };
 
   switch (code) {
     case "ok": {
@@ -132,6 +153,7 @@ export function decideOutcome(
         const reviewNote = reviewNotification(p, fresh, o.result.openReviews, logRef);
         if (reviewNote) notifications.push(reviewNote);
       }
+      notifications.push(...balanceNotification(p, o.result, prevBalance));
       return { ...base, notifications, summary };
     }
     case "auth":
@@ -195,6 +217,7 @@ export function decideOutcome(
       ];
       const reviewNote = reviewNotification(p, fresh, o.result?.openReviews, logRef);
       if (reviewNote) notifications.push(reviewNote);
+      notifications.push(...balanceNotification(p, o.result, prevBalance));
       return { ...base, notifications, summary: "Parcial: cuenta enlazada no encontrada" };
     }
     case "second_factor":

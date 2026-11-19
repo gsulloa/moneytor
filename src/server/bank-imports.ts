@@ -172,11 +172,16 @@ export type BankImportSqlInput = BankImportWrite & {
   provider: string;
   externalRef: string;
   source: string;
+  /** Saldo de la fila más reciente del archivo (#116); null si no hay. */
+  balanceSnapshot: { asOf: string; balanceMinor: number } | null;
 };
 
 export function bankImportSql(userId: string, input: BankImportSqlInput): SQL {
   const { creates, links, conversions, newCategories, rowCount, accountId, currency } = input;
-  const { fileName, provider, externalRef, source } = input;
+  const { fileName, provider, externalRef, source, balanceSnapshot } = input;
+  const hasSnap = balanceSnapshot !== null;
+  const snapAsOf = balanceSnapshot?.asOf ?? "1970-01-01";
+  const snapBalance = String(balanceSnapshot?.balanceMinor ?? 0);
   return sql`
     with
     c as (select * from jsonb_to_recordset(${JSON.stringify(creates)}::jsonb) as c(
@@ -232,6 +237,13 @@ export function bankImportSql(userId: string, input: BankImportSqlInput): SQL {
       select ${userId}::uuid, ${accountId}::uuid, ${provider}::text, ${externalRef}::text from guard
       on conflict (user_id, provider, external_ref) do update set account_id = excluded.account_id
       returning id),
+    snap as (
+      insert into account_balance_snapshots (user_id, account_id, as_of, balance_minor, source)
+      select ${userId}::uuid, ${accountId}::uuid, ${snapAsOf}::date, ${snapBalance}::bigint, ${source}::text
+      from guard where ${hasSnap}::boolean
+      on conflict (account_id, as_of, source) do update
+        set balance_minor = excluded.balance_minor, created_at = now()
+      returning id),
     new_cats as (
       insert into categories (id, user_id, name, kind, color, icon)
       select n.id, ${userId}::uuid, n.name, n.kind, ${DEFAULT_CATEGORY_COLOR}::text, ${UNCATEGORIZED_CATEGORY_ICON}::text
@@ -273,6 +285,7 @@ export function bankImportSql(userId: string, input: BankImportSqlInput): SQL {
            (select count(*) from conv_upd)::int as converted,
            (select count(*) from ins)::int as inserted,
            (select count(*) from new_cats)::int as categories_created,
+           (select count(*) from snap)::int as snapshots,
            ('0' || case when not exists (select 1 from guard)
                           or ((select count(*) from upd_links) = ${links.length}
                               and (select count(*) from conv_upd) = ${conversions.length}

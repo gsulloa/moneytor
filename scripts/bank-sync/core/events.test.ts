@@ -31,6 +31,30 @@ test("result sin missingLinked (eventos antiguos) se interpreta como lista vací
   assert.deepEqual(ev.summary.missingLinked, []);
 });
 
+test("result sin balanceDiffs se interpreta como lista vacía y con huellas se conserva", () => {
+  const mk = (extra: object) =>
+    EVENT_PREFIX +
+    JSON.stringify({
+      v: 1,
+      type: "result",
+      provider: "bancochile",
+      summary: {
+        committed: true,
+        counts: EMPTY_COUNTS,
+        written: null,
+        reviewFingerprints: [],
+        unlinkedAccounts: 0,
+        ...extra,
+      },
+    });
+  const a = parseEventLine(mk({}));
+  assert.ok(a && a.type === "result");
+  assert.deepEqual(a.summary.balanceDiffs, []);
+  const b = parseEventLine(mk({ balanceDiffs: ["abc"] }));
+  assert.ok(b && b.type === "result");
+  assert.deepEqual(b.summary.balanceDiffs, ["abc"]);
+});
+
 test("roundtrip de los 3 tipos de evento", () => {
   const events: BankSyncEvent[] = [
     { v: 1, type: "waiting_human", provider: "bancochile", kind: "second_factor", timeoutSec: 180 },
@@ -46,6 +70,7 @@ test("roundtrip de los 3 tipos de evento", () => {
         unlinkedAccounts: 0,
         missingLinked: [],
         warnings: [],
+        balanceDiffs: [],
       },
     },
     { v: 1, type: "error", provider: null, code: "auth", exitCode: 10 },

@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { listAccountsWithBalance } from "@/server/accounts";
 import { requireUser } from "@/server/auth";
 import { AccountRowActions } from "./account-row-actions";
+import { ReconciliationLine } from "./reconciliation-line";
 
 function AccountCards({ items, dim }: { items: AccountListItem[]; dim?: boolean }) {
   return (
@@ -20,6 +21,9 @@ function AccountCards({ items, dim }: { items: AccountListItem[]; dim?: boolean 
                   <Badge variant="secondary">{ACCOUNT_TYPE_LABELS[a.type]}</Badge>
                   <Badge variant="outline">{a.currency}</Badge>
                 </div>
+                {a.reconciliation && !a.archived && (
+                  <ReconciliationLine reconciliation={a.reconciliation} currency={a.currency} />
+                )}
               </div>
               <div className="flex flex-col gap-1 sm:items-end">
                 <span

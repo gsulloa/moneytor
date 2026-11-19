@@ -183,12 +183,17 @@ export async function runScheduled(
           errorCode,
         },
         ps.seenReviews,
-        { now: deps.now(), logName: logFileName(today) },
+        {
+          now: deps.now(),
+          logName: logFileName(today),
+          prevSeenBalanceDiffs: ps.seenBalanceDiffs ?? [],
+        },
       );
       for (const n of d.notifications) await notify(n);
       record(d.code, d.summary, child.exitCode, {
         paused: d.pause ?? ps.paused,
         seenReviews: d.seenReviews ?? ps.seenReviews,
+        seenBalanceDiffs: d.seenBalanceDiffs ?? ps.seenBalanceDiffs ?? [],
       });
       say(p, `Fin: ${d.summary} (salida ${child.exitCode === null ? "sin código" : child.exitCode})`);
       if (!["ok", "paused", "interrupted"].includes(d.code)) failed = true;

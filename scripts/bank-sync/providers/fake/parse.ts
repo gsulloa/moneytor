@@ -8,6 +8,7 @@ import type {
   ExternalAccount,
   ExternalAccountKind,
   ExternalMovement,
+  ProviderBalance,
 } from "../../core/provider.ts";
 import { normalizeDescription } from "../../core/text.ts";
 
@@ -34,12 +35,23 @@ const movementSchema = z
     error: "Usa exactamente uno entre date y daysAgo",
   });
 
+const balanceSchema = z.union([
+  z.strictObject({ kind: z.literal("balance"), amount: z.string().regex(/^-?\d+$/) }),
+  z.strictObject({
+    kind: z.literal("card"),
+    used: z.string().regex(/^-?\d+$/),
+    available: z.string().regex(/^\d+$/).optional(),
+    limit: z.string().regex(/^\d+$/).optional(),
+  }),
+]);
+
 const accountSchema = z.strictObject({
   ref: z.string().min(1),
   name: z.string().min(1),
   kind: z.enum(["checking", "savings", "credit_card", "wallet"]),
   currency: z.string(),
   number: z.string().optional(),
+  balance: balanceSchema.optional(),
   movements: z.array(movementSchema),
 });
 
@@ -55,6 +67,7 @@ export type FakeAccount = {
   kind: ExternalAccountKind;
   currency: string;
   number?: string;
+  balance?: z.infer<typeof balanceSchema>;
   movements: FakeMovement[];
 };
 export type FakeFile = { holder?: { name: string; rut: string }; accounts: FakeAccount[] };
@@ -110,6 +123,28 @@ export function fakeMovementsFor(
       counterparty: m.counterparty,
       installments: m.installments,
       raw: m,
+    });
+  }
+  return out;
+}
+
+/** Saldos informados por el archivo (#116), para probar el flujo de punta a punta. */
+export function fakeBalances(file: FakeFile): ProviderBalance[] {
+  const out: ProviderBalance[] = [];
+  for (const a of file.accounts) {
+    const b = a.balance;
+    if (!b) continue;
+    out.push({
+      ref: a.ref,
+      report:
+        b.kind === "balance"
+          ? { kind: "balance", balanceMinor: BigInt(b.amount) }
+          : {
+              kind: "card",
+              usedMinor: BigInt(b.used),
+              availableMinor: b.available === undefined ? null : BigInt(b.available),
+              limitMinor: b.limit === undefined ? null : BigInt(b.limit),
+            },
     });
   }
   return out;

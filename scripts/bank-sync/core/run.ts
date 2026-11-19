@@ -7,6 +7,13 @@ import { nameKey } from "../../../src/lib/import.ts";
 import type { CommonArgs } from "./args.ts";
 import { buildCategorizer, parseRules, UNCATEGORIZED_CATEGORY_NAME } from "./categorize.ts";
 import type { SyncRule } from "./categorize.ts";
+import {
+  balanceDiffFingerprints,
+  planBalanceSnapshots,
+  readProviderBalances,
+  renderBalanceSnapshots,
+} from "./balances.ts";
+import { persistAndCompareBalances } from "./balances-repo.ts";
 import { commitPlan } from "./commit.ts";
 import { persistReviewsSafely } from "./reviews.ts";
 import { REVIEWS_PATH } from "../../../src/lib/sync-reviews.ts";
@@ -283,6 +290,13 @@ export async function runSync(
       const movements = await provider.fetchMovements(ctx, linked[i].external, range);
       for (const movement of movements) items.push({ account: linked[i], movement });
     }
+    const balancePlan = planBalanceSnapshots({
+      balances: readProviderBalances(provider, (m) => log.warn(m)),
+      linked,
+      range,
+      today: opts.today,
+    });
+    for (const s of balancePlan.skipped) log.warn(s);
     // Cerrar el navegador antes de leer la base.
     await dispose({ success: true });
 
@@ -368,6 +382,7 @@ export async function runSync(
 
     if (!common.commit) {
       await suggest();
+      out(renderBalanceSnapshots(balancePlan.snapshots, { compared: false }));
       out("Ensayo (dry-run): no se escribió nada. Agrega --commit para escribir.");
       success = true;
       return {
@@ -411,6 +426,14 @@ export async function runSync(
     }
     if (result.categoriesCreated > 0) out(`Se creó la categoría «${UNCATEGORIZED_CATEGORY_NAME}».`);
     if (result.created > 0) await suggest();
+    let balanceDiffs: string[] = [];
+    try {
+      const compared = await persistAndCompareBalances(db, userId, opts.providerId, balancePlan.snapshots);
+      out(renderBalanceSnapshots(compared, { compared: true }));
+      balanceDiffs = balanceDiffFingerprints(opts.providerId, compared);
+    } catch (e) {
+      log.warn(`No se pudieron guardar los saldos del banco: ${e instanceof Error ? e.message : String(e)}`);
+    }
     for (const m of missing) out(`AVISO: ${missingLinkedWarning(m)}`);
     for (const w of providerWarnings()) out(`AVISO: ${w}`);
     if (reviews && reviews.open > 0) {
@@ -435,6 +458,7 @@ export async function runSync(
       missingLinked,
       warnings: [...providerWarnings(), ...reviewWarnings],
       openReviews: reviews?.open ?? null,
+      balanceDiffs,
     };
   } catch (e) {
     if (created?.isBrowserOpen()) {

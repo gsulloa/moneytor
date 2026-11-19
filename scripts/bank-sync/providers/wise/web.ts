@@ -9,6 +9,7 @@ import type {
   ExternalAccount,
   ExternalMovement,
   Logger,
+  ProviderBalance,
   ProviderContext,
   ProviderNote,
 } from "../../core/provider.ts";
@@ -106,13 +107,14 @@ export async function readBalancesFromHome(
 
 export function createWiseWebProvider(
   deps: WiseWebDeps = {},
-): Pick<BankProvider, "login" | "listAccounts" | "fetchMovements" | "notes"> {
+): Pick<BankProvider, "login" | "listAccounts" | "fetchMovements" | "notes" | "balances"> {
   const today = deps.today ?? (() => todayInTimeZone());
 
   let page: Page | null = null;
   let balancesRaw: unknown = null;
   let balancesProfileId: string | null = null;
   let profileId: string | null = null;
+  let balanceReports: ProviderBalance[] = []; // #116
   let items: WebItem[] | null = null;
   let currentKeepNames: string[] = [];
   const gatewayPaths = new Set<string>();
@@ -346,6 +348,7 @@ export function createWiseWebProvider(
         throw new BankSyncError("provider", "Wise no indicó el perfil en las respuestas.");
       }
 
+      let fromHome = true;
       let balances: WebBalance[] | null =
         balancesProfileId === profileId ? parseWebBalances(balancesRaw) : null;
       if (balances === null || !balances.some((b) => b.type === "STANDARD")) {
@@ -366,6 +369,7 @@ export function createWiseWebProvider(
         }));
         const jars = discoverJars(acts, { holderNames: extractHolderNames(profileJsons, profileId) });
         balances = [...standards, ...jars];
+        fromHome = false;
         ctx.log.warn(
           "Wise: no se pudieron leer los balances de la página de inicio; se usan las monedas de los movimientos y los jars vistos en las actividades. Corre con --capture y comparte gateway-paths.json para ajustarlo.",
         );
@@ -376,6 +380,14 @@ export function createWiseWebProvider(
         }
       }
       const accounts = webAccounts(profileId, balances);
+      // Solo con los balances leídos del home; con el respaldo no hay saldos.
+      balanceReports = fromHome
+        ? accounts.flatMap((a) =>
+            a.amountMinor === null
+              ? []
+              : [{ ref: a.ref, report: { kind: "balance" as const, balanceMinor: a.amountMinor } }],
+          )
+        : [];
       const keepNames = accounts.flatMap((a) =>
         a.jarName ? [a.jarName, `${a.currency} ${a.jarName}`] : [],
       );
@@ -446,6 +458,10 @@ export function createWiseWebProvider(
 
     notes(): readonly ProviderNote[] {
       return notes;
+    },
+
+    balances(): readonly ProviderBalance[] {
+      return balanceReports;
     },
 
     async fetchMovements(

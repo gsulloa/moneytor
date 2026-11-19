@@ -1,7 +1,14 @@
 import "server-only";
-import { and, asc, eq, exists, not, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, exists, not, or, sql } from "drizzle-orm";
 import { getDb } from "../db";
-import { accounts, transactions, type AccountType } from "../db/schema";
+import {
+  accountBalanceSnapshots,
+  accounts,
+  transactions,
+  type AccountType,
+} from "../db/schema";
+import { buildReconciliation } from "../lib/balance-reconciliation";
+import { rowsOf } from "./bank-imports";
 import {
   ACCOUNT_TYPES,
   type AccountInput,
@@ -30,19 +37,42 @@ function accountHasTransactions(userId: string) {
   );
 }
 
+// Último snapshot por cuenta (de cualquier fuente): as_of desc, created_at desc.
+function latestSnapshotSubquery(userId: string, alias: string) {
+  const s = accountBalanceSnapshots;
+  return getDb()
+    .selectDistinctOn([s.accountId], {
+      accountId: s.accountId,
+      asOf: s.asOf,
+      balanceMinor: s.balanceMinor,
+      source: s.source,
+    })
+    .from(s)
+    .where(eq(s.userId, userId))
+    .orderBy(s.accountId, desc(s.asOf), desc(s.createdAt))
+    .as(alias);
+}
+
 export function listAccountsQuery(userId: string) {
   const db = getDb();
-  const t = db
-    .select({
-      accountId: transactions.accountId,
-      delta: sql<string>`sum(case when ${transactions.type} = 'income' then ${transactions.amountMinor}
+  const snapT = latestSnapshotSubquery(userId, "snap_t");
+  const snap = latestSnapshotSubquery(userId, "snap");
+  const deltaCase = sql`case when ${transactions.type} = 'income' then ${transactions.amountMinor}
                                   when ${transactions.type} = 'expense' then -${transactions.amountMinor}
                                   when ${transactions.type} = 'transfer' and ${transactions.transferDirection} = 'in' then ${transactions.amountMinor}
                                   when ${transactions.type} = 'transfer' and ${transactions.transferDirection} = 'out' then -${transactions.amountMinor}
-                                  else 0 end)`.as("delta"),
+                                  else 0 end`;
+  const t = db
+    .select({
+      accountId: transactions.accountId,
+      delta: sql<string>`sum(${deltaCase})`.as("delta"),
+      deltaAt: sql<string>`sum(case when ${snapT.asOf} is not null and ${transactions.occurredAt} <= ${snapT.asOf} then ${deltaCase} else 0 end)`.as(
+        "delta_at",
+      ),
       txCount: sql<number>`count(*)::int`.as("tx_count"),
     })
     .from(transactions)
+    .leftJoin(snapT, eq(snapT.accountId, transactions.accountId))
     .where(eq(transactions.userId, userId))
     .groupBy(transactions.accountId)
     .as("t");
@@ -58,9 +88,18 @@ export function listAccountsQuery(userId: string) {
         Number,
       ),
       txCount: sql<number>`coalesce(${t.txCount}, 0)::int`.mapWith(Number),
+      snapshotAsOf: snap.asOf,
+      snapshotSource: snap.source,
+      snapshotBalanceMinor: sql<number | null>`${snap.balanceMinor}::bigint`.mapWith((v) =>
+        v === null || v === undefined ? null : Number(v),
+      ),
+      appAtSnapshotMinor: sql<number | null>`case when ${snap.asOf} is null then null else (${accounts.initialBalanceMinor} + coalesce(${t.deltaAt}, 0))::bigint end`.mapWith(
+        (v) => (v === null || v === undefined ? null : Number(v)),
+      ),
     })
     .from(accounts)
     .leftJoin(t, eq(t.accountId, accounts.id))
+    .leftJoin(snap, eq(snap.accountId, accounts.id))
     .where(eq(accounts.userId, userId))
     .orderBy(
       sql`${accounts.archivedAt} is not null`,
@@ -137,6 +176,12 @@ export async function listAccountsWithBalance(userId: string): Promise<AccountLi
     balanceMinor: r.balanceMinor,
     archived: r.archivedAt !== null,
     hasTransactions: r.txCount > 0,
+    reconciliation: buildReconciliation({
+      asOf: r.snapshotAsOf,
+      source: r.snapshotSource,
+      bankMinor: r.snapshotBalanceMinor,
+      appAtAsOfMinor: r.appAtSnapshotMinor,
+    }),
   }));
 }
 
@@ -186,4 +231,76 @@ function isFkViolation(err: unknown): boolean {
     e = (e as { cause?: unknown }).cause;
   }
   return false;
+}
+
+export type AdjustBalanceResult =
+  | { ok: true; oldInitialMinor: number; newInitialMinor: number }
+  | { ok: false; reason: "not_found" | "unavailable" };
+
+// Efecto de un movimiento en el saldo de su cuenta (alias `t`), igual que listAccountsQuery.
+const TX_DELTA_SQL = sql`case when t.type = 'income' then t.amount_minor
+                              when t.type = 'expense' then -t.amount_minor
+                              when t.type = 'transfer' and t.transfer_direction = 'in' then t.amount_minor
+                              when t.type = 'transfer' and t.transfer_direction = 'out' then -t.amount_minor
+                              else 0 end`;
+
+/**
+ * Recalcula el saldo inicial para que el saldo de la app coincida con el real (#116).
+ * Modo snapshot: el monto sale del último snapshot, leído aquí (nunca del cliente).
+ * Modo manual: el usuario informa el saldo real de hoy y se guarda también un snapshot `manual`.
+ */
+export async function adjustAccountBalance(
+  userId: string,
+  input:
+    | { accountId: string; mode: "snapshot" }
+    | { accountId: string; mode: "manual"; realMinor: number; asOf: string },
+): Promise<AdjustBalanceResult> {
+  const db = getDb();
+  const id = input.accountId;
+  const result =
+    input.mode === "snapshot"
+      ? await db.execute(sql`
+          with s as (
+            select as_of, balance_minor from account_balance_snapshots
+            where user_id = ${userId}::uuid and account_id = ${id}::uuid
+            order by as_of desc, created_at desc limit 1),
+          d as (
+            select coalesce(sum(${TX_DELTA_SQL}), 0)::bigint as delta
+            from transactions t, s
+            where t.user_id = ${userId}::uuid and t.account_id = ${id}::uuid and t.occurred_at <= s.as_of)
+          update accounts a
+          set initial_balance_minor = s.balance_minor - d.delta, updated_at = now()
+          from s, d, accounts prev
+          where a.id = ${id}::uuid and a.user_id = ${userId}::uuid and a.archived_at is null and prev.id = a.id
+          returning prev.initial_balance_minor::text as old_initial, a.initial_balance_minor::text as new_initial`)
+      : await db.execute(sql`
+          with d as (
+            select coalesce(sum(${TX_DELTA_SQL}), 0)::bigint as delta
+            from transactions t
+            where t.user_id = ${userId}::uuid and t.account_id = ${id}::uuid
+              and t.occurred_at <= ${input.asOf}::date),
+          upd as (
+            update accounts a
+            set initial_balance_minor = ${String(input.realMinor)}::bigint - d.delta, updated_at = now()
+            from d, accounts prev
+            where a.id = ${id}::uuid and a.user_id = ${userId}::uuid and a.archived_at is null and prev.id = a.id
+            returning a.id, prev.initial_balance_minor as old_initial, a.initial_balance_minor as new_initial),
+          snap as (
+            insert into account_balance_snapshots (user_id, account_id, as_of, balance_minor, source)
+            select ${userId}::uuid, upd.id, ${input.asOf}::date, ${String(input.realMinor)}::bigint, 'manual' from upd
+            on conflict (account_id, as_of, source) do update
+              set balance_minor = excluded.balance_minor, created_at = now()
+            returning id)
+          select old_initial::text as old_initial, new_initial::text as new_initial,
+                 (select count(*) from snap)::int as snaps from upd`);
+  const rows = rowsOf(result);
+  if (rows.length === 1) {
+    return {
+      ok: true,
+      oldInitialMinor: Number(String(rows[0].old_initial)),
+      newInitialMinor: Number(String(rows[0].new_initial)),
+    };
+  }
+  const [acc] = await getAccountQuery(userId, id);
+  return acc ? { ok: false, reason: "unavailable" } : { ok: false, reason: "not_found" };
 }

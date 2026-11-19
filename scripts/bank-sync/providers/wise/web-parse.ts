@@ -133,6 +133,7 @@ const balanceSchema = z.looseObject({
   currency: z.string(),
   type: z.string(),
   name: z.string().nullish(),
+  amount: z.looseObject({ value: z.number(), currency: z.string() }).nullish(),
 });
 
 export function parseActivities(raw: unknown): WiseActivity[] {
@@ -157,7 +158,18 @@ export type WebBalance = {
   currency: string;
   type: "STANDARD" | "SAVINGS";
   name: string | null;
+  /** Saldo del balance en unidades menores (#116); null/ausente si la respuesta no lo trae. */
+  amountMinor?: bigint | null;
 };
+
+function balanceAmountMinor(b: { currency: string; amount?: { value: number; currency: string } | null }): bigint | null {
+  if (!b.amount || b.amount.currency !== b.currency) return null;
+  try {
+    return decimalToMinor(b.amount.value, b.currency);
+  } catch {
+    return null;
+  }
+}
 
 export function parseWebBalances(raw: unknown): WebBalance[] | null {
   const parsed = z
@@ -174,7 +186,13 @@ export function parseWebBalances(raw: unknown): WebBalance[] | null {
       if (seen.has(b.currency)) continue;
       seen.add(b.currency);
     }
-    out.push({ id: b.id ?? null, currency: b.currency, type, name: b.name ?? null });
+    out.push({
+      id: b.id ?? null,
+      currency: b.currency,
+      type,
+      name: b.name ?? null,
+      amountMinor: balanceAmountMinor(b),
+    });
   }
   return out;
 }
@@ -351,6 +369,8 @@ export type WalletAccount = ExternalAccount & {
   balanceType: "STANDARD" | "SAVINGS";
   balanceId: string | null;
   jarName: string | null;
+  /** Saldo informado por el balance (#116); null si no se leyó. */
+  amountMinor: bigint | null;
 };
 
 function sha1Hex(v: string): string {
@@ -393,6 +413,7 @@ export function webAccounts(profileId: string, balances: WebBalance[]): WalletAc
         balanceType: "STANDARD",
         balanceId,
         jarName: null,
+        amountMinor: b.amountMinor ?? null,
       });
       continue;
     }
@@ -414,6 +435,7 @@ export function webAccounts(profileId: string, balances: WebBalance[]): WalletAc
       balanceType: "SAVINGS",
       balanceId,
       jarName: jar,
+      amountMinor: b.amountMinor ?? null,
     });
   }
   return out.sort((a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0));

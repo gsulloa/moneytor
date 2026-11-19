@@ -6,6 +6,7 @@ import type {
   DateRange,
   ExternalAccount,
   ExternalMovement,
+  ProviderBalance,
   ProviderContext,
   ProviderNote,
   ProviderParamSpec,
@@ -29,7 +30,7 @@ const MODE_PARAM: ProviderParamSpec = {
     "browser (por defecto: sesión del navegador; recomendado con --connect a tu Chrome, o login manual con --headful) o api (token personal; no sirve para extractos de perfiles UE/UK)",
 };
 
-type Impl = Pick<BankProvider, "login" | "listAccounts" | "fetchMovements" | "notes">;
+type Impl = Pick<BankProvider, "login" | "listAccounts" | "fetchMovements" | "notes" | "balances">;
 
 export function createWiseProvider(deps: WiseProviderDeps = {}): BankProvider {
   let impl: Impl | null = null;
@@ -70,6 +71,10 @@ export function createWiseProvider(deps: WiseProviderDeps = {}): BankProvider {
 
     notes(): readonly ProviderNote[] {
       return impl?.notes?.() ?? [];
+    },
+
+    balances(): readonly ProviderBalance[] {
+      return impl?.balances?.() ?? [];
     },
 
     fetchMovements(

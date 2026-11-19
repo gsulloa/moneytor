@@ -6,6 +6,7 @@ import type {
   DateRange,
   ExternalAccount,
   ExternalMovement,
+  ProviderBalance,
   ProviderContext,
 } from "../../core/provider.ts";
 import { createBchClient } from "./client.ts";
@@ -18,6 +19,7 @@ import {
   epochToChileDate,
   mergeCardMovements,
   normalizeBilledInternacional,
+  parseCartolaAvailable,
   normalizeBilledNacional,
   normalizeCartola,
   normalizeRut,
@@ -56,6 +58,8 @@ export function createBancoChileProvider(deps: BancoChileProviderDeps = {}): Ban
   let nombreCompleto: string | null = null;
   let loginAttempted = false;
   const byRef = new Map<string, RefEntry>();
+  // #116: saldo disponible de la cartola de cada cuenta corriente (clave: ref).
+  const balanceReports = new Map<string, ProviderBalance>();
   const cardCache = new Map<string, CardCache>();
 
   function ready(): { client: BchClient; holder: BchHolder } {
@@ -170,6 +174,16 @@ export function createBancoChileProvider(deps: BancoChileProviderDeps = {}): Ban
     if (from <= range.to) {
       for (const w of cartolaWindows({ from, to: range.to }, maxDays)) {
         const pages = await c.cartolaAll(acc, h, w);
+        if (w.to === range.to && pages.length > 0) {
+          const avail = parseCartolaAvailable(pages[0]);
+          if (avail !== null) {
+            balanceReports.set(acc.ref, {
+              ref: acc.ref,
+              report: { kind: "balance", balanceMinor: avail },
+            });
+            ctx.log.info(`Cuenta corriente ****${last4}: saldo disponible informado.`);
+          }
+        }
         for (const p of pages) {
           await ctx.capture.save(`cartola-${last4}`, scrubForCapture(p));
           for (const m of normalizeCartola(p, range)) {
@@ -265,6 +279,10 @@ export function createBancoChileProvider(deps: BancoChileProviderDeps = {}): Ban
       }
       if (entry.kind === "cc") return checkingMovements(ctx, c, h, entry.acc, range);
       return cardMovements(ctx, c, h, entry.card, entry.currency, range);
+    },
+
+    balances(): readonly ProviderBalance[] {
+      return [...balanceReports.values()];
     },
   };
 }

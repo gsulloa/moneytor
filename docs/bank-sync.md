@@ -247,6 +247,39 @@ Con `--commit` (también en las corridas programadas), los movimientos que el mo
 
 Si la importación tiene filas que la app convirtió en transferencia («Convertir en transferencia»), deshacerla se bloquea hasta usar **«Volver a ingreso/gasto»** en esas transferencias.
 
+## Saldos y conciliación
+
+Cada proveedor puede informar el saldo real que **ya ve** en la corrida (método opcional `balances?()` de
+`BankProvider`; no navega de más). El core lo trata con una sola función de signos
+(`snapshotBalanceMinor`, `src/lib/balance-reconciliation.ts`):
+
+- **Cuenta corriente, vista o billetera**: el saldo tal cual (puede ser negativo).
+- **Tarjeta**: `−utilizado` (p. ej. utilizado `$150.000` → `−$150.000`). Si el banco informa cupo y disponible y el
+  disponible supera el cupo, es saldo a favor: `+(disponible − cupo)` (p. ej. cupo 1.000,00 USD y disponible
+  1.050,00 USD → `+50,00 USD`).
+
+Qué informa cada proveedor:
+
+| Proveedor | Saldo |
+|---|---|
+| Banco de Chile | Cuenta corriente: `saldoDisponible` de la cartola (primera página de la ventana que termina en `--to`). Tarjetas: pendiente (la página de saldos no se visita). |
+| Banco Falabella | Texto del home leído en la misma visita: «Saldo contable» (cuenta) y «Cupo utilizado» (CMR). Si el texto no calza, no hay saldo; si un producto muestra dos valores distintos, se descarta con un aviso. |
+| Wise (navegador) | `amount` de cada balance (y jar) de `v4/balances`. Con el aviso de balances no leídos no hay saldo; el modo API y los destinatarios no informan saldo. |
+| Santander España | El import web `.xls` guarda el saldo de la fila más reciente del archivo (con la fecha máxima; el orden del archivo sale de la primera y la última fila, o de la cadena de saldos si todas son del mismo día). La CLI no informa saldo. |
+| `fake` | `balance` opcional por cuenta en el JSON (`{ "kind": "balance", "amount": "12000" }` o `{ "kind": "card", "used": "1000", "limit": "5000" }`). |
+
+Cómo se guarda y compara:
+
+- Solo se acepta un saldo sin fecha si `--to` es **hoy** (el saldo del banco es el de hoy; con `--to` en el pasado la
+  comparación a fecha mentiría). Un saldo con fecha propia se acepta si no es futura.
+- **Dry-run** imprime «Saldos informados por el banco» y no escribe. **`--commit`** guarda un snapshot por
+  (cuenta, día, fuente `bank-sync:<proveedor>`) después de escribir los movimientos, y lo compara con el saldo de la
+  app a esa fecha (`initial + Σ movimientos hasta la fecha`); las diferencias salen con `AVISO`.
+- Si guardar los saldos falla, la corrida sigue con éxito (los movimientos ya se escribieron) y solo avisa.
+- La app muestra la conciliación en **Cuentas** y en el **Dashboard**. Diferencias esperadas: pendientes de la CMR sin
+  `--include-pending`, movimientos fuera del rango sincronizado y retenciones en el disponible de Banco de Chile.
+- Para corregir una diferencia: **Cuentas → Ajustar saldo** (recalcula el saldo inicial; los movimientos no cambian).
+
 ## Billetera intermedia (A → billetera → B)
 
 Cuando la billetera (Global66, Wise) tiene saldo previo, el dinero no va de A a B: son **dos** transferencias independientes.
@@ -350,6 +383,7 @@ polling en Vercel o Neon: todo corre en tu Mac. Wise y Santander España no se a
 | Modo del navegador | Por banco, guardado en `schedule.json` (`modes`): `bancochile: headful` y `falabella: headful` por defecto; `schedule.json` guarda solo los cambios respecto del default (`modesVersion: 2`). Un `schedule.json` de una instalación anterior se migra solo: lo que tenía el default de entonces (`bancochile: headless`) pasa al nuevo default sin reinstalar; para seguir sin ventana, `install --headless bancochile`. Se cambia con `install --headful <lista>` / `--headless <lista>` (ids separados por coma); `install --dry-run` y `status` muestran el modo efectivo. |
 | Pausa | `auth` y `blocked` pausan ese banco: las corridas siguientes lo saltan sin reintentar (no se bloquea la clave). `second_factor`, `captcha`, `maintenance`, `antibot`, `network` y `partial` no pausan. |
 | Ítems en revisión | Se guardan en la base (`sync_reviews`) con `--commit` y se resuelven en la app (`/movimientos/por-revisar`). La notificación sigue disparándose solo con huellas no vistas (`sha256(proveedor\|cuenta\|id)` truncada; no se guardan glosas). |
+| Diferencias de saldo | Igual que los ítems en revisión: huella `sha256(proveedor\|cuenta\|diferencia)` truncada, sin fecha (una diferencia que se mantiene no se re-notifica); se guarda en `seenBalanceDiffs` de `state.json`. |
 | Timeout | 15 min por banco; al vencer se corta el proceso y se notifica. |
 | Desinstalar | Quita el agente, `schedule.json`, `state.json` y el lock. Conserva logs, sesiones y, salvo `--forget-credentials`, el Llavero. |
 
@@ -400,6 +434,7 @@ Título: `moneytor · <banco>`.
 | Paso manual | El banco pide un paso manual (tienes N min). | sí |
 | Se escribió algo | Sincronizado: N nuevos · N transferencias · … Deshacer en Movimientos → Importar. | no |
 | Ítems nuevos en revisión | N movimientos por revisar en la app (M nuevos). Ábrelos en /movimientos/por-revisar. Si no se pudo guardar en la base, queda «N movimientos nuevos en revisión. Detalle en `.bank-sync/logs/…`». | no |
+| Diferencia de saldo nueva | Saldo distinto al del banco en N cuenta(s). Revisa Cuentas en moneytor. | no |
 | Clave rechazada (`auth`) | Agenda pausada para este banco. | sí |
 | Clave bloqueada (`blocked`) | Agenda pausada: desbloquéala y corre a mano. | sí |
 | Segundo factor sin completar | Se reintenta en la próxima corrida. | no |
@@ -485,7 +520,8 @@ El contrato está en `scripts/bank-sync/core/provider.ts`. El motor (`planSync`,
 4. Reglas: `externalId` estable entre corridas (id del banco o hash de fecha|monto|glosa|índice del día); `amountMinor` `bigint` positivo en unidades menores; la compra en cuotas con el monto total en la cuota 1; nunca el número de cuenta completo en `ExternalAccount.ref`.
 5. Helpers del core: `ctx.browser()` (Playwright perezoso, locale es-CL), `ctx.waitForHuman()` (2FA con timeout), `ctx.humanPause()`, `ctx.capture.save()` (oculta secretos antes de escribir), `ctx.secret()` y `BankSyncError` con código (`auth`, `blocked`, `second_factor`, `captcha`, `maintenance`, `provider`, …).
 6. Para probar el motor con tu capa de navegación simulada, `runSync(options, provider)` se exporta desde `core/run.ts`.
-7. Reglas de código en `scripts/`: imports relativos con extensión `.ts`, `import type` para tipos, sin `enum`, sin `@/…`, sin `server-only` ni `src/server/*`, sin `0n` (usa `BigInt(0)`), sin `import.meta` ni top-level await.
+7. Opcional: implementa `balances?()` para informar el saldo real que el proveedor ya vio (ver [Saldos y conciliación](#saldos-y-conciliación)); no navegues de más para obtenerlo.
+8. Reglas de código en `scripts/`: imports relativos con extensión `.ts`, `import type` para tipos, sin `enum`, sin `@/…`, sin `server-only` ni `src/server/*`, sin `0n` (usa `BigInt(0)`), sin `import.meta` ni top-level await.
 
 ## Banco Falabella
 
@@ -571,6 +607,10 @@ Los selectores y tiempos están en `providers/falabella/selectors.ts` (`overlay`
   Con la agenda (09:30 y 21:00) la sesión guardada tiene ~12 h y lo esperable es que el banco ya la
   haya caducado y no sirva; el log indica la antigüedad del archivo y la ruta donde quedó la
   verificación. La reutilización sigue **NO VERIFICADA**.
+
+### Saldo
+
+Texto del home leído en la misma visita que los productos: «Saldo contable» de la cuenta corriente y «Cupo utilizado» de la CMR (ver [Saldos y conciliación](#saldos-y-conciliación)).
 
 ### Cómo se leen los movimientos
 
@@ -660,6 +700,7 @@ Requisito: `pnpm exec playwright install chromium`.
   internacional USD (`bancochile:tc:<últimos 4>:USD`). Se leen los movimientos no facturados más los estados de
   cuenta de los periodos de facturación que cruzan el rango.
 - **No se importan** la línea de crédito (`LCD`) ni los seguros (D-1).
+- **Saldo:** `saldoDisponible` de la cartola de la cuenta corriente; tarjetas pendientes (no se visita la página de saldos).
 
 ### Decisiones
 
@@ -783,6 +824,10 @@ Después de revisar la tabla, agrega `--commit`.
 - La fecha se toma de `finishedOn` (o `visibleOn`) según `APP_TIME_ZONE`. Se pide un día de margen a
   cada lado y lo que cae fuera del rango se descarta.
 - Estados: los cancelados no se importan; los pendientes solo con `--include-pending`.
+
+#### Saldo
+
+En modo navegador, `amount` de cada balance de `v4/balances`; con el aviso de balances no leídos no hay saldo. Los destinatarios no informan saldo (ver [Saldos y conciliación](#saldos-y-conciliación)).
 
 #### Envío puente
 
@@ -937,6 +982,10 @@ puede variar) y pasa `--private-key ~/.wise/private.pem`. Flujo: Wise responde 4
 un solo uso, el script lo firma (RSA PKCS#1 v1.5 + SHA-256, base64) y reintenta la misma petición.
 Wise lo exige como máximo cada 90 días, así que a veces no aparece.
 
+#### Saldo
+
+El modo API no informa saldo (el modo navegador sí; ver arriba).
+
 #### Qué se importa
 
 - Un `ExternalAccount` por balance `STANDARD`: `wise:<clave>:<moneda>` (clave corta del perfil), tipo billetera. Los jars
@@ -1009,6 +1058,10 @@ detiene con un aviso y no escribe nada. La sesión expira: hay que iniciarla de 
 La cuenta corriente en EUR y los cargos de la tarjeta de débito (vienen dentro de la cuenta). No se
 sincronizan tarjetas de crédito (solo un aviso), retenciones, inversiones, préstamos ni Bizum como
 producto. Todo lo listado es `posted`.
+
+### Saldo
+
+El `.xls` guarda el saldo de la fila más reciente del archivo con la regla de [Saldos y conciliación](#saldos-y-conciliación); la CLI no informa saldo.
 
 ### Cómo se leen los datos
 

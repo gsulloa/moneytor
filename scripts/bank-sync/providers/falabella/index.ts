@@ -7,6 +7,7 @@ import type {
   DateRange,
   ExternalAccount,
   ExternalMovement,
+  ProviderBalance,
   ProviderContext,
 } from "../../core/provider.ts";
 import {
@@ -17,6 +18,7 @@ import {
   normalizeCcRows,
   normalizeCmrRows,
   normalizeRut,
+  parseHomeBalances,
   parseProductLinks,
   pickBillingDates,
   pickCcPeriods,
@@ -37,6 +39,7 @@ export function createFalabellaProvider(deps: FalabellaProviderDeps = {}): BankP
   let products = new Map<string, ProductLink>();
   let cmrRefs: string[] = [];
   const warned: string[] = [];
+  let homeBalances: ProviderBalance[] = [];
   const now = deps.now ?? (() => new Date());
   const todayCl = () => todayInTimeZone("America/Santiago", now());
 
@@ -99,6 +102,18 @@ export function createFalabellaProvider(deps: FalabellaProviderDeps = {}): BankP
           "No se encontraron cuentas ni tarjetas en el home de Banco Falabella. Corre con --headful --capture .bank-sync/captures.",
         );
       }
+      // #116: saldos del texto del home, en la misma visita (sin navegación nueva).
+      try {
+        const text = (await s.homeText?.()) ?? "";
+        if (ctx.capture.enabled && text) await ctx.capture.save("home-texto", text, "text");
+        const r = parseHomeBalances(text, links);
+        for (const w of r.warnings) ctx.log.warn(w);
+        homeBalances = r.balances.map((b) => ({ ref: b.ref, report: b.report }));
+      } catch {
+        ctx.log.warn(
+          "Banco Falabella: no se pudieron leer los saldos del home; la corrida sigue sin saldos.",
+        );
+      }
       products = new Map(links.map((l) => [l.account.ref, l]));
       cmrRefs = links.filter((l) => l.account.kind === "credit_card").map((l) => l.account.ref);
       ctx.log.info(
@@ -108,6 +123,8 @@ export function createFalabellaProvider(deps: FalabellaProviderDeps = {}): BankP
     },
 
     warnings: () => warned,
+
+    balances: () => homeBalances,
 
     async fetchMovements(
       ctx: ProviderContext,
