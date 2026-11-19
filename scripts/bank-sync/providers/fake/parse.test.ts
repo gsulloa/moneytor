@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { BankSyncError } from "../../core/errors.ts";
-import { fakeAccounts, fakeMovementsFor, parseFakeFile } from "./parse.ts";
+import { fakeAccounts, fakeBalances, fakeMovementsFor, parseFakeFile } from "./parse.ts";
 
 const RANGE = { from: "2026-10-01", to: "2026-11-05" };
 const file = (movements: unknown[]) =>
@@ -57,4 +57,24 @@ test("la fixture canónica tiene 3 cuentas y 12 movimientos", () => {
   const f = parseFakeFile(readFileSync("scripts/bank-sync/fixtures/fake.json", "utf8"));
   assert.equal(fakeAccounts(f).length, 3);
   assert.equal(f.accounts.reduce((n, a) => n + a.movements.length, 0), 12);
+});
+
+test("fakeBalances convierte el balance opcional de cada cuenta", () => {
+  const f = parseFakeFile(
+    JSON.stringify({
+      accounts: [
+        { ref: "a", name: "A", kind: "checking", currency: "CLP", balance: { kind: "balance", amount: "-500" }, movements: [] },
+        { ref: "b", name: "B", kind: "credit_card", currency: "CLP", balance: { kind: "card", used: "1000", limit: "5000" }, movements: [] },
+        { ref: "c", name: "C", kind: "checking", currency: "CLP", movements: [] },
+      ],
+    }),
+  );
+  assert.deepEqual(fakeBalances(f), [
+    { ref: "a", report: { kind: "balance", balanceMinor: BigInt(-500) } },
+    {
+      ref: "b",
+      report: { kind: "card", usedMinor: BigInt(1000), availableMinor: null, limitMinor: BigInt(5000) },
+    },
+  ]);
+  assert.deepEqual(fakeBalances(parseFakeFile(file([]))), []);
 });

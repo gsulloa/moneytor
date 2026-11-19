@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { BankSyncError } from "../../core/errors.ts";
 import type { BankProvider } from "../../core/provider.ts";
-import { fakeAccounts, fakeMovementsFor, parseFakeFile } from "./parse.ts";
+import { fakeAccounts, fakeBalances, fakeMovementsFor, parseFakeFile } from "./parse.ts";
 import type { FakeFile } from "./parse.ts";
 
 export function createFakeProvider(): BankProvider {
@@ -62,5 +62,6 @@ export function createFakeProvider(): BankProvider {
     async fetchMovements(_ctx, account, range) {
       return fakeMovementsFor(loaded(), account.ref, range);
     },
+    balances: () => (file ? fakeBalances(file) : []),
   };
 }
