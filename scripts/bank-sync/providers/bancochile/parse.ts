@@ -65,6 +65,7 @@ const cartolaMovSchema = z.object({
   detalleGlosa: z.array(z.string()).nullish(),
 });
 const cartolaSchema = z.object({
+  saldoDisponible: strOrNum.nullish(),
   movimientos: z.array(cartolaMovSchema).nullish(),
   pagina: z
     .array(
@@ -220,6 +221,14 @@ export function cartolaWindows(range: DateRange, maxDays = CARTOLA_MAX_DAYS): Da
     cur = addDays(to, 1);
   }
   return out;
+}
+
+/** Saldo disponible de la cartola (#116) en unidades menores; null si falta o no es un entero. */
+export function parseCartolaAvailable(raw: unknown): bigint | null {
+  const parsed = validate(cartolaSchema, raw, "cartola");
+  if (parsed.saldoDisponible == null) return null;
+  const v = String(parsed.saldoDisponible).trim();
+  return /^-?\d+$/.test(v) ? BigInt(v) : null;
 }
 
 export function nextCartolaPage(raw: unknown): number | null {

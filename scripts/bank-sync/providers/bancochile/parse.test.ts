@@ -14,6 +14,7 @@ import {
   decimalToMinor,
   mergeCardMovements,
   nextCartolaPage,
+  parseCartolaAvailable,
   normalizeBilledInternacional,
   normalizeBilledNacional,
   normalizeCartola,
@@ -329,4 +330,11 @@ test("scrubForCapture quita ids, glosas adicionales y PII de contrapartes", () =
   const productos = JSON.stringify(scrubForCapture(fx("productos.json")));
   assert.ok(!productos.includes("12345671"));
   assert.ok(!productos.includes("PEREZ SOTO"));
+});
+
+test("parseCartolaAvailable lee saldoDisponible o devuelve null", () => {
+  assert.equal(parseCartolaAvailable(fx("cartola-p1.json")), BigInt(1000000));
+  assert.equal(parseCartolaAvailable({ movimientos: [], saldoDisponible: "-5000" }), BigInt(-5000));
+  assert.equal(parseCartolaAvailable({ movimientos: [] }), null);
+  assert.equal(parseCartolaAvailable({ movimientos: [], saldoDisponible: "1.000" }), null);
 });
