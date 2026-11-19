@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ReconciliationLine } from "@/components/accounts/reconciliation-line";
 import { ACCOUNT_TYPE_LABELS } from "@/lib/accounts";
 import type { CurrencyBalances } from "@/lib/dashboard";
 import { formatMoney } from "@/lib/money";
@@ -47,7 +48,7 @@ export function BalancesCard({ balances }: { balances: CurrencyBalances[] }) {
               </div>
               <ul className="mt-2 divide-y">
                 {group.accounts.map((a) => (
-                  <li key={a.id} className="flex items-center justify-between gap-2 py-2">
+                  <li key={a.id} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 py-2">
                     <div className="min-w-0">
                       <p className="truncate font-medium">{a.name}</p>
                       <p className="text-xs text-muted-foreground">{ACCOUNT_TYPE_LABELS[a.type]}</p>
@@ -60,6 +61,15 @@ export function BalancesCard({ balances }: { balances: CurrencyBalances[] }) {
                     >
                       {formatMoney(a.balanceMinor, group.currency)}
                     </span>
+                    {a.reconciliation && (
+                      <div className="w-full">
+                        <ReconciliationLine
+                          compact
+                          reconciliation={a.reconciliation}
+                          currency={group.currency}
+                        />
+                      </div>
+                    )}
                   </li>
                 ))}
               </ul>
