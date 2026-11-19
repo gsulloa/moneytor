@@ -190,18 +190,44 @@ export type ConvertCreateInput = {
 };
 
 /** Modo (b): convierte el origen y crea la otra pata (sin external_id/source/import_id ni marca). */
-export function convertCreateSql(userId: string, groupId: string, input: ConvertCreateInput): SQL {
+export function convertCreateSql(
+  userId: string,
+  groupId: string,
+  input: ConvertCreateInput,
+  /** #115: si viene, la conversión solo ocurre si calza con esa revisión abierta, que se marca `converted`. */
+  review?: { reviewId: string },
+): SQL {
+  const rvSelect = review ? sql`, rv.id as rv_id` : sql``;
+  const rvFrom = review ? sql`, sync_reviews rv` : sql``;
+  const rvWhere = review
+    ? sql`
+        and rv.id = ${review.reviewId}::uuid and rv.user_id = ${userId}::uuid and rv.resolved_at is null
+        and rv.account_id = dst.id and rv.currency = dst.currency
+        and rv.amount_minor = ${input.amountMinor}::bigint and rv.occurred_at = ${input.occurredAt}::date
+        and rv.entry_type <> s.type::text
+        and rv.candidate_ids @> jsonb_build_array(s.id::text)`
+    : sql``;
+  const rvLock = review ? sql`for update of s, rv` : sql`for update of s`;
+  const rvCte = review
+    ? sql`,
+    rsv as (
+      update sync_reviews r set resolved_at = now(), resolution = 'converted', updated_at = now()
+      from refs cross join ins where r.id = refs.rv_id and r.user_id = ${userId}::uuid
+      returning r.id
+    )`
+    : sql``;
+  const rvResolved = review ? sql`, (select count(*) from rsv)::int as resolved` : sql``;
   return sql`
     with refs as (
-      select s.id as s_id, s.type as s_type, s.note as s_note, dst.id as dst_id
-      from transactions s, accounts sa, accounts dst
+      select s.id as s_id, s.type as s_type, s.note as s_note, dst.id as dst_id${rvSelect}
+      from transactions s, accounts sa, accounts dst${rvFrom}
       where s.id = ${input.sourceId}::uuid and s.user_id = ${userId}::uuid and s.type in ('income', 'expense')
         and s.transfer_group_id is null and s.reversal_group_id is null
         and sa.id = s.account_id and sa.user_id = ${userId}::uuid
         and dst.id = ${input.accountId}::uuid and dst.user_id = ${userId}::uuid and dst.archived_at is null
         and dst.currency = ${input.currency} and dst.id <> sa.id
-        and (sa.currency <> dst.currency or s.amount_minor = ${input.amountMinor}::bigint)
-      for update of s
+        and (sa.currency <> dst.currency or s.amount_minor = ${input.amountMinor}::bigint)${rvWhere}
+      ${rvLock}
       for share of sa, dst
     ),
     upd as (
@@ -221,8 +247,8 @@ export function convertCreateSql(userId: string, groupId: string, input: Convert
              case when refs.s_type = 'expense' then 'in'::transfer_direction else 'out'::transfer_direction end
       from refs cross join upd
       returning id
-    )
-    select (select count(*) from upd)::int as updated, (select count(*) from ins)::int as inserted`;
+    )${rvCte}
+    select (select count(*) from upd)::int as updated, (select count(*) from ins)::int as inserted${rvResolved}`;
 }
 
 export type ConvertInput =
@@ -233,7 +259,7 @@ export type ConvertResult =
   | { ok: true; groupId: string }
   | { ok: false; reason: ConversionFailureReason };
 
-async function diagnoseConversion(
+export async function diagnoseConversion(
   userId: string,
   input: ConvertInput,
 ): Promise<ConversionFailureReason> {

@@ -8,6 +8,8 @@ import type { CommonArgs } from "./args.ts";
 import { buildCategorizer, parseRules, UNCATEGORIZED_CATEGORY_NAME } from "./categorize.ts";
 import type { SyncRule } from "./categorize.ts";
 import { commitPlan } from "./commit.ts";
+import { persistReviewsSafely } from "./reviews.ts";
+import { REVIEWS_PATH } from "../../../src/lib/sync-reviews.ts";
 import { createCapture } from "./capture.ts";
 import { runPostSyncSuggestions } from "../../categorize-suggest/core/hook.ts";
 import { createDiagnostics } from "./diagnostics.ts";
@@ -380,6 +382,11 @@ export async function runSync(
     }
 
     const result = await commitPlan(db, userId, opts.providerId, range, plan);
+    const reviewWarnings: string[] = [];
+    const reviews = await persistReviewsSafely(db, userId, opts.providerId, plan, (m) => {
+      log.warn(m);
+      reviewWarnings.push(m);
+    });
     if (result.importId) {
       const extras: string[] = [];
       if (result.linked > 0) extras.push("los movimientos enlazados conservan su enlace");
@@ -406,6 +413,9 @@ export async function runSync(
     if (result.created > 0) await suggest();
     for (const m of missing) out(`AVISO: ${missingLinkedWarning(m)}`);
     for (const w of providerWarnings()) out(`AVISO: ${w}`);
+    if (reviews && reviews.open > 0) {
+      out(`Por revisar en la app: ${reviews.open} (Movimientos → Por revisar, ${REVIEWS_PATH}).`);
+    }
     success = true;
     return {
       committed: true,
@@ -423,7 +433,8 @@ export async function runSync(
       reviewFingerprints: summarizePlan(opts.providerId, plan),
       unlinkedAccounts,
       missingLinked,
-      warnings: providerWarnings(),
+      warnings: [...providerWarnings(), ...reviewWarnings],
+      openReviews: reviews?.open ?? null,
     };
   } catch (e) {
     if (created?.isBrowserOpen()) {
