@@ -280,7 +280,8 @@ export async function runSync(
         reviewFingerprints: [],
         unlinkedAccounts,
         missingLinked,
-        };
+        warnings: providerWarnings(),
+      };
     }
 
     const items: { account: LinkedAccount; movement: ExternalMovement }[] = [];
@@ -391,7 +392,8 @@ export async function runSync(
         reviewFingerprints: summarizePlan(opts.providerId, plan),
         unlinkedAccounts,
         missingLinked,
-        };
+        warnings: providerWarnings(),
+      };
     }
 
     const result = await commitPlan(db, userId, opts.providerId, range, plan);
