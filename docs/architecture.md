@@ -94,8 +94,8 @@ Consultas por carga de pantalla (todas filtradas por `user_id`, agregadas en SQL
 |---|---|---|
 | Shell, login, navegación | 0 | Prerender estático (`cacheComponents`), sale de la CDN. |
 | Sesión (`requireUser`) | 0 (≈1 llamada a Neon Auth cada ~5 min) | El proxy valida la cookie JWT localmente; la re-emisión periódica consulta `neon_auth` en la misma base, así que también cuenta como actividad de cómputo. |
-| `/dashboard` | 4 | Saldos, resumen del periodo, presupuestos y últimos 5 movimientos. Q2 = `db.batch` con 5 sentencias (resumen del periodo, categorías activas, conteo de pendientes, gasto por categoría con tasas y conteo de revisiones abiertas con el índice parcial `sync_reviews_user_open_idx`; una sola petición HTTP); +1 solo si falla la consulta de tasas (reintento sin tasas); +1 la primera vez si hay que sembrar categorías. Los últimos movimientos incluyen el `receiptId` en la misma consulta. |
-| `/cuentas` | 1 | `listAccountsQuery` (saldo calculado en SQL). |
+| `/dashboard` | 4 | Saldos (con su conciliación), resumen del periodo, presupuestos y últimos 5 movimientos. Q2 = `db.batch` con 5 sentencias (resumen del periodo, categorías activas, conteo de pendientes, gasto por categoría con tasas y conteo de revisiones abiertas con el índice parcial `sync_reviews_user_open_idx`; una sola petición HTTP); +1 solo si falla la consulta de tasas (reintento sin tasas); +1 la primera vez si hay que sembrar categorías. Los últimos movimientos incluyen el `receiptId` en la misma consulta. |
+| `/cuentas` | 1 | `listAccountsQuery` (saldo calculado en SQL; incluye la conciliación con el último snapshot, sin consulta extra). |
 | `/movimientos` (incluye transferencias) | 3 | Cuentas, categorías y página de 50 por cursor; la página incluye `left join receipts` para el icono del ticket (sin consulta extra). |
 | `/movimientos/exportar` (descarga CSV) | 1 | Route handler GET; una consulta por rango (≤ 366 días, ≤ 10.000 filas), sin paginar. |
 | `/movimientos/importar` | 3 | Cuentas, categorías y últimas 10 importaciones. Confirmar una importación: 4 (cuentas, categorías, duplicados, una sentencia de inserción en bloque). Exportación de banco: vista previa 5 (en paralelo: cuentas+enlace, categorías, historial agregado, `external_id` existentes, ventana ±3 días); confirmar 5 + 1 sentencia. |
@@ -109,8 +109,9 @@ Consultas por carga de pantalla (todas filtradas por `user_id`, agregadas en SQL
 | `/tickets/[id]` | 1 | Cabecera, movimiento y cuenta enlazados y líneas en una consulta (`json_agg`). |
 | «Convertir en transferencia» (#89) | 1 al abrir (+1 por búsqueda o «Ver más») | Diálogo: 1 consulta acotada. Convertir (a): 1 sentencia; (b): 2 lecturas en paralelo + 1 sentencia; volver: 1 sentencia; +2 lecturas de diagnóstico solo si falla. |
 | Resolver una revisión (#115) | 1 lectura + 1 sentencia | Más 1–2 lecturas de diagnóstico solo si falla, y el re-render por `revalidatePath`. |
+| «Ajustar saldo» (#116) | 1 sentencia (+1 lectura de moneda en modo manual; +1 de diagnóstico solo si falla) | Más las consultas de la página re-renderizada por `revalidatePath`. La vista previa se calcula en el cliente. |
 | Mutación (Server Action) | 1–2 (+ diagnóstico solo si falla) + las consultas de la página re-renderizada por `revalidatePath` | Movimiento o transferencia: lectura de moneda + sentencia única. Categorizar o deshacer: 1 sentencia. |
-| `pnpm bank-sync` (local) | ~8 por corrida (+1 transacción con `--commit`, +1 transacción de revisiones con `--commit`) | Despierta Neon una vez; uso manual y esporádico, no pasa por Vercel. |
+| `pnpm bank-sync` (local) | ~8 por corrida (+1 transacción con `--commit`, +1 transacción de revisiones con `--commit`; +2 sentencias con `--commit` si el proveedor informa saldos) | Despierta Neon una vez; uso manual y esporádico, no pasa por Vercel. |
 
 - **Sin polling:** el grep `setInterval|setTimeout|router.refresh|next/image|<img|remotePatterns` sobre `src`, y `crons` en `vercel.json`, no devuelven resultados (al momento de MT-10; la única coincidencia de `next/image` es el matcher de `src/proxy.ts`, que excluye `_next/image`).
 - **Neon** (uso personal): compute de 0,25 CU con scale-to-zero a 5 min. Una sesión de ~5 min mantiene el compute despierto ~10 min (uso + cola de 5 min) ≈ 0,04 CU-h. Con 3–10 sesiones al día, **≈ 4–13 CU-h/mes** frente a 100. Almacenamiento: ~200 B por movimiento con índices; 10.000 movimientos ≈ 2–4 MB.
@@ -159,6 +160,9 @@ Una transferencia son dos filas `transfer` con el mismo `transfer_group_id`: la 
 ### `account_links`
 `id`, `user_id`, `account_id` (FK a `accounts`, `on delete cascade`), `provider`, `external_ref`, `created_at`; único `(user_id, provider, external_ref)`. Enlaza una cuenta externa de un proveedor de bank-sync con una cuenta de moneytor. Solo la usan los scripts locales (ver [Bank-sync](#bank-sync-scripts-locales)).
 
+### `account_balance_snapshots`
+`id`, `user_id`, `account_id` (FK a `accounts`, `on delete cascade`), `as_of` (date), `balance_minor` (bigint, signo de moneytor: la deuda de una tarjeta es negativa), `source`, `created_at`; único `(account_id, as_of, source)` y check `source ~ '^(manual|bank-sync:[a-z0-9-]+|import:[a-z0-9-]+)$'` (migración `0012`). Saldo real que informó el banco (o el usuario) en una fecha: uno por cuenta, día y fuente; el último gana. Ver [Conciliación de saldos](#conciliación-de-saldos-116).
+
 ### `budgets`
 `id`, `user_id`, `category_id` (`on delete no action`), `period` (`weekly` | `monthly`), `amount_minor` (bigint, check > 0), `currency` (check `^[A-Z]{3}$`), `starts_on`, `created_at`, `updated_at`. El progreso se calcula al leer. Índice único `budgets_user_category_period_currency_uq` sobre `(user_id, category_id, period, currency)` (migración `0002`): se permite semanal y mensual para la misma categoría, o la misma categoría en dos monedas. Los presupuestos se **borran** (sin archivado; nada los referencia). `starts_on` es `min(hoy, inicio del periodo visto)` (`budgetStartsOn` en `src/lib/periods.ts`): al crear mirando un periodo pasado (`?fecha=`), el presupuesto empieza en ese periodo (lunes o día 1 según su tipo) y aparece en esa vista y en las siguientes; mirando hoy o el futuro, empieza hoy. Aparece en todo periodo cuyo fin sea `>= starts_on`, y el primer periodo cuenta completo.
 
@@ -177,6 +181,7 @@ Una transferencia son dos filas `transfer` con el mismo `transfer_group_id`: la 
 ### Reglas
 - El saldo se calcula, no se guarda: `initial_balance_minor + Σ movimientos`.
 - Los totales de ingresos/gastos (resúmenes, presupuestos, dashboard) filtran `type in ('income','expense')` y suman el **monto que cuenta** (`countedMinorSql`, `src/db/reversal-sql.ts`): las devoluciones vinculadas no cuentan y los gastos con devolución cuentan por su neto. Las transferencias y las devoluciones solo afectan saldos.
+- La conciliación compara `initial_balance_minor + Σ(occurred_at <= as_of)` contra el snapshot vigente de la cuenta (#116).
 - `transactions_app_conversion_type_check`: solo una fila `transfer` puede llevar `app_converted_at` (#89).
 - Toda tabla lleva `user_id` y toda consulta filtra por el `userId` de la sesión.
 - Cuentas y categorías se archivan con `archived_at`; una categoría sin uso se puede eliminar.
@@ -276,6 +281,16 @@ Pantalla `/movimientos/por-revisar` (#115). Guarda lo que bank-sync deja en `rev
 - **Umbrales**: aviso desde 80 %, excedido desde 100 % (comparación con `BigInt`, sin float).
 - **Otros periodos**: `?fecha=YYYY-MM-DD` muestra, para cada presupuesto, el periodo de su tipo que contiene esa fecha.
 - **Escrituras**: crear solo con categorías de gasto activas del usuario, validado en un `INSERT ... SELECT ... FOR SHARE`; editar monto, periodo y moneda (la categoría no se cambia).
+
+## Conciliación de saldos (#116)
+
+- **Snapshot vigente:** el último por cuenta, `as_of desc, created_at desc`, de cualquier fuente. Un upsert por `(cuenta, día, fuente)` deja solo el último de cada día.
+- **Quién lo escribe:** `pnpm bank-sync --commit` (`bank-sync:<proveedor>`), el import web `.xls` (`import:santander-es`, dentro de `bankImportSql`) y «Ajustar saldo» en modo manual (`manual`).
+- **Signo:** `snapshotBalanceMinor` (`src/lib/balance-reconciliation.ts`): cuentas tal cual; tarjetas `−utilizado`, o `+(disponible − cupo)` si el disponible supera el cupo.
+- **Lectura:** `listAccountsQuery` calcula en la misma consulta el saldo de la app a la fecha del snapshot (`initial + Σ(occurred_at <= as_of)`); la diferencia es `app − banco`. `/cuentas` y el dashboard la muestran; el dashboard no suma consultas.
+- **«Ajustar saldo»:** modo banco, `initial = banco − Σ(occurred_at <= as_of)` con el snapshot leído en el servidor (el cliente no manda el monto); modo manual, el usuario escribe el saldo real de hoy y `initial = real − Σ(todos los movimientos)`, además de guardar un snapshot `manual` de hoy. Una sola sentencia con verificación de propiedad. Los movimientos no cambian. Caso borde: con movimientos de fecha futura, la línea de conciliación mostrará una diferencia igual a esos movimientos.
+- **Antes/después:** la vista previa se calcula en el cliente con los datos ya cargados (`previewAdjustment`); el servidor recalcula siempre.
+- **Aviso de la agenda:** `RunSummary.balanceDiffs` (huellas de diferencias ≠ 0) y `seenBalanceDiffs` en `state.json`.
 
 ## Dashboard
 
