@@ -1,4 +1,5 @@
 // Wrapper de la corrida programada: un hijo `pnpm bank-sync` por proveedor, en secuencia.
+import { rotateDiagnostics } from "../core/diagnostics.ts";
 import { acquireLock, readLock, releaseLock } from "../core/lock.ts";
 import type { BankSyncErrorCode } from "../core/errors.ts";
 import { parseEventLine } from "../core/events.ts";
@@ -54,6 +55,7 @@ export async function runScheduled(
   const startedAt = deps.now();
   const today = todayInTimeZone("America/Santiago", startedAt);
   rotateLogs(paths.logsDir, today, config.keepDays);
+  const rotatedDiag = rotateDiagnostics(repoRoot, today, config.keepDays);
 
   const scrubber = createSecretScrubber();
   const log = openRunLog(paths.logsDir, today, (s) => scrubber.text(s), deps.clock);
@@ -63,6 +65,9 @@ export async function runScheduled(
   };
 
   say("agenda", `Inicio (${trigger}); proveedores: ${config.providers.join(", ")}`);
+  if (rotatedDiag.deleted.length > 0) {
+    say("agenda", `Diagnósticos de más de ${config.keepDays} días borrados: ${rotatedDiag.deleted.length}.`);
+  }
 
   const token = deps.randomToken();
   const lock = acquireLock(

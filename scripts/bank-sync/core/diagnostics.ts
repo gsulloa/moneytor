@@ -1,8 +1,11 @@
 // Diagnóstico de fallos previos al login (siempre activo). El texto visible se guarda tal cual
 // (herramienta personal); nunca HTML, URL con query, cookies, storage, headers ni tokens, y los
 // secretos registrados se ocultan. Carpeta 0700 y archivos 0600 en `.bank-sync/diagnostics/`.
+import { existsSync, lstatSync, readdirSync, rmSync } from "node:fs";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { addDays } from "../../../src/lib/periods.ts";
+import { isValidIsoDate } from "../../../src/lib/transactions.ts";
 import { stamp } from "./capture.ts";
 import type { Logger, ProviderId } from "./provider.ts";
 import type { SecretScrubber } from "./secrets.ts";
@@ -104,4 +107,47 @@ export function describeAge(ms: number): string {
   const h = Math.floor(ms / 3_600_000);
   if (h < 48) return `${h} h`;
   return `${Math.floor(ms / 86_400_000)} d`;
+}
+
+// Nombre de carpeta: `<proveedor>-AAAAMMDD-HHMMSS[-<caso>]` (ver `createDiagnostics`).
+export const DIAG_DIR_DATE_RE = /-(\d{4})(\d{2})(\d{2})-\d{6}(?:-|$)/;
+
+/** Carpetas con fecha anterior a (today - (keepDays - 1)); mismo criterio que `logsToDelete`. */
+export function diagnosticsToDelete(names: readonly string[], today: string, keepDays: number): string[] {
+  const cutoff = addDays(today, -(keepDays - 1));
+  return names.filter((n) => {
+    const m = DIAG_DIR_DATE_RE.exec(n);
+    if (m === null) return false;
+    const iso = `${m[1]}-${m[2]}-${m[3]}`;
+    return isValidIsoDate(iso) && iso < cutoff;
+  });
+}
+
+/** Borra solo carpetas (no symlinks ni archivos) de diagnóstico vencidas. Nunca lanza. */
+export function rotateDiagnostics(
+  root: string,
+  today: string,
+  keepDays: number,
+): { deleted: string[] } {
+  const dir = join(root, ".bank-sync", "diagnostics");
+  const deleted: string[] = [];
+  if (!existsSync(dir)) return { deleted };
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return { deleted };
+  }
+  for (const n of diagnosticsToDelete(names, today, keepDays)) {
+    try {
+      const path = join(dir, n);
+      const st = lstatSync(path);
+      if (!st.isDirectory() || st.isSymbolicLink()) continue;
+      rmSync(path, { recursive: true, force: true });
+      deleted.push(n);
+    } catch {
+      // se reintenta en la próxima corrida
+    }
+  }
+  return { deleted };
 }

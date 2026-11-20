@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { createDiagnostics, describeAge, safeUrlPath } from "./diagnostics.ts";
+import { createDiagnostics, describeAge, diagnosticsToDelete, rotateDiagnostics, safeUrlPath } from "./diagnostics.ts";
 import type { Logger } from "./provider.ts";
 import { createSecretScrubber } from "./secrets.ts";
 
@@ -116,4 +116,36 @@ test("describeAge", () => {
   assert.equal(describeAge(12.5 * 3_600_000), "12 h");
   assert.equal(describeAge(72 * 3_600_000), "3 d");
   assert.equal(describeAge(-1), "0 min");
+});
+
+test("diagnosticsToDelete: solo fechas válidas anteriores al corte", () => {
+  assert.deepEqual(
+    diagnosticsToDelete(
+      [
+        "falabella-20261001-093000-aviso-x",
+        "santander-es-20261109-120000-home-antibot",
+        "falabella-20261110-090000",
+        "notas.txt",
+        "falabella-20261399-000000-x",
+      ],
+      "2026-11-10",
+      14,
+    ),
+    ["falabella-20261001-093000-aviso-x"],
+  );
+});
+
+test("rotateDiagnostics: borra la carpeta vieja y conserva archivos sueltos y recientes", () => {
+  const root = tmp();
+  const dir = join(root, ".bank-sync", "diagnostics");
+  assert.deepEqual(rotateDiagnostics(root, "2026-11-10", 14), { deleted: [] });
+  mkdirSync(join(dir, "falabella-20261001-093000-aviso"), { recursive: true });
+  writeFileSync(join(dir, "falabella-20261001-093000-aviso", "meta.json"), "{}");
+  mkdirSync(join(dir, "falabella-20261109-093000-aviso"), { recursive: true });
+  writeFileSync(join(dir, "falabella-20261001-093000-x.txt"), "x");
+  const r = rotateDiagnostics(root, "2026-11-10", 14);
+  assert.deepEqual(r.deleted, ["falabella-20261001-093000-aviso"]);
+  assert.equal(existsSync(join(dir, "falabella-20261001-093000-aviso")), false);
+  assert.equal(existsSync(join(dir, "falabella-20261109-093000-aviso")), true);
+  assert.equal(existsSync(join(dir, "falabella-20261001-093000-x.txt")), true);
 });
