@@ -1,6 +1,8 @@
 // Wrapper de la corrida programada: un hijo `pnpm bank-sync` por proveedor, en secuencia.
+import { mkdirSync } from "node:fs";
 import { rotateDiagnostics } from "../core/diagnostics.ts";
 import { acquireLock, readLock, releaseLock } from "../core/lock.ts";
+import { EXIT_CODES } from "../core/errors.ts";
 import type { BankSyncErrorCode } from "../core/errors.ts";
 import { parseEventLine } from "../core/events.ts";
 import type { RunSummary } from "../core/events.ts";
@@ -8,7 +10,15 @@ import { createSecretScrubber } from "../core/secrets.ts";
 import { todayInTimeZone } from "../../../src/lib/periods.ts";
 import { modeFor } from "./config.ts";
 import type { ScheduleConfig } from "./config.ts";
-import { CHILD_TIMEOUT_MS, schedulePaths, SYNC_ENTRY } from "./constants.ts";
+import { chromiumFailedNotification, ensureChromium } from "./chromium.ts";
+import type { ChromiumProbe } from "./chromium.ts";
+import {
+  CHILD_TIMEOUT_MS,
+  CHROMIUM_INSTALL_TIMEOUT_MS,
+  playwrightCliPath,
+  schedulePaths,
+  SYNC_ENTRY,
+} from "./constants.ts";
 import { readCredentials } from "./keychain.ts";
 import { logFileName, openRunLog, rotateLogs } from "./logs.ts";
 import type { Notification } from "./notify.ts";
@@ -24,6 +34,8 @@ export type ScheduledRunDeps = {
   config: ScheduleConfig;
   runner: SystemRunner;
   spawnChild: SpawnChild;
+  /** Chromium de Playwright en la ruta estable (#126). */
+  chromium: ChromiumProbe;
   notify: (n: Notification) => Promise<void>;
   now: () => Date;
   pid: number;
@@ -97,8 +109,58 @@ export async function runScheduled(
 
   let state: ScheduleState = readState(paths.state);
   let failed = false;
+  let preflightFailed = false;
   try {
-    for (const p of config.providers) {
+    const active = config.providers.filter((p) => !providerState(state, p).paused);
+    if (active.length > 0) {
+      const chromium = await ensureChromium({
+        probe: deps.chromium,
+        prepareDir: () => mkdirSync(deps.chromium.browsersPath, { recursive: true, mode: 0o700 }),
+        install: async () => {
+          const env: NodeJS.ProcessEnv = { ...deps.env, PLAYWRIGHT_BROWSERS_PATH: deps.chromium.browsersPath };
+          for (const k of Object.keys(env)) if (CREDENTIAL_ENV_RE.test(k)) delete env[k];
+          const r = await deps.spawnChild({
+            command: config.nodePath,
+            args: [playwrightCliPath(repoRoot), "install", "chromium"],
+            cwd: repoRoot,
+            env,
+            timeoutMs: CHROMIUM_INSTALL_TIMEOUT_MS,
+            signal: deps.signal,
+            onStdoutLine: (l) => say("chromium", l),
+            onStderrLine: (l) => say("chromium", l),
+          });
+          if (r.timedOut) return { ok: false, detail: "superó 5 min" };
+          if (r.aborted) return { ok: false, detail: "interrumpida" };
+          return r.exitCode === 0
+            ? { ok: true }
+            : { ok: false, detail: `código ${r.exitCode ?? "sin código"}` };
+        },
+        log: (t) => say("agenda", t),
+      });
+      if (chromium.status === "failed") {
+        say("agenda", chromium.message);
+        await notify(chromiumFailedNotification());
+        const at = deps.now().toISOString();
+        const providers = { ...state.providers };
+        for (const p of active) {
+          providers[p] = {
+            ...providerState(state, p),
+            lastRun: {
+              at,
+              finishedAt: at,
+              trigger,
+              exitCode: null,
+              code: "config",
+              summary: "Falta Chromium",
+            },
+          };
+        }
+        state = { ...state, providers };
+        writeState(paths.state, state);
+        preflightFailed = true;
+      }
+    }
+    for (const p of preflightFailed ? [] : config.providers) {
       if (deps.signal?.aborted) break;
       const ps = providerState(state, p);
       const at = deps.now().toISOString();
@@ -216,5 +278,5 @@ export async function runScheduled(
     releaseLock(paths.lock, token);
     say("agenda", "Fin");
   }
-  return failed ? 1 : 0;
+  return preflightFailed ? EXIT_CODES.config : failed ? 1 : 0;
 }

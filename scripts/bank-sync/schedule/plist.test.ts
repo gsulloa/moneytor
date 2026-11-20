@@ -23,7 +23,18 @@ const base: PlistInput = {
   ],
   stdoutPath: "/Users/u/dev/moneytor/.bank-sync/logs/launchd.out.log",
   stderrPath: "/Users/u/dev/moneytor/.bank-sync/logs/launchd.err.log",
+  browsersPath: "/Users/u/.bank-sync/ms-playwright",
 };
+
+test("buildPlist: incluye PLAYWRIGHT_BROWSERS_PATH fuera de Library/Caches", () => {
+  const xml = buildPlist(base);
+  assert.ok(
+    xml.includes(
+      "<key>PLAYWRIGHT_BROWSERS_PATH</key>\n    <string>/Users/u/.bank-sync/ms-playwright</string>",
+    ),
+  );
+  assert.ok(!xml.includes("Library/Caches"));
+});
 
 test("buildPlist: con codexBin agrega MONEYTOR_CODEX_BIN", () => {
   const xml = buildPlist({ ...base, codexBin: "/opt/x/codex" });
@@ -54,6 +65,8 @@ const EXPECTED = `<?xml version="1.0" encoding="UTF-8"?>
     <string>/Users/u</string>
     <key>PATH</key>
     <string>/Users/u/.nvm/versions/node/v24.15.0/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>PLAYWRIGHT_BROWSERS_PATH</key>
+    <string>/Users/u/.bank-sync/ms-playwright</string>
   </dict>
   <key>StartCalendarInterval</key>
   <array>

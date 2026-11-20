@@ -18,6 +18,8 @@ import {
 } from "./constants.ts";
 import type { SchedulableProviderId } from "./constants.ts";
 import { addArgs, CREDENTIAL_FIELDS, deleteArgs, findArgs, hasCredential } from "./keychain.ts";
+import { checkChromium, describeChromium, ensureChromium, playwrightInstallCmd } from "./chromium.ts";
+import type { ChromiumProbe } from "./chromium.ts";
 import { bootoutCmd, bootstrapCmd, buildPlist, enableCmd, formatCmd, parseLaunchctlPrint, printCmd } from "./plist.ts";
 import { providerState, readState, setPause, writeState } from "./state.ts";
 import type { SystemRunner } from "./system.ts";
@@ -37,6 +39,8 @@ export type CommandDeps = {
   isAlive?: (pid: number) => boolean;
   /** Ruta absoluta de codex; null = no se encontró (se avisa); undefined = no aplica. */
   codexBin?: string | null;
+  /** Chromium de Playwright en la ruta estable (#126). */
+  chromium: ChromiumProbe;
 };
 export type InstallOptions = {
   email: string | null;
@@ -160,6 +164,7 @@ export async function install(o: InstallOptions, d: CommandDeps): Promise<number
     stdoutPath: paths.launchdOut,
     stderrPath: paths.launchdErr,
     codexBin: d.codexBin ?? null,
+    browsersPath: d.chromium.browsersPath,
   });
   if (d.codexBin === null) {
     out(
@@ -175,12 +180,37 @@ export async function install(o: InstallOptions, d: CommandDeps): Promise<number
     out(plist.replace(/\n$/, ""));
     out(`--- ${paths.config} ---`);
     out(JSON.stringify(config, null, 2));
+    const c = await checkChromium(d.chromium);
+    if (c.present) {
+      out(`(dry-run) Chromium presente en ${c.path}.`);
+    } else if (c.path !== null) {
+      out(
+        `(dry-run) falta Chromium en ${c.path}; se instalaría: $ ${formatCmd(playwrightInstallCmd(d.nodePath, repoRoot, d.chromium.browsersPath))}`,
+      );
+    } else {
+      out(`(dry-run) ${describeChromium(c)}`);
+    }
     out("--- comandos ---");
     out(`$ ${formatCmd(bootoutCmd(d.uid))}`);
     out(`$ ${formatCmd(enableCmd(d.uid))}`);
     out(`$ ${formatCmd(bootstrapCmd(d.uid, paths.plist))}`);
     out("(dry-run) no se escribió nada.");
     return 0;
+  }
+
+  const chromium = await ensureChromium({
+    probe: d.chromium,
+    prepareDir: () => mkdirSync(d.chromium.browsersPath, { recursive: true, mode: 0o700 }),
+    install: async () => {
+      const code = await d.runner.interactive(
+        playwrightInstallCmd(d.nodePath, repoRoot, d.chromium.browsersPath),
+      );
+      return code === 0 ? { ok: true } : { ok: false, detail: `código ${code}` };
+    },
+    log: out,
+  });
+  if (chromium.status === "failed") {
+    out(`Aviso: ${chromium.message} La próxima corrida programada intentará instalarlo.`);
   }
 
   mkdirSync(paths.dir, { recursive: true, mode: 0o700 });
@@ -206,6 +236,7 @@ export async function install(o: InstallOptions, d: CommandDeps): Promise<number
     `Agenda instalada: ${providers.map((p) => SCHEDULE_LABELS[p]).join(", ")}. Horarios: ${config.times.join(", ")}. Próxima corrida: ${describeNextRun(times.times, { hour: now.getHours(), minute: now.getMinutes() })}.`,
   );
   out(modesLine);
+  out(`Navegador: ${d.chromium.browsersPath} (PLAYWRIGHT_BROWSERS_PATH).`);
   if (providers.some((p) => modes[p] === "headful")) {
     out(
       "Aviso: los bancos con ventana abren Chromium unos 60 s en cada horario; tu sesión de macOS debe estar activa (con la pantalla desbloqueada).",
@@ -288,6 +319,7 @@ export async function status(d: CommandDeps): Promise<number> {
   }
   d.out(`Email: ${config.email}`);
   if (!existsSync(config.nodePath)) d.out(`ATENCIÓN: node no existe en ${config.nodePath}: reinstala.`);
+  d.out(describeChromium(await checkChromium(d.chromium)));
   if (lockLine) d.out(lockLine);
 
   const state = readState(paths.state);

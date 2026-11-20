@@ -10,7 +10,7 @@ Scripts **locales** (`pnpm bank-sync <proveedor> --email <email>`) que bajan los
 pnpm install
 ```
 
-- Solo para bancos que usan navegador: `pnpm exec playwright install chromium`. Nunca se instala en `postinstall`.
+- Solo para bancos que usan navegador: `PLAYWRIGHT_BROWSERS_PATH=~/.bank-sync/ms-playwright pnpm exec playwright install chromium` (o `pnpm bank-sync:schedule install`, que lo instala si falta). bank-sync busca Chromium en `~/.bank-sync/ms-playwright` (no en `~/Library/Caches`, que macOS puede purgar); si ya tienes `PLAYWRIGHT_BROWSERS_PATH` definida, se respeta. Nunca se instala en `postinstall`.
 - `.env.local` con `DATABASE_URL` / `DATABASE_URL_UNPOOLED` (por ejemplo con `vercel env pull .env.local`). Se usa `DATABASE_URL_UNPOOLED` si existe. El script muestra `host:puerto/base` al iniciar para que confirmes a qué base apunta.
 
 ## Uso
@@ -351,7 +351,7 @@ aplican (error de uso si se combinan).
 - «No hay un Chrome escuchando en …»: corre `pnpm bank-sync chrome`.
 - «Chrome se abrió pero no responde»: cierra el Chrome que use ese perfil y repite.
 
-**Test opcional.** `pnpm test:connect` (requiere el Chromium de Playwright; sin red).
+**Test opcional.** `pnpm test:connect` (requiere el Chromium de Playwright en `~/.bank-sync/ms-playwright`; sin red).
 
 ## Seguridad y advertencias
 
@@ -385,12 +385,13 @@ polling en Vercel o Neon: todo corre en tu Mac. Wise y Santander España no se a
 | Ítems en revisión | Se guardan en la base (`sync_reviews`) con `--commit` y se resuelven en la app (`/movimientos/por-revisar`). La notificación sigue disparándose solo con huellas no vistas (`sha256(proveedor\|cuenta\|id)` truncada; no se guardan glosas). |
 | Diferencias de saldo | Igual que los ítems en revisión: huella `sha256(proveedor\|cuenta\|diferencia)` truncada, sin fecha (una diferencia que se mantiene no se re-notifica); se guarda en `seenBalanceDiffs` de `state.json`. |
 | Timeout | 15 min por banco; al vencer se corta el proceso y se notifica. |
+| Navegador | Chromium de Playwright en `~/.bank-sync/ms-playwright` (0700), fijado con `PLAYWRIGHT_BROWSERS_PATH` en el plist. Si falta, cada corrida lo reinstala una vez antes de los bancos (timeout 5 min). |
 | Desinstalar | Quita el agente, `schedule.json`, `state.json` y el lock. Conserva logs, sesiones y, salvo `--forget-credentials`, el Llavero. |
 
 ### Antes de instalar
 
 1. `.env.local` con `DATABASE_URL` (las corridas leen el mismo archivo que la CLI).
-2. `pnpm exec playwright install chromium`.
+2. Nada: `install` instala Chromium en `~/.bank-sync/ms-playwright` si falta.
 3. Las cuentas del banco enlazadas (`--link`) y **una corrida manual por banco** para dejar la sesión guardada:
    `pnpm bank-sync bancochile --email tu@email.com --headful --save-session` (y lo mismo con `falabella`).
 4. Instala desde tu checkout principal, no desde un worktree ni desde carpetas protegidas por macOS
@@ -407,7 +408,24 @@ credenciales, `install` llama a `security add-generic-password` con `-w` **al fi
 `security` pide el valor con su propio prompt oculto («password data for new item», dos veces). Así el
 RUT y la clave **no pasan por argv**, no salen en `ps` ni en el historial. El trade-off es que
 escribes cada valor dos veces. El plist no usa pnpm: ejecuta `node` (ruta absoluta de la versión con
-que instalaste) más `node_modules/tsx/dist/cli.mjs`, con `PATH` y `HOME` explícitos.
+que instalaste) más `node_modules/tsx/dist/cli.mjs`, con `PATH`, `HOME` y `PLAYWRIGHT_BROWSERS_PATH` explícitos.
+
+### Navegador (Chromium)
+
+Chromium vive en `~/.bank-sync/ms-playwright` y no en `~/Library/Caches/ms-playwright` (la ruta por
+defecto de Playwright), porque macOS purga esa carpeta por presión de disco (episodios de noviembre
+2026) y la agenda fallaba con «Falta Chromium para Playwright». Si ya definiste
+`PLAYWRIGHT_BROWSERS_PATH`, se respeta.
+
+- **Autoreparación.** Antes de lanzar los bancos (y tras tomar el lock), cada corrida verifica que
+  Chromium exista. Si falta, lo reinstala **una vez** (`playwright install chromium`, timeout 5 min) y
+  lo deja en el log: «Falta Chromium en …» y «Chromium reinstalado (vNNNN)». Si falla, notifica, no
+  lanza los bancos y sale con código `config` (3), sin reintentos hasta la próxima corrida.
+- Se omite si todos los bancos están pausados.
+- **Tras actualizar a esta versión**, corre `pnpm bank-sync:schedule install --email …`: agrega la
+  variable al plist e instala Chromium en la ruta nueva. La carpeta vieja
+  `~/Library/Caches/ms-playwright` se puede borrar a mano si ningún otro proyecto la usa
+  (`pnpm pwa:icons` aún la usa).
 
 ### Credenciales en el Llavero
 
@@ -447,6 +465,7 @@ Título: `moneytor · <banco>`.
 | Timeout | La corrida superó 15 min y se cortó. | no |
 | Otro error | Falló (código). Revisa el log. | no |
 | Sin credenciales / Llavero bloqueado | Corre `install` / se reintenta en la próxima corrida. | no |
+| Falta Chromium y la reinstalación falló (título `moneytor · bank-sync`) | Falta Chromium y no se pudo reinstalar solo. Corre pnpm bank-sync:schedule install en una terminal. | no |
 
 Una corrida sin cambios no notifica.
 
@@ -465,7 +484,7 @@ confirmar el ingreso», así que la pausa es conservadora a propósito.
 
 ### Estado y logs
 
-- `pnpm bank-sync:schedule status`: si está cargado en launchd, próxima corrida, modo del navegador y última corrida por banco, pausas y si hay credenciales en el Llavero.
+- `pnpm bank-sync:schedule status`: si está cargado en launchd, próxima corrida, si Chromium está presente y dónde, modo del navegador y última corrida por banco, pausas y si hay credenciales en el Llavero.
 - `.bank-sync/logs/AAAA-MM-DD.log` (fecha `America/Santiago`, permisos 0600, 14 días; `--keep-days`). Cada línea pasa por el scrubber de secretos: la clave registrada se oculta; el RUT, los nombres y las glosas se ven completos.
 - `.bank-sync/diagnostics/` se rota con el mismo `--keep-days` al inicio de cada corrida programada (solo carpetas `<proveedor>-AAAAMMDD-HHMMSS-<caso>`). Las corridas manuales no rotan.
 - `launchd.out.log` y `launchd.err.log` se truncan si pasan de 1 MB.
@@ -509,6 +528,7 @@ Llavero. Al terminar imprime qué quedó.
 - «Faltan credenciales en el Llavero»: corre `pnpm bank-sync:schedule install` en una terminal.
 - «No se pudo leer el Llavero (¿está bloqueado?)»: el Mac tenía el Llavero cerrado (sesión bloqueada); se reintenta en la próxima corrida.
 - «Hay otra corrida de bank-sync en curso»: espera a que termine; si no hay ninguna, borra `.bank-sync/run.lock`.
+- «Falta Chromium para Playwright»: la agenda lo reinstala sola; en corridas manuales usa `PLAYWRIGHT_BROWSERS_PATH=~/.bank-sync/ms-playwright pnpm exec playwright install chromium` o `pnpm bank-sync:schedule install`. Si la reinstalación automática falla (sin red, sin disco), revisa el log del día y corre `install` en una terminal.
 - «launchctl bootstrap falló»: revisa que el repo no esté en una carpeta protegida y que `status` no muestre un servicio ya cargado.
 
 ## Agregar un proveedor
@@ -707,7 +727,7 @@ pnpm bank-sync bancochile --email tu@email.com [--rut 12345678-9] [--headful] [-
 | `--rut` | `BANCOCHILE_RUT` | RUT del titular, con o sin puntos y guion. Se normaliza y se valida el dígito verificador antes de abrir el navegador. |
 | `--password` | `BANCOCHILE_PASSWORD` | Clave de internet (secreto; se pide oculta si falta). |
 
-Requisito: `pnpm exec playwright install chromium`.
+Requisito: `PLAYWRIGHT_BROWSERS_PATH=~/.bank-sync/ms-playwright pnpm exec playwright install chromium`.
 
 ### Qué se importa
 
@@ -746,7 +766,7 @@ Requisito: `pnpm exec playwright install chromium`.
 ### Primera corrida real
 
 ```bash
-pnpm exec playwright install chromium   # una vez
+PLAYWRIGHT_BROWSERS_PATH=~/.bank-sync/ms-playwright pnpm exec playwright install chromium   # una vez
 export BANCOCHILE_RUT=12.345.678-9      # tu RUT; la clave la pide oculta
 pnpm bank-sync bancochile --email tu@email.com --headful --link --capture .bank-sync/captures
 ```
@@ -795,7 +815,7 @@ porque el Turnstile de Cloudflare suele bloquear el Chromium de Playwright. El f
 **Primera corrida:**
 
 ```bash
-pnpm exec playwright install chromium   # una sola vez
+PLAYWRIGHT_BROWSERS_PATH=~/.bank-sync/ms-playwright pnpm exec playwright install chromium   # una sola vez
 pnpm bank-sync wise --email tu@email.com --headful --save-session --link --capture .bank-sync/captures
 ```
 
