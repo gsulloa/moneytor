@@ -1,4 +1,4 @@
-// Test manual OPCIONAL (no lo corre `pnpm test`). Requiere `pnpm exec playwright install chromium`.
+// Test manual OPCIONAL (no lo corre `pnpm test`). Requiere Chromium en `~/.bank-sync/ms-playwright`.
 // Correr con `pnpm test:connect`. Sin red.
 // Lanza el Chromium de Playwright como proceso externo (imita un Chrome del usuario con depuración
 // remota) y verifica que connectBrowser lo deja vivo y solo cierra su propia pestaña.

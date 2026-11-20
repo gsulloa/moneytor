@@ -561,14 +561,14 @@ pnpm bank-sync falabella --email tu@email.com [--rut 12345678-9] [--password …
 | `--rut` | `FALABELLA_RUT` | RUT del titular, con o sin puntos y guion. Se valida el dígito verificador antes de abrir el navegador. |
 | `--password` | `FALABELLA_PASSWORD` | Clave internet (secreto; se pide oculta si falta). |
 
-Requisito: `pnpm exec playwright install chromium` (una vez).
+Requisito: Chromium en `~/.bank-sync/ms-playwright` (`pnpm bank-sync:schedule install` lo instala si falta; ver «Navegador (Chromium)»).
 
 ### Primera corrida real (dry-run)
 
 Un solo login, con `--link` incluido:
 
 ```bash
-pnpm exec playwright install chromium    # una vez
+PLAYWRIGHT_BROWSERS_PATH=~/.bank-sync/ms-playwright pnpm exec playwright install chromium    # una vez
 export FALABELLA_RUT=12345678-9           # o pásalo con --rut
 pnpm bank-sync falabella --email tu@email.com --headful --link --capture .bank-sync/captures --from 2026-10-01
 ```
