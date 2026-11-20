@@ -96,7 +96,9 @@ Consultas por carga de pantalla (todas filtradas por `user_id`, agregadas en SQL
 | Sesión (`requireUser`) | 0 (≈1 llamada a Neon Auth cada ~5 min) | El proxy valida la cookie JWT localmente; la re-emisión periódica consulta `neon_auth` en la misma base, así que también cuenta como actividad de cómputo. |
 | `/dashboard` | 5 | Saldos (con su conciliación), resumen del periodo, presupuestos y últimos 5 movimientos. Q2 = `db.batch` con 5 sentencias (resumen del periodo, categorías activas, conteo de pendientes, gasto por categoría con tasas y conteo de revisiones abiertas con el índice parcial `sync_reviews_user_open_idx`; una sola petición HTTP); +1 solo si falla la consulta de tasas (reintento sin tasas); +1 la primera vez si hay que sembrar categorías. Los últimos movimientos incluyen el `receiptId` en la misma consulta. + historial compacto para sugerir en el ingreso rápido, en paralelo, ≤ 2.000 filas de 365 días. |
 | `/cuentas` | 1 | `listAccountsQuery` (saldo calculado en SQL; incluye la conciliación con el último snapshot, sin consulta extra). |
-| `/movimientos` (incluye transferencias) | 4 | Cuentas, categorías y página de 50 por cursor; la página incluye `left join receipts` para el icono del ticket (sin consulta extra). + historial compacto para «Nuevo movimiento» (ídem dashboard), en paralelo. |
+| `/movimientos` (incluye transferencias) | 4 + 1 | Cuentas, categorías y página de 50 por cursor + historial compacto para «Nuevo movimiento»; la página incluye `left join receipts` para el icono del ticket (sin consulta extra). +1: el badge «Duplicados» (#118), en su propio `<Suspense>`, solo sin `?cursor`: `db.batch` de 2 sentencias (candidatos y descartes). |
+| `/movimientos/duplicados` | 1 | `db.batch`: candidatos (una sentencia con self-join) y descartes del usuario. |
+| Resolver un grupo de duplicados | 1 + 1 | Una lectura del grupo y una sentencia todo-o-nada (borra y marca), más el re-render por `revalidatePath`. |
 | `/movimientos/exportar` (descarga CSV) | 1 | Route handler GET; una consulta por rango (≤ 366 días, ≤ 10.000 filas), sin paginar. |
 | `/movimientos/importar` | 3 | Cuentas, categorías y últimas 10 importaciones. La vista previa de plantilla (revisar duplicados) hace 4 consultas (cuentas, categorías e historial en paralelo + duplicados). Confirmar una importación: 4 (cuentas, categorías, duplicados, una sentencia de inserción en bloque). Exportación de banco: vista previa 5 (en paralelo: cuentas+enlace, categorías, historial agregado, `external_id` existentes, ventana ±3 días); confirmar 5 + 1 sentencia. |
 | `/movimientos/por-categorizar` | 4 | En paralelo: categorías, página de 50 por cursor, agregado de pendientes (conteo y grupos por `(type, note)`) e historial agregado; la página incluye las columnas de propuesta en la misma consulta. |
@@ -148,6 +150,8 @@ Eliminar solo borra categorías sin movimientos ni presupuestos; si tienen uso s
 
 #89: `app_converted_at` (timestamptz nullable; migración `0011`). Check `transactions_app_conversion_type_check` (solo `transfer` puede tenerla). Marca las filas convertidas en el lugar desde la app con «Convertir en transferencia»; la pata que crea el modo «crear la otra pata» queda en null, así que en un grupo con al menos una fila marcada la fila sin marca es la pata creada. Sin índice: se busca por `transfer_group_id`. Ver [Movimientos](#movimientos).
 
+#118: `duplicate_of` (uuid nullable, **sin FK**; migración `0014`). Check `transactions_duplicate_check` (solo `income`/`expense`, sin `reversal_group_id` y distinto del propio `id`). Marca una fila de banco (con `external_id`) confirmada como duplicado de otra: queda fuera de totales, saldos y listados. Sin FK a propósito: con `on delete set null` borrar la fila conservada resucitaría el duplicado, con `cascade` se borraría y bank-sync lo recrearía, y con `no action` se rompería el borrado normal; un uuid colgante es inocuo. Sin índice nuevo. Ver [Duplicados](#duplicados-118).
+
 #110: `reversal_group_id` (uuid nullable; migración `0010`). Check `transactions_reversal_type_check` (solo `income`/`expense` pueden tener grupo), índice único parcial `transactions_reversal_expense_uq` sobre `(reversal_group_id) where reversal_group_id is not null and type = 'expense'` (exactamente un gasto por grupo) e índice parcial `transactions_reversal_group_idx` sobre `(reversal_group_id) where reversal_group_id is not null`. Ver [Reversos y devoluciones](#reversos-y-devoluciones).
 
 Check `transactions_transfer_consistency`: una `transfer` debe tener `transfer_group_id` y `transfer_direction` y no tener `category_id`; un `income`/`expense` no puede tener `transfer_group_id` ni `transfer_direction`.
@@ -175,6 +179,9 @@ Una transferencia son dos filas `transfer` con el mismo `transfer_group_id`: la 
 ### `reversal_dismissals`
 `id`, `user_id`, `expense_id` y `income_id` (FK a `transactions`, `on delete cascade`), `created_at`. Único `(user_id, expense_id, income_id)`. Guarda los pares de propuestas de reverso que el usuario descartó (#110); el descarte es por par para no ocultar para siempre un ingreso recurrente.
 
+### `duplicate_dismissals`
+`id`, `user_id`, `group_key` (sha1 hex de los ids del grupo ordenados y unidos por `,`; check `^[0-9a-f]{40}$`), `created_at`. Único `(user_id, group_key)`. Sin FK a `transactions`: si cambia la composición del grupo la clave cambia y el grupo vuelve a mostrarse (#118).
+
 ### `sync_reviews`
 `id`, `user_id`, `account_id` (FK a `accounts`, `on delete cascade`), `provider`, `external_id`, `occurred_at` (date), `amount_minor` (bigint, check > 0), `currency` (check `^[A-Z]{3}$`), `description`, `entry_type` (`income` | `expense`), `direction` (`in` | `out`, consistente con `entry_type`), `reason_code`, `reason_text`, `candidate_ids` (jsonb, arreglo de hasta 10 ids de movimientos), `first_seen_at`, `last_seen_at`, `resolved_at`, `resolution` (`created` | `linked` | `converted` | `dismissed`; nulo si y solo si `resolved_at` es nulo), `resolution_note` (≤ 200), `created_at`, `updated_at`. Único `sync_reviews_user_account_external_id_uq` `(user_id, account_id, external_id)` (idempotencia del upsert) y parcial `sync_reviews_user_open_idx` `(user_id, occurred_at) where resolved_at is null`. Migración `0012`. La escribe bank-sync (upsert y autoresolución, solo con `--commit`) y la app (las resoluciones). Ver [Bandeja por revisar](#bandeja-por-revisar).
 
@@ -184,6 +191,7 @@ Una transferencia son dos filas `transfer` con el mismo `transfer_group_id`: la 
 ### Reglas
 - El saldo se calcula, no se guarda: `initial_balance_minor + Σ movimientos`.
 - Los totales de ingresos/gastos (resúmenes, presupuestos, dashboard) filtran `type in ('income','expense')` y suman el **monto que cuenta** (`countedMinorSql`, `src/db/reversal-sql.ts`): las devoluciones vinculadas no cuentan y los gastos con devolución cuentan por su neto. Las transferencias y las devoluciones solo afectan saldos.
+- Las filas marcadas como duplicado (`duplicate_of`, #118) quedan fuera de totales **y** de saldos: `countedMinorSql` devuelve 0 y el `CASE` de saldo también. Bank-sync las ve solo en la dedupe por `external_id`.
 - La conciliación compara `initial_balance_minor + Σ(occurred_at <= as_of)` contra el snapshot vigente de la cuenta (#116).
 - `transactions_app_conversion_type_check`: solo una fila `transfer` puede llevar `app_converted_at` (#89).
 - Toda tabla lleva `user_id` y toda consulta filtra por el `userId` de la sesión.
@@ -221,6 +229,19 @@ Una transferencia son dos filas `transfer` con el mismo `transfer_group_id`: la 
 - **Escrituras** (`src/server/reversals.ts`): `db.batch` = una transacción con `pg_advisory_xact_lock` por cuenta y luego una sentencia con todas las validaciones en CTE (`FOR UPDATE`). Vincular agrega a un grupo existente o crea uno, con el `group_id` generado en el servidor; quitar suelta el gasto si no quedan devoluciones; deshacer limpia el grupo. Ventana residual aceptada: una edición concurrente de un movimiento no toma el lock.
 - **Integridad**: con grupo no se elimina ni se cambia cuenta, tipo, monto ni fecha (`reversal_locked`); nota y categoría sí. D9 de bank-sync nunca convierte una fila con grupo y tampoco «Convertir en transferencia» de la app (#89). Huérfanos tras «Deshacer importación»: la devolución sin gasto no cuenta y se arregla con «Quitar devolución»; el gasto sin devoluciones cuenta completo. No hay limpieza automática.
 - **Propuestas**: solo reverso total (montos iguales), devolución entre el gasto y +7 días, 1 a 1 voraz por cercanía (`matchReversalPairs`), en el mismo `db.batch` de la bandeja (tope de 500 aristas; se muestran 10). Los descartes van a `reversal_dismissals`. Nunca se aplican solas; las parciales son solo manuales.
+
+## Duplicados (#118)
+
+Pantalla `/movimientos/duplicados`, con botón y badge «Duplicados» en `/movimientos`.
+
+- **Criterio**: misma cuenta, tipo y monto, fecha a ≤ 1 día y misma glosa normalizada (sin acentos, mayúsculas, espacios colapsados, sin sufijos finales `(n)`; `null` ≡ vacío; «(ADICIONAL)» se conserva), sin transferencias, reversos ni marcadas, en los últimos 13 meses. Igualdad exacta, sin «muy parecida».
+- **Detección**: SQL (una sentencia con self-join, tope de 1.000 filas) devuelve los candidatos y la lógica pura de `src/lib/duplicates.ts` agrupa por ancla (el primero del bucket y los siguientes a ≤ 1 día; no hay cadenas). Se omiten los grupos de más de 20 filas. Se muestran como máximo 50 grupos.
+- **Fila que se conserva** (calculada en el servidor): la con ticket enlazado, luego la categorizada, luego la creada primero, luego el menor `id`.
+- **«Es duplicado»**: las sobrantes sin `external_id` se **borran**; las que tienen `external_id` se **marcan** con `duplicate_of` para que la próxima corrida de bank-sync no las recree. Es una sola sentencia todo-o-nada con guard sobre todas las filas del grupo (`FOR UPDATE`).
+- **«No es duplicado»**: se guarda en `duplicate_dismissals` con la clave del grupo.
+- **Dónde se excluyen las marcadas**: totales (`countedMinorSql`: dashboard, presupuestos, `/tickets`, pendientes, `categorize-suggest`), saldos y conciliación (`listAccountsQuery`, ajustar saldo, `appBalancesAt`), listado y exportación de `/movimientos`, y candidatos de enlace, conversión, reverso y ticket. No se excluyen de la dedupe por `external_id`.
+- **Badge**: la navegación es estática; el contador va en el botón de `/movimientos`, no se calcula con `?cursor` y un error nunca rompe la página.
+- **Limitación**: no hay «deshacer» en la app (quitar `duplicate_of` es SQL a mano).
 
 ## Importación Excel/CSV
 
