@@ -2,7 +2,7 @@
 
 > **Estado:** diseño cerrado. Implementado: R1 schema (#77), R2 parser (#78), R3 CLI en dry-run
 > (#80), R4 emparejamiento y `--commit` (#74) y #83 (catalán, cuota de Gmail, remitente
-> verificado y enlace por tipo de cambio). Pendiente: R5–R6. Origen: issue #68. Lo marcado **POR VERIFICAR** depende de pasos del
+> verificado y enlace por tipo de cambio) y #125 (enlace manual desde `/tickets/[id]`). Pendiente: R5–R6. Origen: issue #68. Lo marcado **POR VERIFICAR** depende de pasos del
 > usuario ([sección 10](#10-por-verificar-requiere-al-usuario)).
 
 ## 1. Objetivo y flujo
@@ -531,7 +531,32 @@ EUR), se enlaza por la tasa implícita. Solo se buscan candidatos en otra moneda
   `review: candidato compartido`.
 
 Si el usuario editó la glosa del movimiento y ya no dice MERCADONA, el ticket queda `pendiente`
-(aceptado en v1; el enlace manual desde la web es seguimiento).
+(aceptado en v1; el enlace manual desde la web exige la glosa; ampliarlo es seguimiento).
+
+### Enlace manual desde la web (#125)
+
+En `/tickets/[id]`, un ticket sin enlace (y no pagado en efectivo) ofrece los movimientos
+candidatos y el usuario elige uno. Reglas (las mismas que el CLI, para no enlazar nada que el CLI no
+consideraría candidato):
+
+- Gasto de una cuenta `bank`/`credit_card` del mismo usuario, sin otro ticket enlazado, a ±2 días de
+  la compra y con glosa que calza con el formato del comercio (MERCADONA). La glosa es obligatoria.
+- Misma moneda: monto exacto. Otra moneda: tasa implícita dentro de ±15 % de la tasa de respaldo
+  (`RECEIPT_FX_FALLBACK_RATE_MICRO`; en la web no hay corrida para la mediana). Sin respaldo para el
+  par, no hay candidatos FX.
+- Los exactos ganan: si hay alguno, solo se listan los exactos; si no, los FX en banda por cercanía
+  a la referencia. Se listan **todos**, sin exigir unicidad ni brecha de 2 pp.
+- Los tickets en efectivo no tienen enlace manual (el CLI tampoco los enlaza).
+- Al enlazar se valida de nuevo en el servidor (`checkManualLink`): acepta un FX en banda aunque
+  existan exactos (es un monto que calza). El `update` es una sola sentencia con el mismo guard que
+  `receipts-sync` (`transaction_id is null`, usuario, tipo, cuenta, monto); el índice único
+  `receipts_transaction_id_uq` es la garantía final.
+- El enlace manual persiste: el CLI solo reintenta tickets con `transaction_id is null` y excluye
+  de los candidatos los movimientos que ya tienen ticket.
+- **Desenlazar** pone `transaction_id` y `fx_rate_micro` en `null`. No hay marca «no reenlazar»
+  (exigiría migración): si el ticket tiene ≤ 60 días y un único candidato, la próxima corrida de
+  `receipts-sync` puede volver a enlazarlo. Para corregir un enlace equivocado, desenlaza y elige
+  otro candidato en la misma pantalla.
 
 Consulta de la ventana (scripts, postgres.js, parametrizada):
 
@@ -632,27 +657,18 @@ se rotula así. Barras horizontales en SVG por mes.
 
 `id` validado con `z.uuid()`; inexistente o ajeno ⇒ `notFound()`.
 
-```sql
-select r.id, r.merchant, r.purchased_on::text, r.purchased_time::text, r.total_minor, r.currency,
-       r.store_code, r.payment_method::text,
-       t.id as transaction_id, t.occurred_at::text as tx_occurred_at, a.name as account_name,
-       r.fx_rate_micro::text, a.currency as account_currency,
-       coalesce(json_agg(json_build_object(
-         'lineNo', i.line_no, 'description', i.description, 'productKey', i.product_key,
-         'quantity', i.quantity, 'weightG', i.weight_g,
-         'unitPriceMinor', i.unit_price_minor::text, 'totalMinor', i.total_minor::text,
-         'vatRateBp', i.vat_rate_bp) order by i.line_no) filter (where i.id is not null), '[]') as items
-from receipts r
-left join transactions t on t.id = r.transaction_id and t.user_id = $1
-left join accounts a on a.id = t.account_id and a.user_id = $1
-left join receipt_items i on i.receipt_id = r.id and i.user_id = $1
-where r.id = $2 and r.user_id = $1
-group by r.id, t.id, a.id
-```
+Una sola consulta (`receiptDetailSql` en `src/server/receipts.ts`, sin `group by`): la fila del
+ticket con el movimiento enlazado y la cuenta, las líneas en una subconsulta correlacionada
+(`json_agg` por `line_no`) y, si no hay enlace ni es efectivo, una subconsulta `candidates` con los
+gastos de la ventana de ±2 días (tipo, cuenta, usuario, sin ticket, monto exacto si es la misma
+moneda; máx. 100 filas). El filtro final (glosa y banda FX) lo hace `manualLinkOptions`, la misma
+regla pura del CLI.
 
 Muestra cabecera (fecha, hora, tienda, total, medio de pago), estado del enlace («Enlazado a
 <cuenta> el <fecha>» con link a `/movimientos?from=<fecha>&to=<fecha>`, o «Sin movimiento
-enlazado»; en otra moneda, la fila «Tipo de cambio: 1 € = 1.120 CLP el DD-MM-YYYY»), y la tabla de líneas; cada descripción enlaza a `/tickets/productos/<productKey
+enlazado»; en otra moneda, la fila «Tipo de cambio: 1 € = 1.120 CLP el DD-MM-YYYY»), el botón
+«Desenlazar» cuando hay enlace, la card «Elegir movimiento» cuando no lo hay (ver
+[enlace manual](#enlace-manual-desde-la-web-125)), y la tabla de líneas; cada descripción enlaza a `/tickets/productos/<productKey
 codificado>`.
 
 ### 7.4 `/tickets/productos` — top de productos (1 consulta)
@@ -716,7 +732,7 @@ se dibujan solo los del tipo más frecuente y se avisa.
 |---|---|
 | `/movimientos` | sin cambio (3; el join va en la consulta existente) |
 | `/tickets` | 3 en paralelo (listado, resumen mensual, presupuestos); 1 al paginar con `?cursor` |
-| `/tickets/[id]` | 1 |
+| `/tickets/[id]` | 1 (+3 por enlace manual: 2 lecturas en paralelo y 1 `update`; 1 por desenlace) |
 | `/tickets/productos` | 1 |
 | `/tickets/productos/[key]` | 2 en paralelo |
 | `pnpm receipts-sync` (local) | ~5 por corrida (+1 transacción con `--commit`) |
@@ -745,7 +761,6 @@ Sin polling, sin cron, sin `next/image` remoto, sin fetch del cliente.
 - Subida del PDF desde la web (solo CLI en v1).
 - Categoría por línea (Lácteos, Carne, Limpieza…) y si reutiliza `categories`.
 - Desglose de IVA guardado (`receipt_vat`).
-- Enlace manual ticket ↔ movimiento desde la web (resolver los `review`).
 - Otros comercios (Consum, Lidl, Carrefour, Jumbo/Lider): se agregan como formatos del registro.
 - Fuente de correo alternativa (carpeta local, conector de Claude).
 - Lectura del HTML del cuerpo del correo.
@@ -789,6 +804,12 @@ anotan **enmascarados** en la issue #68 o en la issue hija correspondiente.
    7. Corre `pnpm receipts-sync mercadona --email <email> ` (dry-run) ese día y **de nuevo pasados 8
       días**; anota si la segunda corrida funcionó sin volver a autorizar.
    8. Anota si la consola exigió algo más para publicar (dominio, política de privacidad).
+   - **Caso observado (pendiente de muestra enmascarada):** un ticket quedó en `review` con
+     «importe inválido» (fila con cantidad e importe `≤ 0`, p. ej. `0,00`) seguido de una fila
+     «no reconocida» que empieza con `ENT…` sin cantidad. Ahora el mensaje incluye el texto de la
+     fila y el CLI imprime el detalle completo. Para cerrarlo: dry-run con `--since` que cubra la
+     fecha del ticket y copiar a la issue, enmascaradas, las filas de «Detalle de tickets en
+     revisión». Sin esa muestra no se cambia el parser.
 5. **Primera corrida real**: dry-run y luego `--commit` con `--email <email de moneytor>`, solo el
    usuario o con su pedido explícito; nunca contra la DB de producción para pruebas. Anota cuántos
    tickets enlazaron solos, cuántos quedaron pendientes y cuántos en `review`.
@@ -957,7 +978,8 @@ solo lectura. El token se guarda con `security -i` por stdin (nunca en argv) baj
 - `create`: ticket nuevo que `--commit` guardaría.
 - `skip:existing`: ya está en la base (mismo comercio y número de factura).
 - `skip:duplicado`: el mismo ticket llegó en dos correos.
-- `review: …`: el PDF no se pudo leer o el parser lo rechazó (motivo completo).
+- `review: …`: el PDF no se pudo leer o el parser lo rechazó (la tabla trunca el motivo a 80
+  caracteres; tras la tabla se imprime «Detalle de tickets en revisión» con el motivo completo).
 
 Columna `Enlace`: `link → <cuenta> <fecha>` (en otra moneda, con ` · 1 € = 1.120 CLP`), `pendiente`, `review: N candidatos`,
 `review: candidato compartido` o `efectivo`.

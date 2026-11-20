@@ -37,7 +37,12 @@ import { pdfToRows } from "./core/pdf.ts";
 import { externalIdsToCheck, planReceipts, receiptsToCreate } from "./core/plan.ts";
 import type { ReceiptAttachment } from "./core/gmail.ts";
 import type { ReceiptOutcome } from "./core/plan.ts";
-import { renderRelinkTable, renderSummary, renderTable } from "./core/render.ts";
+import {
+  renderRelinkTable,
+  renderReviewDetails,
+  renderSummary,
+  renderTable,
+} from "./core/render.ts";
 import {
   findExistingExternalIds,
   findLatestPurchasedOn,
@@ -196,6 +201,8 @@ async function runMercadona(
     const decisions = planReceiptLinks(toLink, candidates, format.bankNoteRe);
 
     process.stdout.write(`${scrubber.text(renderTable(rows, decisions))}\n\n`);
+    const reviewDetails = renderReviewDetails(rows);
+    if (reviewDetails !== null) process.stdout.write(`${scrubber.text(reviewDetails)}\n\n`);
     const rowKeys = new Set(rows.map((r) => r.externalId));
     const relinkOnly = relink.filter((r) => !rowKeys.has(r.externalId));
     const relinkTable = renderRelinkTable(relinkOnly, decisions);

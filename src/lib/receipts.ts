@@ -7,6 +7,7 @@ import {
   encodeCursor,
   formatTransactionDate,
   isoDateSchema,
+  transactionIdSchema,
 } from "./transactions";
 
 export const RECEIPTS_PAGE_SIZE = 50;
@@ -55,6 +56,16 @@ export type ReceiptLink = {
   fxRateMicro: number | null; // tasa implícita × 10^6; null = enlace en la misma moneda
 };
 
+export type ReceiptLinkOption = {
+  transactionId: string;
+  occurredAt: string; // YYYY-MM-DD
+  accountName: string;
+  currency: string; // moneda de la cuenta
+  amountMinor: number;
+  note: string | null;
+  fxRateMicro: number | null; // null = misma moneda
+};
+
 export type ReceiptDetail = {
   id: string;
   merchant: string;
@@ -65,8 +76,39 @@ export type ReceiptDetail = {
   storeCode: string;
   paymentMethod: ReceiptPaymentMethodValue;
   link: ReceiptLink | null; // null = «Sin movimiento enlazado»
+  linkOptions: ReceiptLinkOption[]; // vacío si hay enlace, efectivo o sin candidatos
   items: ReceiptLine[]; // ordenadas por lineNo
 };
+
+export const linkReceiptInputSchema = z.strictObject({
+  receiptId: receiptIdSchema,
+  transactionId: transactionIdSchema,
+});
+export const unlinkReceiptInputSchema = z.strictObject({ receiptId: receiptIdSchema });
+
+export type ReceiptLinkFailure =
+  | "receipt_not_found"
+  | "already_linked"
+  | "cash"
+  | "transaction_not_found"
+  | "not_candidate"
+  | "transaction_taken"
+  | "not_linked"
+  | "conflict";
+
+export const RECEIPT_LINK_FAILURE_MESSAGES: Record<ReceiptLinkFailure, string> = {
+  receipt_not_found: "Este ticket no existe.",
+  already_linked: "Este ticket ya está enlazado. Desenlázalo primero.",
+  cash: "Los tickets pagados en efectivo no se enlazan con un movimiento.",
+  transaction_not_found: "Ese movimiento ya no existe.",
+  not_candidate:
+    "Ese movimiento no calza con el ticket (monto, fecha, cuenta o glosa). Recarga la página.",
+  transaction_taken: "Ese movimiento ya tiene otro ticket enlazado.",
+  not_linked: "Este ticket ya no está enlazado.",
+  conflict: "Los datos cambiaron mientras guardabas. Recarga la página e intenta de nuevo.",
+};
+
+export type ReceiptLinkActionResult = { ok: true; message: string } | { ok: false; message: string };
 
 export function encodeReceiptCursor(c: ReceiptCursor): string {
   return encodeCursor({ occurredAt: c.purchasedOn, id: c.id });

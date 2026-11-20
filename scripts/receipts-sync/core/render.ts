@@ -93,6 +93,16 @@ export function renderTable(
   return layout(HEADERS, cells);
 }
 
+/** Motivo completo de cada ticket en review (la tabla lo trunca a 80). null si no hay. */
+export function renderReviewDetails(rows: PlanRow[]): string | null {
+  const review = rows.filter((r) => r.action === "review");
+  if (review.length === 0) return null;
+  return [
+    "Detalle de tickets en revisión:",
+    ...review.map((r) => `- ${formatIsoDmy(r.date)}: ${r.detail}`),
+  ].join("\n");
+}
+
 export function renderRelinkTable(
   items: UnlinkedReceipt[],
   links: ReadonlyMap<string, ReceiptLinkDecision>,
