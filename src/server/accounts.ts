@@ -278,7 +278,7 @@ export async function adjustAccountBalance(
             order by as_of desc, created_at desc limit 1),
           d as (
             select coalesce(sum(${TX_DELTA_SQL}), 0)::bigint
-                   + ${valuationsUpToSql(userId, sql`${id}::uuid`, sql`s.as_of`)} as delta
+                   + ${valuationsUpToSql(userId, sql`${id}::uuid`, sql`(select as_of from s)`)} as delta
             from transactions t, s
             where t.user_id = ${userId}::uuid and t.account_id = ${id}::uuid and t.occurred_at <= s.as_of)
           update accounts a
