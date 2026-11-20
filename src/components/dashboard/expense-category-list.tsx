@@ -3,8 +3,9 @@ import { CategoryIcon } from "@/components/categories/category-icon";
 import { BudgetFxNote } from "@/components/budgets/budget-fx-note";
 import type { FxUsed } from "@/lib/fx-rates";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { HighlightableRow } from "@/components/dashboard/expense-category-row";
 import { categoryColorVar } from "@/lib/categories";
-import type { CategoryExpense } from "@/lib/dashboard";
+import { donutSegmentKey, type CategoryExpense, type DonutSegment } from "@/lib/dashboard";
 import { formatMoney } from "@/lib/money";
 import type { PeriodRange } from "@/lib/periods";
 import { buildMovimientosHref } from "@/lib/transactions";
@@ -19,12 +20,14 @@ export function ExpenseCategoryList({
   range,
   periodLabel,
   fx,
+  segments,
 }: {
   currency: string;
   expenses: CategoryExpense[];
   fx: { fxUsed: FxUsed[]; unconvertedCount: number };
   range: PeriodRange;
   periodLabel: string;
+  segments: DonutSegment[];
 }) {
   return (
     <Card className="rounded-2xl">
@@ -67,8 +70,9 @@ export function ExpenseCategoryList({
                   </div>
                 </>
               );
-              return (
-                <li key={e.categoryId ?? "none"}>
+              const segmentKey = donutSegmentKey(e.categoryId, segments);
+              const content = (
+                <>
                   {e.categoryId ? (
                     <Link
                       href={buildMovimientosHref({
@@ -83,7 +87,14 @@ export function ExpenseCategoryList({
                   ) : (
                     <div className="px-2 py-2">{body}</div>
                   )}
-                </li>
+                </>
+              );
+              return segmentKey !== null ? (
+                <HighlightableRow key={e.categoryId ?? "none"} segmentKey={segmentKey}>
+                  {content}
+                </HighlightableRow>
+              ) : (
+                <li key={e.categoryId ?? "none"}>{content}</li>
               );
             })}
           </ul>
