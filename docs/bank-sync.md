@@ -467,6 +467,7 @@ confirmar el ingreso», así que la pausa es conservadora a propósito.
 
 - `pnpm bank-sync:schedule status`: si está cargado en launchd, próxima corrida, modo del navegador y última corrida por banco, pausas y si hay credenciales en el Llavero.
 - `.bank-sync/logs/AAAA-MM-DD.log` (fecha `America/Santiago`, permisos 0600, 14 días; `--keep-days`). Cada línea pasa por el scrubber de secretos: la clave registrada se oculta; el RUT, los nombres y las glosas se ven completos.
+- `.bank-sync/diagnostics/` se rota con el mismo `--keep-days` al inicio de cada corrida programada (solo carpetas `<proveedor>-AAAAMMDD-HHMMSS-<caso>`). Las corridas manuales no rotan.
 - `launchd.out.log` y `launchd.err.log` se truncan si pasan de 1 MB.
 
 ### Probar
@@ -581,6 +582,10 @@ compartir (contienen datos personales) y nunca adjuntes la captura en issues o P
 ### Popups después del login
 
 Banco Falabella muestra popups de marketing (`<app-marketing>` con `#background-shadow`) que tapan los clics.
+`<app-marketing>` también es la sección inline «MIS OFERTAS» del home, que no tapa nada: solo se intenta cerrar un
+aviso que **bloquea** (backdrop visible, un elemento `position:fixed` que cubre ≥25 % de la pantalla o `aria-modal`).
+Si un clic en un producto falla, se reintenta cerrando cualquier aviso visible. El script nunca clica tarjetas de
+ofertas («pre aprobado»).
 El proveedor los cierra solo antes de cada paso: botón de cerrar, clic afuera (en el fondo) y Escape, esperando hasta
 ~5 s. Si el popup sigue ahí, avisa (una sola vez por corrida) y continúa; si algo falla, corre con `--headful` y ciérralo a mano.
 «Mostrar otros productos» es opcional: si no se puede abrir, se avisa y se sigue con los productos visibles.
@@ -599,14 +604,17 @@ Los selectores y tiempos están en `providers/falabella/selectors.ts` (`overlay`
   `--headful`**; la agenda ya lo hace por defecto (ver «Corridas programadas»). No se usa ninguna
   técnica de evasión. `antibot` no pausa la agenda (no es un problema de la clave).
 - Con `--save-session`, Falabella intenta reutilizar la sesión guardada también en headless
-  (**NO VERIFICADO** con el sitio real): navega a la página de sesión iniciada y, si el banco la
-  reconoce, no ingresa la clave; si no, hace el login normal (1 intento).
+  (por confirmar con el sitio real): navega a `https://web2.bancofalabella.cl/web-clientes/techbank-client`
+  (host observado tras el login) y, si el banco la reconoce, no ingresa la clave; si no, hace el login normal
+  (1 intento). Solo cuenta como sesión vigente con la ruta del área de clientes, al menos un producto visible y
+  sin el formulario de login; la espera es de hasta 20 s. Si no la reconoce, el log dice el motivo y se guarda el
+  diagnóstico `sesion-no-reconocida` (texto, sin captura).
   Si la verificación termina en una página de error de Chrome (`chromewebdata/`) o en un error
   de red, se reintenta **solo la navegación** una vez (pausa de 3–6 s). Si sigue fallando, termina con
   `network` (16) sin ingresar la clave (#96).
   Con la agenda (09:30 y 21:00) la sesión guardada tiene ~12 h y lo esperable es que el banco ya la
   haya caducado y no sirva; el log indica la antigüedad del archivo y la ruta donde quedó la
-  verificación. La reutilización sigue **NO VERIFICADA**.
+  verificación. La reutilización sigue por confirmar.
 
 ### Saldo
 
@@ -634,6 +642,11 @@ DD-MM (estado de cuenta aún no publicado)…») y el aviso va en `summary.warni
 el código de salida ni marca `partial` (no es un error tuyo ni del script) y la agenda no notifica por él. Las
 compras se leerán cuando Falabella publique el estado de cuenta; las ya sincronizadas siguen en moneytor.
 
+**CMR vacía o con fallo de carga:** si el componente de la CMR cargó completo pero no hay tablas, se avisa sin
+fallar (`summary.warnings`) y se guarda el diagnóstico `cmr-sin-movimientos`. Si no cargó (falta el componente o
+las pestañas, o hay texto de error), se guarda `cmr-fallo-de-carga` y se reintenta **solo la navegación** una vez;
+si sigue igual, termina con `provider` (20). Nunca se reintenta el login.
+
 ### Identificadores
 
 El banco no entrega ids: se usa un hash estable. Cuenta: fecha y hora, monto, glosa y saldo. CMR:
@@ -653,7 +666,8 @@ página en `dom-scripts.ts`). Regenera las fixtures con `--capture` (ver `fixtur
 
 - **Avisos emergentes:** si un aviso sigue visible después de intentar cerrarlo, se guarda una vez por corrida un
   diagnóstico en `.bank-sync/diagnostics/` con el texto del aviso y su estructura (selector, botones),
-  sin captura de pantalla porque la página tiene la sesión iniciada. La corrida sigue igual.
+  sin captura de pantalla porque la página tiene la sesión iniciada. La corrida sigue igual. El meta incluye
+  `fixedCover`, `ariaModal` y `closeCandidates` (`tag.clase` de posibles botones de cierre, sin texto).
 - **Navegación:** las cargas del sitio (home y verificación de sesión) se reintentan **una vez** ante fallas
   transitorias (`net::ERR_ABORTED`, `ERR_CONNECTION_RESET`, `ERR_HTTP_RESPONSE_CODE_FAILURE`, timeouts, HTTP 5xx) con una pausa de 2–4 s. Si
   falla de nuevo se clasifica por el último estado HTTP del documento principal: 403/429 → `antibot` (15),
@@ -673,6 +687,8 @@ página en `dom-scripts.ts`). Regenera las fixtures con `--capture` (ver `fixtur
 - "El botón Ingresar no se habilitó": revisa el formato del RUT.
 - "No se pudo confirmar el ingreso": corre con `--headful --capture .bank-sync/captures`.
 - "Falta Chromium para Playwright": `pnpm exec playwright install chromium`.
+- "La CMR no cargó sus movimientos ni tras reintentar la navegación una vez": revisa el diagnóstico
+  `cmr-fallo-de-carga` en `.bank-sync/diagnostics/` y corre con `--headful --capture`.
 - "Banco Falabella solo muestra 12 meses": el rango pedido es más antiguo que lo que expone el sitio.
 - Si el modo sin ventana o `--headful` es bloqueado, usa `--connect` (ver «Conectarse a tu Chrome»).
 
