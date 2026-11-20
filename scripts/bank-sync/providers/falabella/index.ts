@@ -187,9 +187,20 @@ export function createFalabellaProvider(deps: FalabellaProviderDeps = {}): BankP
         }
         const billings = pickBillingDates(await s.cmrBillingOptions(), range);
         const facturados: { billing: string; tables: CmrTableRaw[]; rows: CmrRow[] }[] = [];
+        // Las páginas se concatenan en orden y `normalizeCmrRows` corre una vez por estado de cuenta (en
+        // `collect`): el índice de repetición del `external_id` cuenta sobre el estado de cuenta completo,
+        // no por página (#137).
         for (const b of billings) {
-          const tables = merge(await s.cmrBillingTables(b), `facturación ${b}`);
-          facturados.push({ billing: b, tables, rows: classifyCmrTables(tables).posted });
+          const read = await s.cmrBillingPages(b);
+          const tables = merge(read.pages.flat(), `facturación ${b}`);
+          const rows = classifyCmrTables(tables).posted;
+          ctx.log.info(`CMR ${b} (${account.name}): ${read.pages.length} página(s), ${rows.length} fila(s).`);
+          if (!read.pagerFound && rows.length >= FALABELLA.cmr.pageSize) {
+            const msg = `${account.name}: el estado de cuenta ${b} muestra ${rows.length} filas pero no se encontró el paginador; podrían faltar filas. Corre con --headful --capture.`;
+            ctx.log.warn(msg);
+            if (!warned.includes(msg)) warned.push(msg);
+          }
+          facturados.push({ billing: b, tables, rows });
         }
         const latest = facturados[facturados.length - 1];
         const gap = detectCmrGap(ultimos.posted, latest ?? null, range);

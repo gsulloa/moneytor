@@ -6,7 +6,13 @@ import type { LinkedAccount } from "../../core/engine.ts";
 import { BankSyncError } from "../../core/errors.ts";
 import type { ExternalAccount, ExternalMovement, ProviderContext } from "../../core/provider.ts";
 import { PENDING_UNIT, PROVIDERS } from "../../core/registry.ts";
-import { extractCcRows, extractCmrTables, extractLinkTexts, readFixture } from "./html-fixture.ts";
+import {
+  extractCcRows,
+  extractCmrPagerPages,
+  extractCmrTables,
+  extractLinkTexts,
+  readFixture,
+} from "./html-fixture.ts";
 import { createFalabellaProvider } from "./index.ts";
 import type { SelectOption } from "./parse.ts";
 import type { FalabellaSite } from "./site.ts";
@@ -63,10 +69,10 @@ function fakeSite() {
           : [],
     openCmr: async () => extractCmrTables(readFixture("cmr-ultimos.html")),
     cmrBillingOptions: async () => ["25/10/2026", "25/09/2026"],
-    cmrBillingTables: async (b) => {
+    cmrBillingPages: async (b) => {
       stats.billingCalls.push(b);
       if (b !== "25/10/2026") throw new Error(`facturación inesperada ${b}`);
-      return extractCmrTables(readFixture("cmr-facturados-25-10-2026.html"));
+      return { pages: [extractCmrTables(readFixture("cmr-facturados-25-10-2026.html"))], pagerFound: true };
     },
     htmlSnapshot: async () => "<table></table>",
   };
@@ -236,9 +242,9 @@ test("CMR: compras solo presentes en el estado de cuenta más reciente se leen (
   const { site, stats } = fakeSite();
   site.openCmr = async () => extractCmrTables(readFixture("cmr-ultimos.html"));
   site.cmrBillingOptions = async () => ["22/10/2026", "22/09/2026"];
-  site.cmrBillingTables = async (b) => {
+  site.cmrBillingPages = async (b) => {
     stats.billingCalls.push(b);
-    return extractCmrTables(b === "22/10/2026" ? recent : older);
+    return { pages: [extractCmrTables(b === "22/10/2026" ? recent : older)], pagerFound: true };
   };
   const p = provider(site);
   const c = makeCtx();
@@ -265,7 +271,10 @@ test("CMR: una tabla de facturados repetida se lee una sola vez (sin external_id
   const { site } = fakeSite();
   site.openCmr = async () => [];
   site.cmrBillingOptions = async () => ["19/10/2026"];
-  site.cmrBillingTables = async () => [...extractCmrTables(facturado), ...extractCmrTables(facturado)];
+  site.cmrBillingPages = async () => ({
+    pages: [extractCmrTables(facturado), extractCmrTables(facturado)],
+    pagerFound: true,
+  });
   const p = provider(site);
   const c = makeCtx();
   await p.login(c.ctx, { rut: "12.345.678-5", password: "clave-secreta" });
@@ -292,7 +301,7 @@ test("CMR: hueco entre el estado de cuenta 19/10 y «Últimos movimientos» desd
   const { site } = fakeSite();
   site.openCmr = async () => extractCmrTables(ultimos);
   site.cmrBillingOptions = async () => ["19/10/2026"];
-  site.cmrBillingTables = async () => extractCmrTables(facturado);
+  site.cmrBillingPages = async () => ({ pages: [extractCmrTables(facturado)], pagerFound: true });
   const p = provider(site);
   const c = makeCtx();
   await p.login(c.ctx, { rut: "12.345.678-5", password: "clave-secreta" });
@@ -331,4 +340,105 @@ test("CMR sin movimientos recientes avisa sin fallar", async () => {
   const moves = await p.fetchMovements(c.ctx, cmr, RANGE);
   assert.ok(Array.isArray(moves));
   assert.ok((p.warnings?.() ?? []).some((w) => /no mostró movimientos recientes/.test(w)));
+});
+
+// --- Paginación de la CMR (#137) ---
+
+const CMR_HEAD = ["Fecha de compras", "Descripción", "Persona", "Monto total", "Cuotas", "Cuota a pagar"];
+const cmrTable = (rows: string[][]) => ({ headers: CMR_HEAD, rows });
+const cmrRow = (date: string, desc: string, amount: string, inst = "01/01"): string[] => [
+  date,
+  desc,
+  "Titular",
+  amount,
+  inst,
+  amount,
+];
+
+async function readStatement(
+  pages: ReturnType<typeof cmrTable>[][],
+  pagerFound: boolean,
+  range = { from: "2026-09-25", to: "2026-10-25" },
+) {
+  const { site } = fakeSite();
+  site.openCmr = async () => [];
+  site.cmrBillingOptions = async () => ["19/10/2026"];
+  site.cmrBillingPages = async () => ({ pages, pagerFound });
+  const p = provider(site);
+  const c = makeCtx();
+  await p.login(c.ctx, { rut: "12.345.678-5", password: "clave-secreta" });
+  const accounts = await p.listAccounts(c.ctx);
+  const cmr = accounts.find((a) => a.kind === "credit_card");
+  assert.ok(cmr);
+  const moves = await p.fetchMovements(c.ctx, cmr, range);
+  return { moves, logs: c.logs, warnings: p.warnings?.() ?? [], accounts, cmr };
+}
+
+function statementRows(): string[][] {
+  const rep = (n: string) => cmrRow("05/10/2026", `COMPRA REPETIDA ${n}`, "$7.700");
+  const rows: string[][] = [];
+  for (let i = 0; i < 112; i++) {
+    const day = String((i % 18) + 1).padStart(2, "0");
+    rows.push(cmrRow(`${day}/10/2026`, `COMPRA INVENTADA ${i}`, `$${1000 + i}`));
+  }
+  rows[19] = rep("A"); // última de la página 1
+  rows[20] = rep("A"); // primera de la página 2
+  rows[70] = rep("A"); // página 4
+  rows[40] = rep("B");
+  rows[41] = rep("B"); // misma página 3
+  rows[5] = cmrRow("28/09/2026", "COMPRA CUOTAS INVENTADA", "$90.000", "02/06");
+  return rows;
+}
+
+const chunk = <T>(xs: T[], n: number): T[][] =>
+  Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, (i + 1) * n));
+
+test("CMR: lee las 6 páginas del estado de cuenta (5x20 + 12 = 112 filas) sin perder ni duplicar", async () => {
+  const rows = statementRows();
+  const pages = chunk(rows, 20).map((r) => [cmrTable(r)]);
+  assert.equal(pages.length, 6);
+  const r = await readStatement(pages, true);
+  assert.equal(r.moves.length, 112);
+  const ids = r.moves.map((m) => m.externalId);
+  assert.equal(new Set(ids).size, 112);
+  const repA = r.moves.filter((m) => m.description.includes("REPETIDA A"));
+  assert.equal(repA.length, 3);
+  assert.equal(new Set(repA.map((m) => m.externalId)).size, 3);
+  const repB = r.moves.filter((m) => m.description.includes("REPETIDA B"));
+  assert.equal(new Set(repB.map((m) => m.externalId)).size, 2);
+  assert.ok(r.logs.some((l) => l.includes("CMR 19/10/2026") && l.includes("6 página(s), 112 fila(s)")));
+
+  // Equivalencia: una sola tabla con las mismas filas da los mismos ids.
+  const single = await readStatement([[cmrTable(rows)]], true);
+  assert.deepEqual(new Set(single.moves.map((m) => m.externalId)), new Set(ids));
+
+  // Cuotas: la 02/06 termina en skip:installment.
+  const result = planSync({
+    range: { from: "2026-09-25", to: "2026-10-25" },
+    includePending: false,
+    items: buildItems(r.accounts, new Map([[r.cmr.ref, r.moves]])),
+    existingExternalKeys: new Set(),
+    windowTxs: [],
+    categorize: categorize as never,
+  });
+  assert.equal(result.counts.skipInstallment, 1);
+});
+
+test("CMR: sin paginador y con >= 20 filas avisa sin fallar", async () => {
+  const rows = Array.from({ length: 20 }, (_, i) =>
+    cmrRow(`${String((i % 18) + 1).padStart(2, "0")}/10/2026`, `COMPRA INVENTADA ${i}`, `$${1000 + i}`),
+  );
+  const r = await readStatement([[cmrTable(rows)]], false);
+  assert.equal(r.moves.length, 20);
+  assert.ok(r.warnings.some((w) => w.includes("no se encontró el paginador")));
+});
+
+test("CMR: con la fixture paginada", async () => {
+  const pages = extractCmrPagerPages(readFixture("cmr-facturado-paginado.html")).map((p) => p.tables);
+  const r = await readStatement(pages, true, { from: "2026-09-15", to: "2026-10-25" });
+  assert.equal(r.moves.length, 11);
+  assert.equal(new Set(r.moves.map((m) => m.externalId)).size, 11);
+  const peaje = r.moves.filter((m) => m.description.includes("PEAJE"));
+  assert.equal(peaje.length, 3);
+  assert.equal(new Set(peaje.map((m) => m.externalId)).size, 3);
 });

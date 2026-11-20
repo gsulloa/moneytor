@@ -49,6 +49,30 @@ export const CMR_TABLES = `(() => {
     }));
 })()`;
 
+// Estado del paginador de «Movimientos facturados» (solo lectura, #137).
+export const CMR_PAGER = `(() => {
+  const host = document.querySelector(${j(FALABELLA.cmr.hostTag)});
+  const root = host ? host.shadowRoot : null;
+  if (!root) return null;
+  const imgs = Array.from(root.querySelectorAll(${j(FALABELLA.cmr.pagerNextImgCss)})).filter((img) => {
+    const b = img.closest("button");
+    return !!b && b.offsetParent !== null;
+  });
+  if (imgs.length === 0) return { found: false, count: 0, page: "", nextEnabled: false, prevEnabled: false };
+  const next = imgs[0].closest("button");
+  const bar = next.parentElement;
+  const prevImg = bar ? bar.querySelector(${j(FALABELLA.cmr.pagerPrevImgCss)}) : null;
+  const prev = prevImg ? prevImg.closest("button") : null;
+  const span = bar ? bar.querySelector(${j(FALABELLA.cmr.pagerPageCss)}) : null;
+  return {
+    found: true,
+    count: imgs.length,
+    page: span ? (span.textContent || "").trim() : "",
+    nextEnabled: !next.disabled,
+    prevEnabled: !!prev && !prev.disabled,
+  };
+})()`;
+
 export const CMR_SELECTS = `(() => {
   const host = document.querySelector(${j(FALABELLA.cmr.hostTag)});
   const root = host ? host.shadowRoot : null;
