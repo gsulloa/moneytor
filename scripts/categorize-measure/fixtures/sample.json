@@ -1,0 +1,32 @@
+{
+  "categories": [
+    { "id": "co", "name": "Comida", "kind": "expense", "archived": false },
+    { "id": "tr", "name": "Transporte", "kind": "expense", "archived": false },
+    { "id": "oc", "name": "Ocio", "kind": "expense", "archived": false },
+    { "id": "pc", "name": "Por categorizar", "kind": "expense", "archived": false },
+    { "id": "su", "name": "Sueldo", "kind": "income", "archived": false }
+  ],
+  "history": [
+    { "note": "COMPRA NACIONAL JUMBO LAS CONDES 0012345", "type": "expense", "categoryId": "co", "count": 4, "lastAt": "2026-05-02" },
+    { "note": "TRANSACCION CONTACTLESS EN JUMBO, SANTIAGO", "type": "expense", "categoryId": "co", "count": 3, "lastAt": "2026-05-09" },
+    { "note": "JUMBO PROVIDENCIA", "type": "expense", "categoryId": "co", "count": 2, "lastAt": "2026-05-11" },
+    { "note": "PAGO EN MERCADONA VALENCIA", "type": "expense", "categoryId": "co", "count": 3, "lastAt": "2026-04-20" },
+    { "note": "PAGO MOVIL EN MERCADONA, VALENCIA, TARJ. :*123456", "type": "expense", "categoryId": "co", "count": 2, "lastAt": "2026-04-27" },
+    { "note": "MERCADONA 4412 MADRID", "type": "expense", "categoryId": "co", "count": 1, "lastAt": "2026-04-30" },
+    { "note": "UBER *EATS 8123 SANTIAGO CL", "type": "expense", "categoryId": "co", "count": 3, "lastAt": "2026-05-03" },
+    { "note": "UBER *EATS 7742", "type": "expense", "categoryId": "co", "count": 2, "lastAt": "2026-05-05" },
+    { "note": "UBER *TRIP 4471", "type": "expense", "categoryId": "tr", "count": 5, "lastAt": "2026-05-06" },
+    { "note": "UBER *TRIP 9918 SANTIAGO", "type": "expense", "categoryId": "tr", "count": 2, "lastAt": "2026-05-08" },
+    { "note": "MERPAGO*CAFETERIA LUNA", "type": "expense", "categoryId": "co", "count": 2, "lastAt": "2026-03-14" },
+    { "note": "COMPRA MERPAGO*CAFETERIA LUNA", "type": "expense", "categoryId": "co", "count": 1, "lastAt": "2026-03-21" },
+    { "note": "SUMUP *PANADERIA SOL 4421", "type": "expense", "categoryId": "co", "count": 2, "lastAt": "2026-02-10" },
+    { "note": "SUMUP *PANADERIA SOL 8830", "type": "expense", "categoryId": "co", "count": 1, "lastAt": "2026-02-17" },
+    { "note": "COMPRA FALABELLA.COM CUOTA 2/6", "type": "expense", "categoryId": "oc", "count": 2, "lastAt": "2026-01-15" },
+    { "note": "FALABELLA.COM 0099", "type": "expense", "categoryId": "oc", "count": 1, "lastAt": "2026-01-22" },
+    { "note": "PAYPAL *TIENDAXYZ 402935", "type": "expense", "categoryId": "oc", "count": 1, "lastAt": "2026-02-02" },
+    { "note": "COPEC PROVIDENCIA", "type": "expense", "categoryId": "tr", "count": 3, "lastAt": "2026-05-01" },
+    { "note": "COPEC LAS CONDES 3321", "type": "expense", "categoryId": "tr", "count": 2, "lastAt": "2026-04-18" },
+    { "note": "REMUNERACION EMPRESA DEMO SPA", "type": "income", "categoryId": "su", "count": 5, "lastAt": "2026-05-01" },
+    { "note": "REMUNERACION EMPRESA DEMO SPA 202604", "type": "income", "categoryId": "su", "count": 1, "lastAt": "2026-04-01" }
+  ]
+}
