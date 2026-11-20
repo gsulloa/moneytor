@@ -255,6 +255,29 @@ test("CMR: compras solo presentes en el estado de cuenta más reciente se leen (
   assert.equal(new Set(moves.map((m) => m.externalId)).size, moves.length);
 });
 
+test("CMR: una tabla de facturados repetida se lee una sola vez (sin external_id con índice 1)", async () => {
+  const head =
+    "<thead><tr><th>Fecha de compras</th><th>Descripción</th><th>Persona</th><th>Monto total</th><th>Cuotas</th><th>Cuota a pagar</th></tr></thead>";
+  const facturado = `<table>${head}<tbody>
+    <tr><td>14/10/2026</td><td>COMPRA UNO</td><td>Titular</td><td>$3.000</td><td>01/01</td><td>$3.000</td></tr>
+    <tr><td>18/10/2026</td><td>COMPRA DOS</td><td>Titular</td><td>$4.000</td><td>01/01</td><td>$4.000</td></tr>
+  </tbody></table>`;
+  const { site } = fakeSite();
+  site.openCmr = async () => [];
+  site.cmrBillingOptions = async () => ["19/10/2026"];
+  site.cmrBillingTables = async () => [...extractCmrTables(facturado), ...extractCmrTables(facturado)];
+  const p = provider(site);
+  const c = makeCtx();
+  await p.login(c.ctx, { rut: "12.345.678-5", password: "clave-secreta" });
+  const accounts = await p.listAccounts(c.ctx);
+  const cmr = accounts.find((a) => a.kind === "credit_card");
+  assert.ok(cmr);
+  const moves = await p.fetchMovements(c.ctx, cmr, { from: "2026-10-11", to: "2026-10-25" });
+  assert.equal(moves.length, 2);
+  assert.equal(new Set(moves.map((m) => m.externalId)).size, 2);
+  assert.ok(moves.every((m) => !m.externalId.endsWith("|1")));
+});
+
 test("CMR: hueco entre el estado de cuenta 19/10 y «Últimos movimientos» desde 05/11 avisa sin fallar", async () => {
   const head =
     "<thead><tr><th>Fecha de compras</th><th>Descripción</th><th>Persona</th><th>Monto total</th><th>Cuotas</th><th>Cuota a pagar</th></tr></thead>";

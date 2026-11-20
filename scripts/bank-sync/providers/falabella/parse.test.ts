@@ -12,6 +12,7 @@ import {
   filterRange,
   classifyHomePage,
   isAntibotBlock,
+  mergeCmrPages,
   isMaintenanceNotice,
   isMaintenanceText,
   normalizeCcRows,
@@ -241,6 +242,48 @@ test("classifyCmrTables separa pendientes y descarta tablas ocultas", () => {
       ]),
     "provider",
   );
+});
+
+const POSTED_HEADERS = ["Fecha de compra", "Descripción", "Persona", "Cuotas", "Monto total"];
+const tbl = (headers: string[], rows: string[][]) => ({ headers, rows });
+
+test("mergeCmrPages descarta una tabla repetida y conserva las distintas", () => {
+  const a = tbl(POSTED_HEADERS, [["01/10/2026", "COMPRA UNO", "Titular", "01/01", "$1.000"]]);
+  const m = mergeCmrPages([a, { headers: [...a.headers], rows: a.rows.map((r) => [...r]) }]);
+  assert.equal(m.tables.length, 1);
+  assert.equal(m.repeated, 1);
+});
+
+test("mergeCmrPages conserva tablas distintas que comparten una fila", () => {
+  const shared = ["01/10/2026", "COMPRA UNO", "Titular", "01/01", "$1.000"];
+  const a = tbl(POSTED_HEADERS, [shared]);
+  const b = tbl(POSTED_HEADERS, [shared, ["02/10/2026", "COMPRA DOS", "Titular", "01/01", "$2.000"]]);
+  const m = mergeCmrPages([a, b]);
+  assert.equal(m.tables.length, 2);
+  assert.equal(m.repeated, 0);
+});
+
+test("mergeCmrPages no toca filas iguales dentro de una tabla (índices 0 y 1)", () => {
+  const same = ["01/10/2026", "COMPRA UNO", "Titular", "01/01", "$1.000"];
+  const m = mergeCmrPages([tbl(POSTED_HEADERS, [same, [...same]])]);
+  assert.equal(m.tables[0].rows.length, 2);
+  const c = classifyCmrTables(m.tables);
+  const n = normalizeCmrRows(c.posted, { status: "posted", todayCl: TODAY });
+  assert.equal(n.movements.length, 2);
+  assert.notEqual(n.movements[0].externalId, n.movements[1].externalId);
+});
+
+test("mergeCmrPages ignora diferencias de espacios", () => {
+  const a = tbl(POSTED_HEADERS, [["01/10/2026", "COMPRA  UNO", "Titular", "01/01", "$1.000"]]);
+  const b = tbl(POSTED_HEADERS, [["01/10/2026", "COMPRA\u00a0UNO", "Titular", "01/01", "$1.000"]]);
+  assert.equal(mergeCmrPages([a, b]).tables.length, 1);
+});
+
+test("mergeCmrPages conserva pendientes y facturados con las mismas filas", () => {
+  const rows = [["01/10/2026", "COMPRA UNO", "Titular", "01/01", "$1.000"]];
+  const pend = tbl(["Pendientes", ...POSTED_HEADERS.slice(1)], rows);
+  const m = mergeCmrPages([pend, tbl(POSTED_HEADERS, rows)]);
+  assert.equal(m.tables.length, 2);
 });
 
 test("normalizeCmrRows: pagos, repetidos, adicional y cuotas", () => {
