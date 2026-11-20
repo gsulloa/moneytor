@@ -271,7 +271,7 @@ export async function linkReceiptToTransaction(
     `),
     db.execute(sql`
       select t.id, t.occurred_at::text as occurred_at, t.amount_minor::text as amount_minor, t.note,
-             t.type::text as type, a.id as account_id, a.name as account_name,
+             t.type::text as type, (t.duplicate_of is not null) as is_duplicate, a.id as account_id, a.name as account_name,
              a.type::text as account_type, a.currency::text as currency,
              exists (select 1 from receipts r2
                      where r2.user_id = ${userId}::uuid and r2.transaction_id = t.id) as linked
@@ -284,6 +284,7 @@ export async function linkReceiptToTransaction(
   if (!rr) return linkFail("receipt_not_found");
   const tr = rowsOf(txRes)[0];
   if (!tr) return linkFail("transaction_not_found");
+  if (tr.is_duplicate === true || tr.is_duplicate === "t") return linkFail("duplicate");
   if (rr.transaction_id != null) return linkFail("already_linked");
   const format = receiptFormatOf(String(rr.merchant));
   if (!format) return linkFail("not_candidate");

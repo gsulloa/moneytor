@@ -93,6 +93,7 @@ export type ReceiptLinkFailure =
   | "transaction_not_found"
   | "not_candidate"
   | "transaction_taken"
+  | "duplicate"
   | "not_linked"
   | "conflict";
 
@@ -104,6 +105,7 @@ export const RECEIPT_LINK_FAILURE_MESSAGES: Record<ReceiptLinkFailure, string> =
   not_candidate:
     "Ese movimiento no calza con el ticket (monto, fecha, cuenta o glosa). Recarga la página.",
   transaction_taken: "Ese movimiento ya tiene otro ticket enlazado.",
+  duplicate: "Ese movimiento está marcado como duplicado y no se puede enlazar a un ticket.",
   not_linked: "Este ticket ya no está enlazado.",
   conflict: "Los datos cambiaron mientras guardabas. Recarga la página e intenta de nuevo.",
 };
