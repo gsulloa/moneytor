@@ -112,7 +112,7 @@ export function merchantName(description: string): string | null {
     .replace(/[^A-Z0-9* ]/g, " ");
   s = s
     .split(/\s+/)
-    .filter((t) => t !== "" && !/\d/.test(t) && !/^X{3,}$/.test(t) && !/^\*+$/.test(t))
+    .filter((t) => t !== "" && !/\d/.test(t) && !/^X{3,}$/.test(t))
     .join(" ");
 
   for (let i = 0; i < 10; i++) {
