@@ -24,11 +24,22 @@ export const CC_TABLE_HTML = `(() => {
   return t ? t.outerHTML : "";
 })()`;
 
-export const PRODUCT_LINK_TEXTS = `(() =>
-  Array.from(document.querySelectorAll("a"))
+export const PRODUCT_LINK_TEXTS = `(() => {
+  const out = [];
+  const stack = [document];
+  let roots = 0;
+  while (stack.length > 0 && roots < 200) {
+    const root = stack.shift();
+    roots++;
+    for (const el of Array.from(root.querySelectorAll("*"))) {
+      if (el.tagName === "A") out.push(el);
+      if (el.shadowRoot) stack.push(el.shadowRoot);
+    }
+  }
+  return out
     .map((a) => (a.getAttribute("aria-label") || a.textContent || "").replace(/\\s+/g, " ").trim())
-    .filter((t) => t.length > 0)
-)()`;
+    .filter((t) => t.length > 0);
+})()`;
 
 export const CLICK_INICIO = `(() => {
   const a = document.querySelector(${j(FALABELLA.home.inicioCss)});
@@ -81,6 +92,7 @@ export const CMR_SELECTS = `(() => {
     index,
     options: Array.from(s.options).map((o) => (o.textContent || "").trim()),
     selected: s.selectedIndex >= 0 ? (s.options[s.selectedIndex].textContent || "").trim() : "",
+    dateControl: s.getAttribute("formcontrolname") === ${j(FALABELLA.cmr.billingFormControl)},
   }));
 })()`;
 

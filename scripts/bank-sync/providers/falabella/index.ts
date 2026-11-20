@@ -185,7 +185,11 @@ export function createFalabellaProvider(deps: FalabellaProviderDeps = {}): BankP
           ctx.log.warn(msg);
           if (!warned.includes(msg)) warned.push(msg);
         }
-        const billings = pickBillingDates(await s.cmrBillingOptions(), range);
+        const billingOptions = await s.cmrBillingOptions();
+        const billings = pickBillingDates(billingOptions, range);
+        ctx.log.info(
+          `${account.name}: se leen ${billings.length} de ${billingOptions.length} estado(s) de cuenta: ${billings.join(", ") || "ninguno"}.`,
+        );
         const facturados: { billing: string; tables: CmrTableRaw[]; rows: CmrRow[] }[] = [];
         // Las páginas se concatenan en orden y `normalizeCmrRows` corre una vez por estado de cuenta (en
         // `collect`): el índice de repetición del `external_id` cuenta sobre el estado de cuenta completo,

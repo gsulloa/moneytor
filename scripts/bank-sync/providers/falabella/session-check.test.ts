@@ -3,6 +3,9 @@ import { test } from "node:test";
 import {
   checkStoredSession,
   classifySessionPage,
+  clientAreaMarkers,
+  hasClientAreaSignals,
+  isPublicHomeUrl,
   sessionReasonText,
   type SessionNotLoggedReason,
   isBankUrl,
@@ -183,4 +186,109 @@ test("classifySessionPage: sesión válida y motivos de rechazo", () => {
 test("sessionReasonText: texto para cada motivo", () => {
   const all: SessionNotLoggedReason[] = ["fuera-del-banco", "otra-ruta", "formulario-de-login", "sin-productos"];
   for (const r of all) assert.ok(sessionReasonText(r).length > 0);
+});
+
+const CLIENT_AREA = "https://web2.bancofalabella.cl/web-clientes/techbank-client";
+const HOME = "https://www.bancofalabella.cl/";
+const STRONG = ["ultima-conexion", "saludo"] as const;
+
+test("clientAreaMarkers", () => {
+  const text =
+    "Seguros Viajes\nÚltima conexión en la web • 01-01-2026 a las 10:00\nHolaPersona Inventada\n$1.234\nTransferir\nPagar o recargar\nMIS PRODUCTOS\nTérminos y condiciones";
+  assert.deepEqual(clientAreaMarkers(text), ["ultima-conexion", "saludo", "mis-productos", "transferir"]);
+  assert.deepEqual(
+    clientAreaMarkers("Mi Cuenta\nEn estos momentos no lo podemos atender, por favor inténtelo más tarde."),
+    [],
+  );
+});
+
+test("hasClientAreaSignals", () => {
+  assert.equal(hasClientAreaSignals(["mis-productos", "transferir"]), false);
+  assert.equal(hasClientAreaSignals(["ultima-conexion"]), false);
+  assert.equal(hasClientAreaSignals(["ultima-conexion", "saludo"]), true);
+});
+
+test("classifySessionPage con marcadores", () => {
+  assert.deepEqual(
+    classifySessionPage({ url: CLIENT_AREA, productLinks: 0, loginFormVisible: false, markers: STRONG }),
+    { kind: "client_area" },
+  );
+  assert.deepEqual(
+    classifySessionPage({ url: CLIENT_AREA, productLinks: 0, loginFormVisible: true, markers: STRONG }),
+    { kind: "not_logged_in", reason: "formulario-de-login" },
+  );
+  assert.deepEqual(
+    classifySessionPage({ url: CLIENT_AREA, productLinks: 2, loginFormVisible: false, markers: STRONG }),
+    { kind: "logged_in" },
+  );
+  assert.deepEqual(classifySessionPage({ url: HOME, productLinks: 0, loginFormVisible: false, markers: STRONG }), {
+    kind: "not_logged_in",
+    reason: "otra-ruta",
+  });
+  assert.deepEqual(
+    classifySessionPage({
+      url: CLIENT_AREA,
+      productLinks: 0,
+      loginFormVisible: false,
+      markers: ["mis-productos", "transferir"],
+    }),
+    { kind: "not_logged_in", reason: "sin-productos" },
+  );
+  assert.deepEqual(classifySessionPage({ url: CLIENT_AREA, productLinks: 0, loginFormVisible: false }), {
+    kind: "not_logged_in",
+    reason: "sin-productos",
+  });
+});
+
+test("isPublicHomeUrl", () => {
+  for (const u of [HOME, "https://www.bancofalabella.cl", "https://www.bancofalabella.cl/?x=1"])
+    assert.equal(isPublicHomeUrl(u), true);
+  for (const u of [CLIENT_AREA, "https://www.bancofalabella.cl/personas", "https://ejemplo.test/", "about:blank"])
+    assert.equal(isPublicHomeUrl(u), false);
+});
+
+function withHome(h: ReturnType<typeof harness>, result: boolean | Error) {
+  const c = { homes: 0 };
+  const enterFromHome = async () => {
+    c.homes++;
+    if (result instanceof Error) throw result;
+    return result;
+  };
+  return { opts: { ...h.opts, enterFromHome }, c };
+}
+
+test("enterFromHome: home pública y entra -> logged_in", async () => {
+  const h = harness([{ url: HOME }], [false]);
+  const e = withHome(h, true);
+  assert.deepEqual(await checkStoredSession(h.page, e.opts), { kind: "logged_in" });
+  assert.equal(h.c.gotos, 1);
+  assert.equal(e.c.homes, 1);
+});
+
+test("enterFromHome: no entra -> no_session", async () => {
+  const h = harness([{ url: HOME }], [false]);
+  const e = withHome(h, false);
+  assert.deepEqual(await checkStoredSession(h.page, e.opts), { kind: "no_session", where: "www.bancofalabella.cl/" });
+  assert.equal(e.c.homes, 1);
+});
+
+test("enterFromHome: no se llama fuera de la home pública", async () => {
+  const h = harness([{ url: CLIENT_AREA }], [false]);
+  const e = withHome(h, true);
+  assert.equal((await checkStoredSession(h.page, e.opts)).kind, "no_session");
+  assert.equal(e.c.homes, 0);
+});
+
+test("enterFromHome: si lanza, no se propaga", async () => {
+  const h = harness([{ url: HOME }], [false]);
+  const e = withHome(h, new Error("boom"));
+  assert.equal((await checkStoredSession(h.page, e.opts)).kind, "no_session");
+  assert.equal(e.c.homes, 1);
+});
+
+test("enterFromHome: a lo más una vez aunque haya reintento", async () => {
+  const h = harness([{ url: HOME }, { url: HOME }], [false, false], CHROME_ERR);
+  const e = withHome(h, false);
+  await checkStoredSession(h.page, e.opts);
+  assert.ok(e.c.homes <= 1);
 });

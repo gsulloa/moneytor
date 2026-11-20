@@ -32,6 +32,15 @@ export const FALABELLA = {
     /** Largo máximo (normalizado) del body para que un aviso de mantención domine la página. */
     maintenanceMaxText: 600,
   },
+  // Marcadores del texto visible del área de clientes (se comparan contra normalizeDescription(texto), #139).
+  session: {
+    clientAreaMarkers: {
+      "ultima-conexion": /ULTIMA CONEXION EN LA WEB/,
+      saludo: /(^| )HOLA/,
+      "mis-productos": /MIS PRODUCTOS/,
+      transferir: /(^| )TRANSFERIR( |$)/,
+    },
+  },
   // Popups de marketing/encuestas que tapan los clics después del login (app-marketing).
   overlay: {
     backdropCss: "#background-shadow.backdrop.visible",
@@ -64,6 +73,8 @@ export const FALABELLA = {
     emptyText:
       /(NO (TIENES|HAY|REGISTRAS?|EXISTEN|SE ENCONTRARON) (MOVIMIENTOS|COMPRAS|TRANSACCIONES)|SIN MOVIMIENTOS)/,
     selectCss: "select.select-movements",
+    // Atributo del select de fechas de facturación (Angular); se prefiere sobre los demás `select.select-movements` (#139).
+    billingFormControl: "dateOnChange",
     pendingHeaderPrefix: "PENDIENTES",
     postedHeaderPrefix: "FECHA DE COMPRA",
     // Paginador de «Movimientos facturados» (#137), dentro del shadow root de credit-card-movements.
@@ -124,6 +135,9 @@ export const FALABELLA = {
     loginEntry: 15_000, // espera real a «Mi Cuenta» tras cargar el home
     cookiesBanner: 3_000, // espera real al banner de cookies (opcional)
     moreProducts: 2_000, // espera real a «Mostrar otros productos» (opcional)
+    cmrBillingSettle: 15_000, // tope de espera a que el select de facturación de la CMR termine de llenarse (#139)
+    cmrBillingStableMs: 1_500, // la lista de fechas debe quedar igual este tiempo
+    miCuentaEntry: 5_000, // espera real a «Mi Cuenta» en la home pública al verificar la sesión con --connect
     sessionRetryMinMs: 3_000,
     sessionRetryMaxMs: 6_000, // pausa antes del único reintento de navegación de la verificación de sesión
   },

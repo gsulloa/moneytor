@@ -31,7 +31,6 @@ import {
   cmrEmptyMessageSeen,
   cmrPageFingerprint,
   cmrLoadStep,
-  parseDmy,
   parseProductLinks,
   productFromText,
 } from "./parse.ts";
@@ -44,14 +43,16 @@ import type {
 } from "./parse.ts";
 import { cmrPagerReasonText, readAllCmrPages, rewindCmrToFirstPage } from "./cmr-pager.ts";
 import type { CmrPageView, CmrPager, CmrPagerResult } from "./cmr-pager.ts";
+import { billingOptionsMessages, pickBillingSelect, waitForBillingOptions } from "./cmr-billing.ts";
 import { createOverlayPage, dismissOverlaysWith, overlayDiagnostic } from "./overlay.ts";
 import {
   checkStoredSession,
   classifySessionPage,
+  clientAreaMarkers,
   sessionNetworkError,
   sessionReasonText,
 } from "./session-check.ts";
-import type { SessionPageVerdict } from "./session-check.ts";
+import type { ClientAreaMarker, SessionPageSignals, SessionPageVerdict } from "./session-check.ts";
 import { FALABELLA } from "./selectors.ts";
 
 /** Páginas de un estado de cuenta, en orden; `pagerFound: false` si no había paginador visible (#137). */
@@ -81,7 +82,14 @@ const cmrTablesSchema = z
   .array(z.object({ headers: z.array(z.string()), rows: z.array(z.array(z.string())) }))
   .nullable();
 const cmrSelectsSchema = z
-  .array(z.object({ index: z.number(), options: z.array(z.string()), selected: z.string() }))
+  .array(
+    z.object({
+      index: z.number(),
+      options: z.array(z.string()),
+      selected: z.string(),
+      dateControl: z.boolean(),
+    }),
+  )
   .nullable();
 const cmrStateSchema = z.object({
   host: z.boolean(),
@@ -345,39 +353,60 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
   }
 
   // Último veredicto de isLoggedIn(), para explicar por qué una sesión guardada no sirvió (#117).
-  let lastSession: {
+  type SeenSession = {
     verdict: SessionPageVerdict;
     productLinks: number;
     loginFormVisible: boolean;
-  } | null = null;
+    markers: readonly ClientAreaMarker[];
+  };
+  let lastSession: SeenSession | null = null;
+  // Cómo se reconoció la sesión en esta corrida (#139).
+  let sessionByClientArea = false;
+  let enteredViaMiCuenta = false;
+
+  async function loginFormIsVisible(page: Page): Promise<boolean> {
+    return (
+      (await page
+        .locator(FALABELLA.login.rutCss)
+        .first()
+        .isVisible()
+        .catch(() => false)) ||
+      (await page
+        .getByRole("textbox", { name: FALABELLA.login.rutTextbox.name })
+        .first()
+        .isVisible()
+        .catch(() => false))
+    );
+  }
+
+  async function readSessionSignals(page: Page): Promise<Required<SessionPageSignals>> {
+    const url = page.url();
+    const loginFormVisible = await loginFormIsVisible(page);
+    let productLinks = 0;
+    let markers: ClientAreaMarker[] = [];
+    if (url.includes(FALABELLA.urls.loggedInPath)) {
+      try {
+        const texts = await evalJson(page, PRODUCT_LINK_TEXTS, stringsSchema, "links de producto");
+        productLinks = parseProductLinks(texts).length;
+      } catch {
+        productLinks = 0;
+      }
+      if (productLinks === 0) markers = clientAreaMarkers(await bodyText(page));
+    }
+    return { url, productLinks, loginFormVisible, markers };
+  }
 
   async function isLoggedIn(): Promise<boolean> {
     try {
       const page = await getPage();
-      const url = page.url();
-      let productLinks = 0;
-      let loginFormVisible = false;
-      if (url.includes(FALABELLA.urls.loggedInPath)) {
-        try {
-          const texts = await evalJson(page, PRODUCT_LINK_TEXTS, stringsSchema, "links de producto");
-          productLinks = parseProductLinks(texts).length;
-        } catch {
-          productLinks = 0;
-        }
-        loginFormVisible =
-          (await page
-            .locator(FALABELLA.login.rutCss)
-            .first()
-            .isVisible()
-            .catch(() => false)) ||
-          (await page
-            .getByRole("textbox", { name: FALABELLA.login.rutTextbox.name })
-            .first()
-            .isVisible()
-            .catch(() => false));
-      }
-      const verdict = classifySessionPage({ url, productLinks, loginFormVisible });
-      lastSession = { verdict, productLinks, loginFormVisible };
+      const signals = await readSessionSignals(page);
+      const verdict = classifySessionPage(signals);
+      lastSession = {
+        verdict,
+        productLinks: signals.productLinks,
+        loginFormVisible: signals.loginFormVisible,
+        markers: signals.markers,
+      };
       return verdict.kind === "logged_in";
     } catch {
       return false;
@@ -533,6 +562,42 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
   // Con --connect (Chrome del usuario) o con una sesión guardada restaurada: si ya hay sesión, no se ingresa la clave.
   // Host web2 observado tras el login (#117); la reutilización de la sesión está por confirmar con el sitio real.
   // Con la agenda (09:30/21:00) la sesión tiene ~12 h y lo esperable es que el banco ya la haya caducado (#90).
+  // Solo con --connect: si la verificación terminó en la home pública, un único clic en «Mi Cuenta» (sin
+  // tipear nada ni navegar). Si aparece el formulario de login se corta y sigue el login normal (#139).
+  async function enterFromHome(): Promise<boolean> {
+    const page = await getPage();
+    const drawer = page
+      .getByRole("button", { name: FALABELLA.login.openDrawerButton.name })
+      .or(page.getByRole("link", { name: FALABELLA.login.openDrawerButton.name }))
+      .first();
+    if (!(await visibleWithin(drawer, T.miCuentaEntry))) return false;
+    if (await loginFormIsVisible(page)) return false;
+    assertSafeToClick((await drawer.textContent()) ?? "Mi Cuenta");
+    ctx.log.info(
+      "Banco Falabella: la verificación de la sesión terminó en la home pública; se prueba entrar una vez por «Mi Cuenta» (no se ingresa la clave).",
+    );
+    await ctx.humanPause();
+    try {
+      await drawer.click({ timeout: T.optionalClick });
+    } catch {
+      return false;
+    }
+    enteredViaMiCuenta = true;
+    const r = await poll(
+      page,
+      async () => {
+        if (await isLoggedIn()) return "in" as const;
+        return lastSession?.loginFormVisible ? ("form" as const) : null;
+      },
+      T.existingSession,
+    );
+    if (r === "in") return true;
+    if (r === "form") return false;
+    if (lastSession?.verdict.kind !== "client_area") return false;
+    sessionByClientArea = true;
+    return true;
+  }
+
   async function reuseOpenSession(): Promise<boolean> {
     const page = await getPage();
     // Tope corto de navegación. Un error de red de Chrome (chromewebdata) reintenta solo la navegación
@@ -540,17 +605,26 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
     const check = await checkStoredSession(page, {
       url: FALABELLA.urls.loggedInUrl,
       navTimeoutMs: T.sessionCheckNavigation,
-      waitLoggedIn: async () =>
-        (await poll(page, async () => ((await isLoggedIn()) ? true : null), T.existingSession)) === true,
+      waitLoggedIn: async () => {
+        if ((await poll(page, async () => ((await isLoggedIn()) ? true : null), T.existingSession)) === true)
+          return true;
+        if (lastSession?.verdict.kind !== "client_area") return false;
+        sessionByClientArea = true;
+        return true;
+      },
+      enterFromHome: ctx.connected ? enterFromHome : undefined,
       pause: () => ctx.humanPause(T.sessionRetryMinMs, T.sessionRetryMaxMs),
       log: ctx.log,
     });
     if (check.kind === "network_error") throw sessionNetworkError(check.where, ctx.connected);
     if (check.kind === "logged_in") {
+      const extra =
+        (sessionByClientArea ? " (área de clientes reconocida; los productos aún no aparecen)" : "") +
+        (enteredViaMiCuenta ? " (entrando por «Mi Cuenta»)" : "");
       ctx.log.info(
         ctx.connected
-          ? "Banco Falabella: sesión ya abierta en tu Chrome; no se ingresa la clave."
-          : "Banco Falabella: sesión guardada vigente; no se ingresa la clave.",
+          ? `Banco Falabella: sesión ya abierta en tu Chrome${extra}; no se ingresa la clave.`
+          : `Banco Falabella: sesión guardada vigente${extra}; no se ingresa la clave.`,
       );
       return true;
     }
@@ -558,11 +632,7 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
     const age = ctx.restoredSessionSavedAt
       ? describeAge(Date.now() - ctx.restoredSessionSavedAt.getTime())
       : null;
-    const seen = lastSession as {
-      verdict: SessionPageVerdict;
-      productLinks: number;
-      loginFormVisible: boolean;
-    } | null;
+    const seen = lastSession as SeenSession | null;
     const reason = seen && seen.verdict.kind === "not_logged_in" ? seen.verdict.reason : null;
     const summary = await pageSummary(page);
     // Sin captura: la página podría tener la sesión iniciada.
@@ -576,6 +646,8 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
         reason: reason ?? "desconocido",
         productLinks: seen?.productLinks ?? 0,
         loginFormVisible: seen?.loginFormVisible ?? false,
+        clientAreaMarkers: seen?.markers ?? [],
+        viaMiCuenta: enteredViaMiCuenta,
         title: summary.title,
         headings: summary.headings,
         textLength: summary.text.length,
@@ -763,7 +835,17 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
 
     async productLinkTexts() {
       const page = await getPage();
-      if (!(await isLoggedIn())) await goHome();
+      if (!(await isLoggedIn())) {
+        try {
+          await goHome();
+        } catch (e) {
+          if (!sessionByClientArea) throw e;
+          throw new BankSyncError(
+            "provider",
+            "Banco Falabella: la sesión abierta se reconoció por el área de clientes, pero los productos no aparecieron. No se ingresó la clave; vuelve a correr (o con --headful --capture).",
+          );
+        }
+      }
       // El home carga los productos por partes: se espera red quieta (acotada) y se cierran avisos.
       await page.waitForLoadState("networkidle", { timeout: T.networkIdle }).catch(() => undefined);
       await dismissOverlays();
@@ -927,22 +1009,23 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
       await ctx.humanPause();
       await dismissOverlays();
       await page.locator(FALABELLA.cmr.invoicedLabelCss).click({ timeout: T.element });
-      const found = await poll(
-        page,
-        async () => {
-          const selects = await evalJson(page, CMR_SELECTS, cmrSelectsSchema, "selects de la CMR");
-          const s = selects?.find((x) => x.options.some((o) => parseDmy(o) !== null));
-          return s ?? null;
-        },
-        10_000,
-      );
-      if (!found) {
-        ctx.log.warn("Banco Falabella no mostró fechas de facturación de la CMR.");
+      const r = await waitForBillingOptions({
+        read: async () =>
+          pickBillingSelect((await evalJson(page, CMR_SELECTS, cmrSelectsSchema, "selects de la CMR")) ?? []),
+        minOptions: 2,
+        stableMs: T.cmrBillingStableMs,
+        timeoutMs: T.cmrBillingSettle,
+        everyMs: 500,
+        sleep: (ms) => page.waitForTimeout(ms),
+        now: () => Date.now(),
+      });
+      for (const m of billingOptionsMessages(r)) ctx.log[m.level](m.text);
+      if (!r.select) {
         billingSelectIndex = -1;
         return [];
       }
-      billingSelectIndex = found.index;
-      return found.options.filter((o) => parseDmy(o) !== null);
+      billingSelectIndex = r.select.index;
+      return r.select.dates;
     },
 
     async cmrBillingPages(billing) {
