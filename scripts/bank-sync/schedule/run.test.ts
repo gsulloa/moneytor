@@ -8,8 +8,8 @@ import type { ScheduleConfig } from "./config.ts";
 import type { Notification } from "./notify.ts";
 import { childArgs, runScheduled } from "./run.ts";
 import type { ScheduledRunDeps } from "./run.ts";
-import { providerState, readState } from "./state.ts";
-import { createFakeRunner, createFakeSpawner, tmpDir } from "./test-helpers.ts";
+import { emptyState, providerState, readState, setPause, writeState } from "./state.ts";
+import { createFakeChromium, createFakeRunner, createFakeSpawner, tmpDir } from "./test-helpers.ts";
 import type { ChildSpec } from "./system.ts";
 
 const config: ScheduleConfig = {
@@ -43,6 +43,7 @@ function setup(over: Partial<ScheduledRunDeps> = {}) {
   const dir = tmpDir();
   const notes: Notification[] = [];
   const order: string[] = [];
+  const chromium = createFakeChromium(join(dir, "browsers"));
   const base: ScheduledRunDeps = {
     repoRoot: dir,
     home: dir,
@@ -62,9 +63,10 @@ function setup(over: Partial<ScheduledRunDeps> = {}) {
     env: { NODE_ENV: "test" },
     randomToken: () => "tok-1",
     clock: () => "09:30:00",
+    chromium,
     ...over,
   };
-  return { dir, notes, order, deps: base };
+  return { dir, notes, order, deps: base, chromium };
 }
 
 const providerOf = (s: ChildSpec) => s.args[2];
@@ -250,4 +252,66 @@ test("la corrida programada rota los diagnósticos viejos y conserva los recient
   assert.equal(existsSync(old), false);
   assert.equal(existsSync(recent), true);
   assert.match(logOf(dir), /Diagnósticos de más de 14 días borrados: 1/);
+});
+
+test("preflight: Chromium presente no lanza instalador", async () => {
+  const spawner = createFakeSpawner((spec) => (spec.onStderrLine(resultEvent("falabella")), {}));
+  const { deps } = setup({ spawnChild: spawner });
+  await runScheduled("scheduled", deps);
+  assert.equal(spawner.calls.length, 2);
+  assert.ok(spawner.calls.every((c) => !c.args.includes("install")));
+});
+
+test("preflight: Chromium faltante se reinstala una vez y luego corren los bancos", async () => {
+  const { dir, deps, chromium } = setup();
+  chromium.present = false;
+  const spawner = createFakeSpawner((spec) => {
+    if (spec.args.includes("install")) {
+      chromium.present = true;
+      return { exitCode: 0 };
+    }
+    spec.onStderrLine(resultEvent("falabella"));
+    return { exitCode: 0 };
+  });
+  const code = await runScheduled("scheduled", {
+    ...deps,
+    spawnChild: spawner,
+    env: { NODE_ENV: "test", BANCOCHILE_RUT: "x", FALABELLA_PASSWORD: "y" },
+  });
+  assert.equal(code, 0);
+  assert.equal(spawner.calls.length, 3);
+  assert.deepEqual(spawner.calls[0].args, [join(dir, "node_modules/playwright/cli.js"), "install", "chromium"]);
+  assert.equal(spawner.calls[0].env.PLAYWRIGHT_BROWSERS_PATH, join(dir, "browsers"));
+  assert.equal(spawner.calls[0].timeoutMs, 5 * 60_000);
+  assert.ok(Object.keys(spawner.calls[0].env).every((k) => !/^(BANCOCHILE|FALABELLA)_/.test(k)));
+  assert.ok(logOf(dir).includes("Chromium reinstalado (v1254)"));
+  assert.equal(existsSync(join(dir, "browsers")), true);
+});
+
+test("preflight: si la instalación falla, notifica, no corre bancos y sale con config", async () => {
+  const { dir, deps, chromium, notes } = setup();
+  chromium.present = false;
+  const spawner = createFakeSpawner(() => ({ exitCode: 1 }));
+  const code = await runScheduled("scheduled", { ...deps, spawnChild: spawner });
+  assert.equal(code, 3);
+  assert.equal(spawner.calls.length, 1);
+  assert.equal(notes.filter((n) => n.message.includes("Chromium")).length, 1);
+  const st = readState(join(dir, ".bank-sync", "state.json"));
+  assert.equal(providerState(st, "bancochile").lastRun?.code, "config");
+  assert.equal(providerState(st, "falabella").lastRun?.code, "config");
+  assert.equal(existsSync(join(dir, ".bank-sync", "run.lock")), false);
+});
+
+test("preflight: todos pausados no verifica Chromium", async () => {
+  const { dir, deps, chromium, notes } = setup();
+  chromium.present = false;
+  let st = emptyState();
+  st = setPause(st, "bancochile", { since: "x", code: "auth" });
+  st = setPause(st, "falabella", { since: "x", code: "auth" });
+  writeState(join(dir, ".bank-sync", "state.json"), st);
+  const spawner = createFakeSpawner(() => ({}));
+  const code = await runScheduled("scheduled", { ...deps, spawnChild: spawner });
+  assert.equal(code, 0);
+  assert.equal(spawner.calls.length, 0);
+  assert.equal(notes.filter((n) => n.message.includes("Chromium")).length, 0);
 });

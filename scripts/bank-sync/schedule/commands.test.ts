@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { BankSyncError } from "../core/errors.ts";
@@ -7,7 +7,7 @@ import { install, resume, status, uninstall } from "./commands.ts";
 import type { CommandDeps, InstallOptions } from "./commands.ts";
 import { readConfig, writeConfig } from "./config.ts";
 import { emptyState, providerState, readState, setPause, writeState } from "./state.ts";
-import { createFakeRunner, tmpDir } from "./test-helpers.ts";
+import { createFakeChromium, createFakeRunner, tmpDir } from "./test-helpers.ts";
 
 function setup(over: Partial<CommandDeps> = {}) {
   const dir = tmpDir();
@@ -31,6 +31,7 @@ function setup(over: Partial<CommandDeps> = {}) {
     out: (l) => lines.push(l),
     now: () => new Date("2026-11-10T08:00:00"),
     isAlive: () => true,
+    chromium: createFakeChromium(join(home, ".bank-sync", "ms-playwright")),
     ...over,
   };
   const paths = {
@@ -65,6 +66,54 @@ test("install --dry-run: sin efectos y sin interactive", async () => {
   assert.ok(text.includes("add-generic-password -U -s moneytor.bank-sync.bancochile -a password"));
   assert.equal(runner.interactives.length, 0);
   assert.equal(runner.runs.length, 0);
+});
+
+test("install --dry-run con Chromium faltante: muestra el comando y no instala", async () => {
+  const { deps, lines, runner } = setup({
+    platform: "linux",
+    chromium: createFakeChromium("/h/.bank-sync/ms-playwright", false),
+  });
+  assert.equal(await install(opts({ dryRun: true }), deps), 0);
+  const text = lines.join("\n");
+  assert.equal(runner.interactives.length, 0);
+  assert.equal(runner.runs.length, 0);
+  assert.ok(text.includes("PLAYWRIGHT_BROWSERS_PATH=/h/.bank-sync/ms-playwright"));
+  assert.ok(text.includes("install chromium"));
+  assert.ok(text.includes("<key>PLAYWRIGHT_BROWSERS_PATH</key>"));
+});
+
+test("install real con Chromium faltante: un intento con la ruta estable", async () => {
+  const browsersPath = join(tmpDir(), "browsers");
+  const fake = createFakeChromium(browsersPath, false);
+  const runner = createFakeRunner();
+  const orig = runner.interactive;
+  runner.interactive = async (c) => {
+    fake.present = true;
+    return orig(c);
+  };
+  const { deps, lines, paths } = setup({ chromium: fake, runner });
+  await install(opts(), deps);
+  assert.equal(runner.interactives.length, 1);
+  assert.equal(runner.interactives[0].cmd, "/usr/bin/env");
+  assert.equal(runner.interactives[0].args[0], `PLAYWRIGHT_BROWSERS_PATH=${browsersPath}`);
+  assert.ok(lines.join("\n").includes("Chromium reinstalado (v1254)"));
+  assert.equal(statSync(browsersPath).mode & 0o777, 0o700);
+  assert.ok(readFileSync(paths.plist, "utf8").includes("PLAYWRIGHT_BROWSERS_PATH"));
+});
+
+test("install real: si la instalación de Chromium falla, avisa y sigue", async () => {
+  const fake = createFakeChromium(join(tmpDir(), "browsers"), false);
+  const runner = createFakeRunner();
+  runner.interactive = async (c) => {
+    runner.interactives.push(c);
+    return 1;
+  };
+  const { deps, lines } = setup({ chromium: fake, runner });
+  assert.equal(await install(opts(), deps), 0);
+  const text = lines.join("\n");
+  assert.ok(text.includes("Aviso: No se pudo reinstalar Chromium"));
+  assert.ok(text.includes("Agenda instalada"));
+  assert.equal(runner.interactives.length, 1);
 });
 
 test("install real con fake runner", async () => {
@@ -170,6 +219,25 @@ test("status", async () => {
   assert.ok(text.includes("resume bancochile"));
   assert.ok(text.includes("ATENCIÓN: node no existe"));
   assert.ok(text.includes("Cargado en launchd: sí"));
+  assert.ok(text.includes("Chromium (Playwright): presente"));
+});
+
+test("status avisa si falta Chromium", async () => {
+  const { deps, lines, paths } = setup({
+    chromium: createFakeChromium("/h/.bank-sync/ms-playwright", false),
+  });
+  writeConfig(paths.config, {
+    version: 1,
+    email: "a@b.cl",
+    providers: ["bancochile"],
+    times: ["09:30"],
+    keepDays: 14,
+    nodePath: process.execPath,
+    tsxCli: "/x",
+    installedAt: "2026-11-10T00:00:00.000Z",
+  });
+  await status(deps);
+  assert.ok(lines.join("\n").includes("ATENCIÓN: falta Chromium"));
 });
 
 test("resume limpia la pausa", async () => {

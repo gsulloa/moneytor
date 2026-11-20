@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after } from "node:test";
+import type { ChromiumProbe } from "./chromium.ts";
 import type { Cmd } from "./plist.ts";
 import type { ChildResult, ChildSpec, CommandResult, SpawnChild, SystemRunner } from "./system.ts";
 
@@ -59,4 +60,21 @@ export function createFakeSpawner(
   }) as FakeSpawner;
   fn.calls = calls;
   return fn;
+}
+
+export type FakeChromium = ChromiumProbe & { present: boolean };
+
+/** Chromium falso: path fijo bajo browsersPath (revisión 1254), presencia mutable, sin fs. */
+export function createFakeChromium(browsersPath: string, present = true): FakeChromium {
+  const fake: FakeChromium = {
+    browsersPath,
+    present,
+    async executablePath() {
+      return join(browsersPath, "chromium-1254", "chrome-mac-arm64", "Chromium.app");
+    },
+    exists() {
+      return fake.present;
+    },
+  };
+  return fake;
 }

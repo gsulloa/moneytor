@@ -1,7 +1,8 @@
 // Test manual OPCIONAL del adaptador Playwright del overlay (no lo corre `pnpm test`).
-// Requiere Chromium: `pnpm exec playwright install chromium`. Correr con:
+// Requiere Chromium en `~/.bank-sync/ms-playwright` (`pnpm bank-sync:schedule install`). Correr con:
 //   pnpm exec tsx scripts/bank-sync/providers/falabella/overlay.playwright.ts
 // Usa `page.setContent`: sin servidor ni red.
+import "../../core/browsers-env.ts"; // primero: fija PLAYWRIGHT_BROWSERS_PATH (#126)
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import type { Logger } from "../../core/provider.ts";

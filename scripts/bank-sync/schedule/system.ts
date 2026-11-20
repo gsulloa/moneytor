@@ -1,6 +1,8 @@
 // Efectos reales del agendador: comandos del sistema y procesos hijo. Sin tests (guard anti-test).
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { createInterface } from "node:readline";
+import type { ChromiumProbe } from "./chromium.ts";
 import { formatCmd } from "./plist.ts";
 import type { Cmd } from "./plist.ts";
 
@@ -70,6 +72,19 @@ export function createPrintingRunner(out: (line: string) => void): SystemRunner 
       out(`$ ${formatCmd(c)}`);
       return 0;
     },
+  };
+}
+
+/** Efecto real: carga Playwright (dinámico) para ubicar Chromium. El caller ya fijó PLAYWRIGHT_BROWSERS_PATH. */
+export function createChromiumProbe(browsersPath: string): ChromiumProbe {
+  assertNotUnderTest();
+  return {
+    browsersPath,
+    async executablePath() {
+      const pw = await import("playwright");
+      return pw.chromium.executablePath();
+    },
+    exists: existsSync,
   };
 }
 

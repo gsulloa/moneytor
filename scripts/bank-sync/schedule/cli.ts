@@ -1,4 +1,5 @@
 // Entrada: pnpm bank-sync:schedule <install|uninstall|status|run-now|resume>  (ver docs/bank-sync.md)
+import "../core/browsers-env.ts"; // primero: fija PLAYWRIGHT_BROWSERS_PATH (#126)
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
@@ -6,6 +7,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { findOnPath } from "../../categorize-suggest/core/codex.ts";
 import { BankSyncError, exitCodeFor } from "../core/errors.ts";
+import { resolveBrowsersPath } from "../core/browsers-path.ts";
 import { isPidAlive } from "../core/lock.ts";
 import { buildScheduleHelp, parseScheduleArgs } from "./args.ts";
 import { install, resume, status, uninstall } from "./commands.ts";
@@ -17,7 +19,12 @@ import { createNotifier, createPrintingNotifier } from "./notify.ts";
 import { formatCmd } from "./plist.ts";
 import { runScheduled } from "./run.ts";
 import { providerState, readState } from "./state.ts";
-import { createChildSpawner, createPrintingRunner, createSystemRunner } from "./system.ts";
+import {
+  createChildSpawner,
+  createChromiumProbe,
+  createPrintingRunner,
+  createSystemRunner,
+} from "./system.ts";
 
 const out = (line: string) => {
   process.stdout.write(`${line}\n`);
@@ -46,6 +53,7 @@ async function main(argv: string[]): Promise<number> {
   }
 
   const home = homedir();
+  const browsersPath = resolveBrowsersPath(process.env, home);
   const dryRun = "dryRun" in cmd ? cmd.dryRun : cmd.kind === "install" ? cmd.options.dryRun : false;
   const deps: CommandDeps = {
     repoRoot: cwd,
@@ -59,6 +67,7 @@ async function main(argv: string[]): Promise<number> {
     out,
     now: () => new Date(),
     codexBin: process.env.MONEYTOR_CODEX_BIN || findOnPath("codex", process.env.PATH ?? ""),
+    chromium: createChromiumProbe(browsersPath),
   };
 
   switch (cmd.kind) {
@@ -99,6 +108,7 @@ async function main(argv: string[]): Promise<number> {
             })}`,
           );
         }
+        out(`Chromium: se verificaría en ${browsersPath} y, si falta, se instalaría una vez.`);
         out("(dry-run) no se lanzó ningún proceso.");
         return 0;
       }
@@ -112,6 +122,7 @@ async function main(argv: string[]): Promise<number> {
         config,
         runner: deps.runner,
         spawnChild: createChildSpawner(),
+        chromium: deps.chromium,
         notify: printOnly
           ? createPrintingNotifier(out)
           : createNotifier(createSystemRunner(), (m) => process.stderr.write(`${m}\n`)),

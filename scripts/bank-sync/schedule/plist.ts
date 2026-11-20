@@ -14,6 +14,8 @@ export type PlistInput = {
   stderrPath: string;
   /** Ruta absoluta de codex (propuestas de categoría, #94). */
   codexBin?: string | null;
+  /** PLAYWRIGHT_BROWSERS_PATH estable (#126). */
+  browsersPath: string;
 };
 
 export function xmlEscape(s: string): string {
@@ -57,6 +59,8 @@ export function buildPlist(input: PlistInput): string {
     `    ${s(input.home)}`,
     "    <key>PATH</key>",
     `    ${s(`${dirname(input.nodePath)}:${SYSTEM_PATH}`)}`,
+    "    <key>PLAYWRIGHT_BROWSERS_PATH</key>",
+    `    ${s(input.browsersPath)}`,
     ...(input.codexBin ? ["    <key>MONEYTOR_CODEX_BIN</key>", `    ${s(input.codexBin)}`] : []),
     "  </dict>",
     "  <key>StartCalendarInterval</key>",

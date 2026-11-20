@@ -36,7 +36,9 @@ export const BIN = {
   launchctl: "/bin/launchctl",
   security: "/usr/bin/security",
   osascript: "/usr/bin/osascript",
+  env: "/usr/bin/env",
 } as const;
+export const CHROMIUM_INSTALL_TIMEOUT_MS = 5 * 60_000;
 export const SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
 
 export type SchedulePaths = {
@@ -67,6 +69,9 @@ export function schedulePaths(repoRoot: string, home: string): SchedulePaths {
 
 export function tsxCliPath(repoRoot: string): string {
   return join(repoRoot, "node_modules/tsx/dist/cli.mjs");
+}
+export function playwrightCliPath(repoRoot: string): string {
+  return join(repoRoot, "node_modules/playwright/cli.js");
 }
 export const SCHEDULE_ENTRY = "scripts/bank-sync/schedule/cli.ts";
 export const SYNC_ENTRY = "scripts/bank-sync/cli.ts";

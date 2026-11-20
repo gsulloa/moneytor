@@ -1,7 +1,8 @@
-// Test manual OPCIONAL (no lo corre `pnpm test`). Requiere `pnpm exec playwright install chromium`.
+// Test manual OPCIONAL (no lo corre `pnpm test`). Requiere Chromium en `~/.bank-sync/ms-playwright`.
 // Correr con `pnpm test:connect`. Sin red.
 // Lanza el Chromium de Playwright como proceso externo (imita un Chrome del usuario con depuración
 // remota) y verifica que connectBrowser lo deja vivo y solo cierra su propia pestaña.
+import "./browsers-env.ts"; // primero: fija PLAYWRIGHT_BROWSERS_PATH (#126)
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
@@ -56,7 +57,9 @@ async function stop(child: ChildProcess): Promise<void> {
 async function main(): Promise<void> {
   const exe = chromium.executablePath();
   if (!existsSync(exe)) {
-    console.error("Falta Chromium: pnpm exec playwright install chromium");
+    console.error(
+      `Falta Chromium en ${process.env.PLAYWRIGHT_BROWSERS_PATH}: corre pnpm bank-sync:schedule install o PLAYWRIGHT_BROWSERS_PATH=~/.bank-sync/ms-playwright pnpm exec playwright install chromium`,
+    );
     process.exitCode = 1;
     return;
   }
