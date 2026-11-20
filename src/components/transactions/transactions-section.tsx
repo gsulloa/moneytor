@@ -18,6 +18,7 @@ import {
 import { listAccountsWithBalance } from "@/server/accounts";
 import { requireUser } from "@/server/auth";
 import { listCategories } from "@/server/categories";
+import { listSuggestionHistory } from "@/server/category-suggestions";
 import { listTransactions } from "@/server/transactions";
 
 export async function TransactionsSection({
@@ -25,10 +26,11 @@ export async function TransactionsSection({
 }: Pick<PageProps<"/movimientos">, "searchParams">) {
   const userId = await requireUser();
   const { filters, cursor } = parseTransactionSearchParams(await searchParams);
-  const [accountRows, categoryRows, page] = await Promise.all([
+  const [accountRows, categoryRows, page, suggestionHistory] = await Promise.all([
     listAccountsWithBalance(userId),
     listCategories(userId),
     listTransactions(userId, filters, cursor),
+    listSuggestionHistory(userId),
   ]);
   const accounts: AccountOption[] = accountRows.map((a) => ({
     id: a.id,
@@ -49,7 +51,11 @@ export async function TransactionsSection({
   const today = todayInTimeZone();
 
   return (
-    <TransactionOptionsProvider accounts={accounts} categories={categories}>
+    <TransactionOptionsProvider
+      accounts={accounts}
+      categories={categories}
+      suggestionHistory={suggestionHistory}
+    >
       <div className="flex flex-col gap-4">
         {hasActiveAccount ? (
           <div className="flex flex-wrap gap-2">

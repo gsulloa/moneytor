@@ -23,6 +23,7 @@ import { PERIOD_KINDS, todayInTimeZone } from "@/lib/periods";
 import type { QuickEntryAccount } from "@/lib/quick-entry";
 import { QuickEntrySheet } from "@/components/quick-entry/quick-entry-sheet";
 import { requireUser } from "@/server/auth";
+import { listSuggestionHistory } from "@/server/category-suggestions";
 import { getDashboardData } from "@/server/dashboard";
 import { BalancesCard } from "./balances-card";
 import { CategoryHighlightProvider } from "./category-highlight";
@@ -46,7 +47,10 @@ export async function DashboardContent({
     range: params.range,
     referenceDate: params.referenceDate,
   };
-  const data = await getDashboardData(userId, params.range, params.referenceDate);
+  const [data, suggestionHistory] = await Promise.all([
+    getDashboardData(userId, params.range, params.referenceDate),
+    listSuggestionHistory(userId),
+  ]);
 
   if (!data.hasAnyAccount) return <DashboardOnboarding />;
 
@@ -78,6 +82,7 @@ export async function DashboardContent({
           categories={data.categories}
           preferredCurrency={currency}
           today={today}
+          suggestionHistory={suggestionHistory}
         />
       ) : null}
       {data.reviewCount > 0 ? <ReviewsPendingBanner count={data.reviewCount} /> : null}

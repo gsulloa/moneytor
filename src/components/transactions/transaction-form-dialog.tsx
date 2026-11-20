@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useId, useState, useTransition } from "react";
+import { useId, useMemo, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { saveTransactionAction } from "@/app/actions/transactions";
 import { useTransactionOptions } from "@/components/transactions/transaction-options";
@@ -18,6 +18,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
+import { buildSuggestionCategorizer, suggestCategoryId } from "@/lib/category-suggestions";
 import { formatMinorForInput } from "@/lib/money";
 import {
   ENTRY_TYPES,
@@ -62,7 +63,7 @@ function TransactionForm({
   transaction?: TransactionListItem;
   onDone: () => void;
 }) {
-  const { accounts, categories } = useTransactionOptions();
+  const { accounts, categories, suggestionHistory } = useTransactionOptions();
   const uid = useId();
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
@@ -82,6 +83,14 @@ function TransactionForm({
   );
   const [categoryId, setCategoryId] = useState<string>(
     transaction?.category?.id ?? categoriesFor(type)[0]?.id ?? "",
+  );
+  // Al editar nunca se sugiere; al crear, la sugerencia es un valor por defecto hasta que el usuario elige.
+  const [categoryTouched, setCategoryTouched] = useState(transaction !== undefined);
+  const [suggestedId, setSuggestedId] = useState<string | null>(null);
+  const [noteText, setNoteText] = useState(transaction?.note ?? "");
+  const categorizer = useMemo(
+    () => buildSuggestionCategorizer(categories, suggestionHistory),
+    [categories, suggestionHistory],
   );
   const [occurredAt] = useState(() => transaction?.occurredAt ?? todayIsoDate());
   const [amount, setAmount] = useState(() =>
@@ -123,12 +132,30 @@ function TransactionForm({
     }
   }
 
+  function suggestFor(t: EntryType, note: string) {
+    if (categoryTouched) return;
+    const id = suggestCategoryId(
+      categorizer,
+      t,
+      note,
+      new Set(categoriesFor(t).filter((c) => !c.archived).map((c) => c.id)),
+    );
+    if (id) {
+      setCategoryId(id);
+      setSuggestedId(id);
+    } else if (suggestedId !== null) {
+      setCategoryId(categoriesFor(t)[0]?.id ?? "");
+      setSuggestedId(null);
+    }
+  }
+
   function changeType(next: EntryType) {
     setType(next);
     const options = categoriesFor(next);
     if (!options.some((c) => c.id === categoryId)) {
       setCategoryId(options[0]?.id ?? "");
     }
+    suggestFor(next, noteText);
   }
 
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
@@ -203,7 +230,11 @@ function TransactionForm({
             className="w-full"
             name="categoryId"
             value={categoryId}
-            onChange={(e) => setCategoryId(e.target.value)}
+            onChange={(e) => {
+              setCategoryId(e.target.value);
+              setCategoryTouched(true);
+              setSuggestedId(null);
+            }}
             aria-invalid={!!fieldErrors.categoryId}
           >
             {categoryOptions.map((c) => (
@@ -221,6 +252,11 @@ function TransactionForm({
             </Link>
           </p>
         )}
+        {suggestedId && suggestedId === categoryId ? (
+          <p aria-live="polite" className="text-xs text-muted-foreground">
+            Sugerida según tus movimientos anteriores. Puedes cambiarla.
+          </p>
+        ) : null}
         {fieldErrors.categoryId ? (
           <p className="text-sm text-destructive">{fieldErrors.categoryId}</p>
         ) : null}
@@ -273,6 +309,10 @@ function TransactionForm({
           name="note"
           maxLength={TRANSACTION_NOTE_MAX}
           defaultValue={transaction?.note ?? ""}
+          onChange={(e) => {
+            setNoteText(e.target.value);
+            suggestFor(type, e.target.value);
+          }}
           aria-invalid={!!fieldErrors.note}
         />
         {fieldErrors.note ? <p className="text-sm text-destructive">{fieldErrors.note}</p> : null}

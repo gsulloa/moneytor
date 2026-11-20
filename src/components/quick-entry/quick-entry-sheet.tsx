@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { Dialog } from "@base-ui/react/dialog";
-import { useId, useRef, useState, useTransition } from "react";
+import { useId, useMemo, useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { saveTransactionAction } from "@/app/actions/transactions";
 import { CategoryIcon } from "@/components/categories/category-icon";
@@ -20,6 +20,7 @@ import {
   trimIncompleteExpression,
   type AmountKey,
 } from "@/lib/amount-expression";
+import { buildSuggestionCategorizer, suggestCategoryId } from "@/lib/category-suggestions";
 import { currencyExponent, formatMinorForInput, formatMoney, type CurrencyCode } from "@/lib/money";
 import { addDays } from "@/lib/periods";
 import {
@@ -34,6 +35,7 @@ import {
   type CategoryOption,
   type TransactionFormField,
 } from "@/lib/transactions";
+import type { HistoryRow } from "@/lib/sync-engine/categorize";
 import { cn } from "@/lib/utils";
 
 type FormProps = {
@@ -41,6 +43,7 @@ type FormProps = {
   categories: CategoryOption[];
   preferredCurrency: string;
   today: string;
+  suggestionHistory: HistoryRow[];
 };
 
 /** Sheet de ingreso rápido: lo abren los `QuickEntryTrigger` (botones −/+ e íconos de categoría). */
@@ -66,6 +69,7 @@ function QuickEntryForm({
   categories,
   preferredCurrency,
   today,
+  suggestionHistory,
 }: FormProps & { payload: QuickEntryPayload }) {
   const uid = useId();
   const formRef = useRef<HTMLFormElement>(null);
@@ -77,6 +81,13 @@ function QuickEntryForm({
   );
   const [categoryId, setCategoryId] = useState(() =>
     pickInitialCategoryId(categories, payload.type, payload.categoryId),
+  );
+  // Si se abrió desde el ícono de una categoría, el usuario ya eligió: la nota no la cambia.
+  const [categoryTouched, setCategoryTouched] = useState(payload.categoryId !== null);
+  const [suggestedId, setSuggestedId] = useState<string | null>(null);
+  const categorizer = useMemo(
+    () => buildSuggestionCategorizer(categories, suggestionHistory),
+    [categories, suggestionHistory],
   );
   const [occurredAt, setOccurredAt] = useState(today);
   const [noteOpen, setNoteOpen] = useState(false);
@@ -110,6 +121,24 @@ function QuickEntryForm({
 
   function equals() {
     if (preview.ok) setExpression(formatMinorForInput(preview.minor, currency));
+  }
+
+  function changeNote(value: string) {
+    setNote(value);
+    if (categoryTouched) return;
+    const id = suggestCategoryId(
+      categorizer,
+      payload.type,
+      value,
+      new Set(typeCategories.map((c) => c.id)),
+    );
+    if (id) {
+      setCategoryId(id);
+      setSuggestedId(id);
+    } else if (suggestedId !== null) {
+      setCategoryId(pickInitialCategoryId(categories, payload.type, null));
+      setSuggestedId(null);
+    }
   }
 
   function changeAccount(nextId: string) {
@@ -348,7 +377,11 @@ function QuickEntryForm({
                     name="categoryId"
                     value={c.id}
                     checked={categoryId === c.id}
-                    onChange={() => setCategoryId(c.id)}
+                    onChange={() => {
+                      setCategoryId(c.id);
+                      setCategoryTouched(true);
+                      setSuggestedId(null);
+                    }}
                     className="sr-only"
                   />
                   <CategoryIcon icon={c.icon} color={c.color} className="size-12" iconClassName="size-6" />
@@ -357,6 +390,12 @@ function QuickEntryForm({
               ))}
             </div>
           )}
+          {suggestedId && suggestedId === categoryId ? (
+            <p aria-live="polite" className="text-sm text-muted-foreground">
+              Sugerida: «{typeCategories.find((c) => c.id === suggestedId)?.name}», según tus
+              movimientos anteriores. Puedes cambiarla.
+            </p>
+          ) : null}
           {fieldErrors.categoryId ? (
             <p className="text-sm text-destructive">{fieldErrors.categoryId}</p>
           ) : null}
@@ -420,7 +459,7 @@ function QuickEntryForm({
                 id={`${uid}-note`}
                 maxLength={TRANSACTION_NOTE_MAX}
                 value={note}
-                onChange={(e) => setNote(e.target.value)}
+                onChange={(e) => changeNote(e.target.value)}
                 aria-invalid={!!fieldErrors.note}
               />
               {fieldErrors.note ? <p className="text-sm text-destructive">{fieldErrors.note}</p> : null}
