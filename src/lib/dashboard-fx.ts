@@ -16,9 +16,11 @@ import {
   toSafeNumber,
   type FxTable,
   type FxUsed,
+  type PickedFxRate,
 } from "./fx-rates.ts";
 
 export type CategorySpendGroup = {
+  type: "income" | "expense";
   categoryId: string | null;
   categoryName: string | null;
   categoryColor: string | null;
@@ -41,6 +43,17 @@ type Entry = {
   originals: Map<string, bigint>;
 };
 
+function convertGroupMinor(
+  target: string,
+  g: CategorySpendGroup,
+  table: FxTable,
+): { amount: bigint; rate: PickedFxRate | null } | null {
+  if (g.currency === target) return { amount: g.minor, rate: null };
+  const r = resolveFxRate(table, g.currency, target, g.month);
+  if (r === null) return null;
+  return { amount: convertMinor(g.minor, r), rate: r };
+}
+
 export function summarizeCategorySpend(
   target: string,
   groups: CategorySpendGroup[],
@@ -52,20 +65,15 @@ export function summarizeCategorySpend(
   const used = new Map<string, FxUsed>();
   let unconvertedCount = 0;
   for (const g of groups) {
-    let amount: bigint;
-    let converted = false;
-    if (g.currency === target) {
-      amount = g.minor;
-    } else {
-      const r = resolveFxRate(table, g.currency, target, g.month);
-      if (r === null) {
-        unconvertedCount += g.count;
-        continue;
-      }
-      amount = convertMinor(g.minor, r);
-      converted = true;
-      if (!used.has(fxUsedKey(r))) used.set(fxUsedKey(r), fxUsedEntry(r));
+    if (g.type !== "expense") continue;
+    const c = convertGroupMinor(target, g, table);
+    if (c === null) {
+      unconvertedCount += g.count;
+      continue;
     }
+    const amount = c.amount;
+    const converted = c.rate !== null;
+    if (c.rate !== null && !used.has(fxUsedKey(c.rate))) used.set(fxUsedKey(c.rate), fxUsedEntry(c.rate));
     const key = g.categoryId ?? "none";
     let entry = byCat.get(key);
     if (!entry) {
@@ -120,4 +128,40 @@ export function summarizeCategorySpend(
     fxUsed,
     unconvertedCount,
   };
+}
+
+export type ConvertedPeriodTotals = {
+  currency: string;
+  incomeMinor: bigint;
+  expenseMinor: bigint;
+  fxUsed: FxUsed[];
+  unconvertedCount: number; // movimientos (ingreso o gasto) sin tasa
+};
+
+/** Ingresos y gastos del periodo convertidos a `target` con las mismas reglas que la dona. */
+export function summarizePeriodTotals(
+  target: string,
+  groups: CategorySpendGroup[],
+  table: FxTable,
+): ConvertedPeriodTotals {
+  let incomeMinor = BigInt(0);
+  let expenseMinor = BigInt(0);
+  let unconvertedCount = 0;
+  const used = new Map<string, FxUsed>();
+  for (const g of groups) {
+    const c = convertGroupMinor(target, g, table);
+    if (c === null) {
+      unconvertedCount += g.count;
+      continue;
+    }
+    if (g.type === "income") incomeMinor += c.amount;
+    else expenseMinor += c.amount;
+    if (c.rate !== null && !used.has(fxUsedKey(c.rate))) used.set(fxUsedKey(c.rate), fxUsedEntry(c.rate));
+  }
+  return { currency: target, incomeMinor, expenseMinor, fxUsed: sortFxUsed([...used.values()]), unconvertedCount };
+}
+
+export function formatUnconvertedMovements(n: number): string | null {
+  if (n <= 0) return null;
+  return n === 1 ? "1 movimiento sin tasa" : `${n} movimientos sin tasa`;
 }

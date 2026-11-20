@@ -155,6 +155,13 @@ export type DonutSegment = {
   approximate: boolean; // incluye montos convertidos desde otra moneda
 };
 
+/** Clave del segmento de la dona al que pertenece una fila de la lista; null si no hay segmentos. */
+export function donutSegmentKey(categoryId: string | null, segments: DonutSegment[]): string | null {
+  const key = categoryId ?? "none";
+  if (segments.some((s) => !s.isOther && s.key === key)) return key;
+  return segments.some((s) => s.isOther) ? "other" : null;
+}
+
 /**
  * Segmentos de la dona: top DASHBOARD_DONUT_TOP de `summary.topExpenses` + "Otras" si hay
  * `otherExpenses`. [] si no hay resumen o no hay gasto.

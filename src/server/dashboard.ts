@@ -92,9 +92,10 @@ export async function getPeriodSummary(
 }
 
 /**
- * Gasto del periodo por (categoría, moneda de la cuenta, mes) + tasas propias hasta el fin del
- * periodo, en UNA sentencia que devuelve una fila con dos JSON. La conversión a la moneda
- * elegida se hace en `summarizeCategorySpend`. Con `withFx: false` omite las tasas (reintento).
+ * Ingresos y gastos del periodo por (tipo, categoría, moneda de la cuenta, mes) + tasas propias
+ * hasta el fin del periodo, en UNA sentencia que devuelve una fila con dos JSON. La conversión a
+ * la moneda elegida se hace en `summarizeCategorySpend` (dona y lista, solo gastos) y en
+ * `summarizePeriodTotals` (balance del hero). Con `withFx: false` omite las tasas (reintento).
  */
 export function categorySpendFxSql(
   userId: string,
@@ -104,14 +105,14 @@ export function categorySpendFxSql(
   const u = sql`${userId}::uuid`;
   const spendCte = sql`
     spend as (
-      select t.category_id, a.currency::text as currency,
+      select t.category_id, t.type::text as type, a.currency::text as currency,
              to_char(t.occurred_at, 'YYYY-MM') as month,
              sum(${countedMinorSql(userId, "t")})::text as minor, count(*)::int as n
       from transactions t
       join accounts a on a.id = t.account_id and a.user_id = ${u}
-      where t.user_id = ${u} and t.type = 'expense' and ${countedMinorSql(userId, "t")} > 0
+      where t.user_id = ${u} and t.type in ('income', 'expense') and ${countedMinorSql(userId, "t")} > 0
         and t.occurred_at between ${range.start}::date and ${range.end}::date
-      group by t.category_id, a.currency, to_char(t.occurred_at, 'YYYY-MM')
+      group by t.category_id, t.type, a.currency, to_char(t.occurred_at, 'YYYY-MM')
     )`;
   const withClause = opts.withFx
     ? sql`${fxRateCtes(userId, range.end)}, ${spendCte}`
@@ -121,7 +122,7 @@ export function categorySpendFxSql(
     with ${withClause}
     select
       coalesce((select json_agg(json_build_object(
-                  'categoryId', s.category_id, 'name', c.name, 'color', c.color, 'icon', c.icon,
+                  'categoryId', s.category_id, 'type', s.type, 'name', c.name, 'color', c.color, 'icon', c.icon,
                   'currency', s.currency, 'month', s.month, 'minor', s.minor, 'count', s.n))
                 from spend s
                 left join categories c on c.id = s.category_id and c.user_id = ${u}),
@@ -134,7 +135,10 @@ function categorySpendFromRow(row: Record<string, unknown> | undefined): {
   fxTable: FxTable;
 } {
   const str = (v: unknown) => (v == null ? null : String(v));
-  const groups = jsonRows(row?.spend).map((g) => ({
+  const groups = jsonRows(row?.spend)
+    .filter((g) => g.type === "income" || g.type === "expense")
+    .map((g) => ({
+    type: g.type as "income" | "expense",
     categoryId: str(g.categoryId),
     categoryName: str(g.name),
     categoryColor: str(g.color),
@@ -157,7 +161,7 @@ export type DashboardData = {
   recent: TransactionListItem[];
   pendingCount: number; // ingresos/gastos por categorizar
   reviewCount: number; // revisiones de bank-sync abiertas (#115)
-  categorySpend: CategorySpendGroup[]; // gasto del periodo por categoría/moneda/mes (todas las monedas)
+  categorySpend: CategorySpendGroup[]; // ingresos y gastos del periodo por tipo/categoría/moneda/mes (todas las monedas; solo server)
   fxTable: FxTable; // tasas propias por mes (solo server; no pasar al cliente)
 };
 
