@@ -676,3 +676,227 @@ test("IVA sin TOTAL: fila desconocida en productos sigue en review", () => {
   assert.ok(errors.some((e) => e.includes("no reconocida")));
   noSecrets(errors);
 });
+
+const PARKING: FixtureProductRow = { qty: "1", desc: "PARKING", amount: "0,00" };
+const PARKING_TIMES: FixtureProductRow = { raw: "ENTRADA 15:33 SALIDA 15:44" };
+
+test("estacionamiento: PARKING 0,00 y ENTRADA/SALIDA se omiten", () => {
+  for (const layout of LAYOUTS) {
+    const r = okParse(
+      mercadonaRows({ layout, products: [...SAMPLE_PRODUCTS, PARKING, PARKING_TIMES] }),
+    );
+    assert.equal(r.totalMinor, 539);
+    assert.equal(r.items.length, 3);
+    assert.deepEqual(
+      r.items.map((it) => it.lineNo),
+      [1, 2, 3],
+    );
+    assert.ok(r.items.every((it) => it.productKey !== "PARKING"));
+    assert.deepEqual(
+      r.items.map((it) => it.description),
+      ["LECHE ENTERA 1L", "PAN DE MOLDE 500 GR", "PATATAS 2 KG."],
+    );
+  }
+});
+
+test("estacionamiento al principio del ticket", () => {
+  for (const layout of LAYOUTS) {
+    const r = okParse(
+      mercadonaRows({ layout, products: [PARKING, PARKING_TIMES, ...SAMPLE_PRODUCTS] }),
+    );
+    assert.equal(r.items.length, 3);
+    assert.deepEqual(
+      r.items.map((it) => it.lineNo),
+      [1, 2, 3],
+    );
+    assert.equal(r.items[0].description, "LECHE ENTERA 1L");
+  }
+});
+
+test("estacionamiento sin fila de horas", () => {
+  for (const layout of LAYOUTS) {
+    const r = okParse(mercadonaRows({ layout, products: [...SAMPLE_PRODUCTS, PARKING] }));
+    assert.equal(r.items.length, 3);
+  }
+});
+
+test("catalán: PARKING con ENTRADA/SORTIDA", () => {
+  for (const layout of LAYOUTS) {
+    const r = okParse(
+      mercadonaRows({
+        lang: "ca",
+        layout,
+        products: [...SAMPLE_PRODUCTS, PARKING, { raw: "ENTRADA 09:05 SORTIDA 10:40" }],
+      }),
+    );
+    assert.equal(r.totalMinor, 539);
+    assert.equal(r.items.length, 3);
+  }
+});
+
+test("catalán: APARCAMENT 0,00", () => {
+  for (const layout of LAYOUTS) {
+    const r = okParse(
+      mercadonaRows({
+        lang: "ca",
+        layout,
+        products: [
+          ...SAMPLE_PRODUCTS,
+          { qty: "1", desc: "APARCAMENT", amount: "0,00" },
+          { raw: "ENTRADA 9:05 SORTIDA 10:40" },
+        ],
+      }),
+    );
+    assert.equal(r.items.length, 3);
+  }
+});
+
+test("sin Cnt.: estacionamiento", () => {
+  const r = okParse(
+    mercadonaRows({ cnt: false, products: [...SAMPLE_PRODUCTS, PARKING, PARKING_TIMES] }),
+  );
+  assert.equal(r.items.length, 3);
+  assert.equal(r.totalMinor, 539);
+});
+
+test("IVA sin TOTAL: estacionamiento", () => {
+  const r = okParse(
+    mercadonaNoVatTotalRows({
+      products: [...NO_VAT_TOTAL_ONE_RATE.products, PARKING, PARKING_TIMES],
+    }),
+  );
+  assert.equal(r.items.length, NO_VAT_TOTAL_ONE_RATE.products.length);
+  assert.equal(r.totalMinor, 690);
+});
+
+test("P. Unit 0,00 en la fila de estacionamiento", () => {
+  const r = okParse(
+    mercadonaRows({
+      layout: "text",
+      products: [
+        ...SAMPLE_PRODUCTS,
+        { qty: "1", desc: "PARKING", unit: "0,00", amount: "0,00" },
+        PARKING_TIMES,
+      ],
+    }),
+  );
+  assert.equal(r.items.length, 3);
+});
+
+test("PARKING de pago se guarda como producto", () => {
+  for (const layout of LAYOUTS) {
+    const r = okParse(
+      mercadonaRows(
+        single(
+          [...SAMPLE_PRODUCTS, { qty: "1", desc: "PARKING", amount: "1,50" }],
+          "6,89",
+          ["10", "6,26", "0,63", "6,89"],
+          layout,
+        ),
+      ),
+    );
+    assert.equal(r.items.length, 4);
+    assert.equal(r.items[3].productKey, "PARKING");
+    assert.equal(r.items[3].totalMinor, 150);
+  }
+});
+
+test("ENTRADA/SALIDA sin PARKING antes sigue sin reconocerse", () => {
+  for (const layout of LAYOUTS) {
+    const errors = errParse(mercadonaRows({ layout, products: [...SAMPLE_PRODUCTS, PARKING_TIMES] }));
+    assert.ok(
+      errors.some((e) =>
+        e.startsWith("Fila 4 de productos no reconocida («ENTRADA 15:33 SALIDA 15:44"),
+      ),
+    );
+    noSecrets(errors);
+  }
+});
+
+test("ENTRADA/SALIDA separada del PARKING por un producto sigue sin reconocerse", () => {
+  for (const layout of LAYOUTS) {
+    const errors = errParse(
+      mercadonaRows({ layout, products: [PARKING, ...SAMPLE_PRODUCTS, PARKING_TIMES] }),
+    );
+    assert.ok(errors.some((e) => e.startsWith("Fila 5 de productos no reconocida («ENTRADA")));
+    noSecrets(errors);
+  }
+});
+
+test("fila de horas malformada tras PARKING sigue sin reconocerse", () => {
+  const raws = [
+    "ENTRADA 25:10 SALIDA 15:44",
+    "ENTRADA 15:33 SALIDA 15:60",
+    "ENTRADA 15:33",
+    "ENTRADA 1533 SALIDA 1544",
+    "ENTRADA 15:33 SALIDA 15:44 X",
+    "entrada 15:33 salida 15:44",
+    "ENTRADA 15:33 SALIDO 15:44",
+  ];
+  for (const raw of raws) {
+    for (const layout of LAYOUTS) {
+      const errors = errParse(
+        mercadonaRows({ layout, products: [...SAMPLE_PRODUCTS, PARKING, { raw }] }),
+      );
+      assert.ok(
+        errors.some((e) => e.startsWith("Fila 5 de productos no reconocida («")),
+        raw,
+      );
+      noSecrets(errors);
+    }
+  }
+});
+
+test("dos filas de horas tras un PARKING: la segunda no se reconoce", () => {
+  for (const layout of LAYOUTS) {
+    const errors = errParse(
+      mercadonaRows({
+        layout,
+        products: [...SAMPLE_PRODUCTS, PARKING, PARKING_TIMES, PARKING_TIMES],
+      }),
+    );
+    assert.ok(errors.some((e) => e.startsWith("Fila 6 de productos no reconocida («ENTRADA")));
+    noSecrets(errors);
+  }
+});
+
+test("0,00 en otro producto sigue siendo importe inválido", () => {
+  for (const layout of LAYOUTS) {
+    for (const desc of ["PARKING GRATIS", "BOLSA"]) {
+      const errors = errParse(
+        mercadonaRows({
+          layout,
+          products: [...SAMPLE_PRODUCTS, { qty: "1", desc, amount: "0,00" }],
+        }),
+      );
+      assert.ok(errors.some((e) => e.startsWith("Fila 4 de productos: importe inválido («")));
+      noSecrets(errors);
+    }
+  }
+});
+
+test("PARKING 0,00 con cantidad 2 sigue siendo inválido", () => {
+  for (const layout of LAYOUTS) {
+    const errors = errParse(
+      mercadonaRows({
+        layout,
+        products: [...SAMPLE_PRODUCTS, { qty: "2", desc: "PARKING", amount: "0,00" }],
+      }),
+    );
+    assert.ok(errors.some((e) => e.startsWith("Fila 4 de productos: importe inválido («")));
+    noSecrets(errors);
+  }
+});
+
+test("PARKING con importe no numérico sigue fallando", () => {
+  for (const layout of LAYOUTS) {
+    const errors = errParse(
+      mercadonaRows({
+        layout,
+        products: [...SAMPLE_PRODUCTS, { qty: "1", desc: "PARKING", amount: "0,0X" }],
+      }),
+    );
+    assert.ok(errors.some((e) => e.includes("Fila 4 de productos")));
+    noSecrets(errors);
+  }
+});

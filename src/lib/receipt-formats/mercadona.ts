@@ -1,6 +1,7 @@
 // Parser del ticket digital de Mercadona (filas de texto del PDF). Puro y síncrono.
 // Acepta la plantilla en castellano y en catalán/valenciano, con o sin columna `Cnt.` y con o sin columna `TOTAL`
 // en la tabla de IVA (docs/receipts.md §2).
+// Omite el estacionamiento gratuito (PARKING/APARCAMENT a 0,00 y su fila ENTRADA … SALIDA|SORTIDA …).
 // Lee NIF, dirección, teléfono, OP, tarjeta, AUT, AID y marca solo para ubicarse: nunca los devuelve.
 import { parseMoneyInput } from "../money.ts";
 import { normalizeDescription } from "../sync-engine/text.ts";
@@ -48,6 +49,10 @@ const WEIGHT_RE = new RegExp(
 const NEGATIVE_AMOUNT_RE = new RegExp(`(?:^|\\s)-\\s?${AMT}(?:${EUR})?(?=\\s|$)`);
 const ATTACHMENT_NAME_RE = /^\d{8} Mercadona \d{1,4}(?:\.\d{3})*,\d{2} ?€\.pdf$/i;
 const BANK_NOTE_RE = /MERCADONA/;
+// Estacionamiento gratuito (#125): «1 PARKING 0,00» seguido de «ENTRADA 15:33 SALIDA 15:44»
+// (catalán: SORTIDA). Ninguna de las dos filas se guarda: receipt_items exige total_minor > 0.
+const PARKING_KEYS = new Set(["PARKING", "APARCAMENT"]);
+const PARKING_TIMES_RE = /^ENTRADA\s+(\d{1,2}):(\d{2})\s+(?:SALIDA|SORTIDA)\s+(\d{1,2}):(\d{2})$/;
 
 function amountMinor(s: string): number | null {
   const t = s.replace(/\s?€$/, "");
@@ -58,6 +63,10 @@ function amountMinor(s: string): number | null {
 
 function weightGrams(int: string, dec3: string): number {
   return Number(int) * 1000 + Number(dec3);
+}
+
+function isClock(hh: string, mm: string): boolean {
+  return Number(hh) <= 23 && Number(mm) <= 59;
 }
 
 function rowSnippet(text: string): string {
@@ -96,6 +105,7 @@ function parseProducts(
 ): { items: ParsedReceiptItem[]; errors: string[] } {
   const errors: string[] = [];
   const drafts: DraftItem[] = [];
+  let parkingRow = -1; // índice de la última fila de estacionamiento omitida
   const texts = productRows.map((r) => cleanText(r.text));
 
   const headerCells = header.cells.map((c) => ({ x: c.x, text: cleanText(c.text) }));
@@ -123,6 +133,12 @@ function parseProducts(
       errors.push(
         `Fila ${n} de productos: descuentos o devoluciones aún no soportados («${rowSnippet(text)}»).`,
       );
+      continue;
+    }
+
+    const pt = PARKING_TIMES_RE.exec(text);
+    if (pt && parkingRow === i - 1 && isClock(pt[1], pt[2]) && isClock(pt[3], pt[4])) {
+      parkingRow = -1; // una sola fila de horas por estacionamiento
       continue;
     }
 
@@ -229,6 +245,17 @@ function parseProducts(
     const key = productKey(description);
     if (key === "") {
       errors.push(`Fila ${n} de productos: descripción vacía.`);
+      continue;
+    }
+    if (
+      !pendingBulk &&
+      quantity === 1 &&
+      PARKING_KEYS.has(key) &&
+      importe !== null &&
+      amountMinor(importe) === 0 &&
+      (unit === null || amountMinor(unit) === 0)
+    ) {
+      parkingRow = i;
       continue;
     }
     let totalMinor: number | null = null;

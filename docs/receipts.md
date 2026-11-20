@@ -78,6 +78,8 @@ SE ADMITEN DEVOLUCIONES CON TICKET
   `IVA BASE IMPONIBLE (€) CUOTA (€)`, filas `4% 8,45 0,34` y `TOTAL 14,52 1,17`. El total por tipo es
   `base + cuota`. El comprobante puede decir `TARJ BANCARIA:` sin punto, y el AID puede quedar en la fila
   siguiente (#87).
+- Estacionamiento gratuito (#125): fila de producto `1 PARKING 0,00` seguida de una fila
+  informativa `ENTRADA 15:33 SALIDA 15:44`. Ninguna se guarda (ver «Decisiones provisionales»).
 - **POR VERIFICAR** (faltan muestras): varias unidades (se espera `P. Unit` relleno), productos a
   granel (se espera una sublínea `0,532 kg   2,99 €/kg   1,59`), descuentos, devoluciones, bolsas,
   envases, otros medios de pago (`EFECTIVO`, vales).
@@ -96,6 +98,9 @@ fecha no cambian. El parser acepta ambas plantillas:
 | Cabecera de IVA | `IVA BASE IMP. (€) CUOTA (€) TOTAL (€)` o `IVA BASE IMPONIBLE (€) CUOTA (€)` (sin `TOTAL`) | `IVA BASE IMP. (€) QUOTA (€) TOTAL (€)` |
 | Tarjeta | `TARJ. BANCARIA: ****` / `TARJ BANCARIA: ****` | `TARG BANCÀRIA: ****` |
 | Importe | `Importe: 9,99 € MASTERCARD` | `Import: 9,99 € MASTERCARD` |
+| Horas del estacionamiento | `ENTRADA hh:mm SALIDA hh:mm` | `ENTRADA hh:mm SORTIDA hh:mm` (supuesto, sin muestra) |
+
+El producto de estacionamiento se acepta como `PARKING` o `APARCAMENT` (supuesto, sin muestra).
 
 Las filas de teléfono, tarjeta e `Import:` quedan fuera de las secciones que se parsean. Se asume que
 el valenciano usa los mismos rótulos (`Descripció`, `Import`, `TARGETA BANCÀRIA`, `QUOTA`,
@@ -127,6 +132,7 @@ el valenciano usa los mismos rótulos (`Descripció`, `Import`, `TARGETA BANCÀR
 | Producto (por columnas) | `Cnt.` = `^\d+$`; `P. Unit` e `Importe` = `^\d{1,3}(?:\.\d{3})*,\d{2}$` | cantidad, descripción, precio unitario opcional, importe |
 | Producto (respaldo por texto) | `^(\d+)\s+(.+?)(?:\s+(\d+,\d{2}))?\s+(\d+,\d{2})$` | ídem; solo si las columnas no se pudieron asignar |
 | Sublínea de peso (POR VERIFICAR) | `^(\d+,\d{3})\s*kg\s+(\d+,\d{2})\s*€\/kg\s+(\d+,\d{2})$` | kg, €/kg, importe |
+| Horas del estacionamiento | `^ENTRADA\s+(\d{1,2}):(\d{2})\s+(?:SALIDA\|SORTIDA)\s+(\d{1,2}):(\d{2})$` | horas (validadas ≤ 23:59); solo justo después de una fila de estacionamiento omitida |
 | Total | `^TOTAL \(€\)\s+(\d{1,3}(?:\.\d{3})*,\d{2})$` | total |
 | Pago | `^(\p{Lu}[\p{Lu}.· ]*?)\s+<importe>$` | medio, importe. `TARJETA/TARGETA BANCARIA` ⇒ `card`, `EFECTIVO/EFECTIU` ⇒ `cash` (otros ⇒ `other`) |
 | Fila de IVA | `^(\d{1,2})%\s+(\S+)\s+(\S+)\s+(\S+)$` (cada importe con la regex de importe) | tipo, base, cuota, total |
@@ -145,8 +151,9 @@ decimales`, sin float).
 
 1. Existen la fila de fecha, la de factura, la cabecera de productos, `TOTAL (€)` y la tabla de IVA.
 2. Al menos 1 línea de producto; toda fila dentro de la sección de productos se reconoce (producto
-   o sublínea de peso). Una fila desconocida ⇒ `review` (la plantilla cambió).
-3. Cada línea: `quantity ≥ 1` e importe `> 0`. Si hay `P. Unit` y no es granel:
+   sublínea de peso o fila de horas del estacionamiento). Una fila desconocida ⇒ `review` (la plantilla cambió).
+3. Cada línea: `quantity ≥ 1` e importe `> 0`, salvo el estacionamiento gratuito (`PARKING` /
+   `APARCAMENT`, cantidad 1, importe `0,00`), que se omite. Si hay `P. Unit` y no es granel:
    `quantity × unit_price = importe` exacto. Granel: `|round(peso_g × €/kg / 1000) − importe| ≤ 1`
    céntimo (POR VERIFICAR el redondeo de Mercadona).
 4. `Σ importes de líneas = TOTAL (€) = TOTAL de la tabla de IVA = importe pagado` (sin columna `TOTAL`, el total de la tabla de IVA es
@@ -168,6 +175,12 @@ Se revisan con las muestras de [§10.3](#10-por-verificar-requiere-al-usuario).
 - Un importe negativo solo cuenta como token propio: `PACK 2-0,50` es descripción, no descuento.
 - En el respaldo por texto con `Cnt. = 1`, un número distinto del importe es parte de la descripción
   (`1 FANTA 0,33 1,20`).
+- Estacionamiento gratuito (#125): una fila cuya clave de producto es exactamente `PARKING` o
+  `APARCAMENT`, con cantidad 1, importe `0,00` y sin `P. Unit` (o `0,00`), se omite: no se guarda
+  porque `receipt_items.total_minor` exige `> 0` y no aporta a precios. La fila
+  `ENTRADA hh:mm SALIDA|SORTIDA hh:mm` se omite solo justo después de esa fila y una sola vez. Un
+  `0,00` en cualquier otro producto sigue dando «importe inválido»; un `PARKING` con importe `> 0`
+  es un producto normal.
 
 ### Trampas
 
@@ -450,7 +463,7 @@ Convenciones de [`architecture.md`](architecture.md#convenciones-comunes). Migra
 | `quantity` | `integer("quantity").notNull()` | check `> 0` |
 | `weight_g` | `integer("weight_g")` | nullable; granel; check `is null or > 0` |
 | `unit_price_minor` | `bigint("unit_price_minor", { mode: "number" })` | nullable; por unidad o por kg |
-| `total_minor` | `bigint("total_minor", { mode: "number" }).notNull()` | check `> 0` (v1; ver devoluciones) |
+| `total_minor` | `bigint("total_minor", { mode: "number" }).notNull()` | check `> 0` (v1; ver devoluciones). Las líneas a 0 € (estacionamiento gratuito) no se guardan |
 | `vat_rate_bp` | `integer("vat_rate_bp")` | nullable; puntos básicos (10 % = 1000) |
 
 Índices:
@@ -804,12 +817,9 @@ anotan **enmascarados** en la issue #68 o en la issue hija correspondiente.
    7. Corre `pnpm receipts-sync mercadona --email <email> ` (dry-run) ese día y **de nuevo pasados 8
       días**; anota si la segunda corrida funcionó sin volver a autorizar.
    8. Anota si la consola exigió algo más para publicar (dominio, política de privacidad).
-   - **Caso observado (pendiente de muestra enmascarada):** un ticket quedó en `review` con
-     «importe inválido» (fila con cantidad e importe `≤ 0`, p. ej. `0,00`) seguido de una fila
-     «no reconocida» que empieza con `ENT…` sin cantidad. Ahora el mensaje incluye el texto de la
-     fila y el CLI imprime el detalle completo. Para cerrarlo: dry-run con `--since` que cubra la
-     fecha del ticket y copiar a la issue, enmascaradas, las filas de «Detalle de tickets en
-     revisión». Sin esa muestra no se cambia el parser.
+   - **Resuelto (#125):** la fila era el estacionamiento gratuito (`1 PARKING 0,00` +
+     `ENTRADA hh:mm SALIDA hh:mm`); el parser ahora las omite. Pendiente confirmar con una muestra
+     catalana si usa `SORTIDA`/`APARCAMENT`.
 5. **Primera corrida real**: dry-run y luego `--commit` con `--email <email de moneytor>`, solo el
    usuario o con su pedido explícito; nunca contra la DB de producción para pruebas. Anota cuántos
    tickets enlazaron solos, cuántos quedaron pendientes y cuántos en `review`.
