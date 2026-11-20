@@ -3,7 +3,13 @@ import { test } from "node:test";
 import type { LinkCandidate, ReceiptLinkDecision } from "../../../src/lib/receipt-formats/index.ts";
 import type { PlanRow } from "./plan.ts";
 import type { UnlinkedReceipt } from "./repo.ts";
-import { formatReceiptMoney, renderRelinkTable, renderSummary, renderTable } from "./render.ts";
+import {
+  formatReceiptMoney,
+  renderRelinkTable,
+  renderReviewDetails,
+  renderSummary,
+  renderTable,
+} from "./render.ts";
 
 const base = { storeCode: "4567", totalMinor: 1234, currency: "EUR", lines: 3, detail: "" };
 const tx: LinkCandidate = {
@@ -23,6 +29,29 @@ const nbsp = (s: string) => s.replaceAll("\u00a0", " ");
 test("formatReceiptMoney", () => {
   assert.equal(nbsp(formatReceiptMoney(1234, "EUR")), "12,34 €");
   assert.equal(nbsp(formatReceiptMoney(123456, "EUR")), "1.234,56 €");
+});
+
+test("renderReviewDetails imprime el motivo completo y null sin review", () => {
+  const review: PlanRow = {
+    action: "review",
+    externalId: null,
+    date: "2026-01-08",
+    storeCode: null,
+    totalMinor: null,
+    currency: null,
+    lines: null,
+    detail: `Fila 3 de productos: importe inválido («${"y".repeat(100)}»).`,
+  };
+  const out = renderReviewDetails([
+    { ...base, action: "create", externalId: "A", date: "2026-01-05" },
+    review,
+  ]);
+  assert.ok(out?.startsWith("Detalle de tickets en revisión:\n- 08-01-2026: Fila 3"));
+  assert.ok(out?.includes("y".repeat(100)));
+  assert.equal(
+    renderReviewDetails([{ ...base, action: "create", externalId: "A", date: "2026-01-05" }]),
+    null,
+  );
 });
 
 test("renderTable con una fila de cada acción y columna Enlace", () => {

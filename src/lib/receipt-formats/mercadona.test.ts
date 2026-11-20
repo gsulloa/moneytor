@@ -119,6 +119,28 @@ test("P. Unit que no cuadra", () => {
   }
 });
 
+test("importe inválido incluye el texto de la fila", () => {
+  for (const layout of LAYOUTS) {
+    const errors = errParse(
+      mercadonaRows(
+        single(
+          [
+            { qty: "1", desc: "BOLSA REGALO", amount: "0,00" },
+            { qty: "1", desc: "LECHE ENTERA 1L", amount: "0,95" },
+          ],
+          "0,95",
+          ["10", "0,86", "0,09", "0,95"],
+          layout,
+        ),
+      ),
+    );
+    const e = errors.find((x) => x.startsWith("Fila 1 de productos: importe inválido («"));
+    assert.ok(e, errors.join(" | "));
+    assert.ok(e.includes("BOLSA REGALO"));
+    noSecrets(errors);
+  }
+});
+
 test("descripción que empieza con número", () => {
   for (const layout of LAYOUTS) {
     const r = okParse(

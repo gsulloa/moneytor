@@ -235,13 +235,13 @@ function parseProducts(
     if (!pendingBulk) {
       totalMinor = importe === null ? null : amountMinor(importe);
       if (totalMinor === null || totalMinor <= 0) {
-        errors.push(`Fila ${n} de productos: importe inválido.`);
+        errors.push(`Fila ${n} de productos: importe inválido («${rowSnippet(text)}»).`);
         continue;
       }
     }
     const unitPriceMinor = unit ? amountMinor(unit) : null;
     if (unit && (unitPriceMinor === null || unitPriceMinor <= 0)) {
-      errors.push(`Fila ${n} de productos: precio unitario inválido.`);
+      errors.push(`Fila ${n} de productos: precio unitario inválido («${rowSnippet(text)}»).`);
       continue;
     }
 
