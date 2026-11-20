@@ -123,7 +123,7 @@ export const DEFAULT_IMPORT_OPTIONS: ImportOptions = {
 
 export type ImportRowIssue = { line: number; messages: string[] };
 export type FindDuplicatesResult =
-  | { ok: true; duplicateLines: number[] }
+  | { ok: true; duplicateLines: number[]; suggestedCategories: { line: number; category: string }[] }
   | { ok: false; message: string };
 export type ConfirmImportResult =
   | {
@@ -538,6 +538,8 @@ export type NormalizedRow = {
   payload: ImportRowPayload | null;
   errors: string[];
   display: ImportRowDisplay;
+  /** La categoría la sugirió el servidor (historial / reglas); se avisa en la vista previa. */
+  categorySuggested?: boolean;
 };
 
 export function normalizeRawRow(raw: RawImportRow, accounts: ImportAccountRef[]): NormalizedRow {
@@ -583,8 +585,6 @@ export function normalizeRawRow(raw: RawImportRow, accounts: ImportAccountRef[])
   const categoryName = cellText(c.category);
   if (type === "transfer") {
     if (categoryName !== "") errors.push("En transferencias, «Categoría» debe ir vacía.");
-  } else if (type && categoryName === "") {
-    errors.push("Falta la categoría.");
   }
 
   const currencyText = cellText(c.currency).toUpperCase();
@@ -643,7 +643,7 @@ export function normalizeRawRow(raw: RawImportRow, accounts: ImportAccountRef[])
     type,
     account: account.name,
     toAccount: type === "transfer" && toAccount ? toAccount.name : null,
-    category: type === "transfer" ? null : categoryName,
+    category: type === "transfer" || categoryName === "" ? null : categoryName,
     amountMinor,
     amountInMinor,
     currency: account.currency,
@@ -845,11 +845,14 @@ export function buildImportPreview(
 
   const rows: ImportPreviewRow[] = normalized.map((n) => {
     const s = rowStatus(resolvedByLine.get(n.line) ?? null, n.errors, serverErrors.get(n.line) ?? [], options);
+    const suggested = n.categorySuggested === true && s.status !== "error";
     return {
       line: n.line,
-      status: s.status,
+      status: suggested ? "warning" : s.status,
       willImport: s.willImport,
-      messages: s.messages,
+      messages: suggested
+        ? [`Categoría sugerida: «${n.payload?.category}». Revísala antes de importar.`, ...s.messages]
+        : s.messages,
       display: n.display,
       payload: n.payload,
     };
