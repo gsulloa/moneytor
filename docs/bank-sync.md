@@ -150,7 +150,7 @@ Entre monedas distintas solo se empareja si la tasa implícita cae dentro de una
 
 ## Categorización
 
-1. **Historial:** la categoría más usada (luego la más reciente) para el mismo comercio y tipo. El comercio sale de la glosa sin números ni símbolos (`UBER TRIP 4471` → `UBER TRIP`).
+1. **Historial:** la categoría más usada (luego la más reciente) para el mismo comercio y tipo. El comercio sale de `merchantName` (`src/lib/sync-engine/text.ts`): quita prefijos de medio de pago y de procesador (`COMPRA`, `TRANSACCION CONTACTLESS EN`, `MERPAGO*`, `SUMUP *`), tokens con dígitos (tarjetas, ids, cuotas), dominios y ciudades/país/forma jurídica al final. Ej.: `COMPRA NACIONAL JUMBO LAS CONDES 0012345` → `JUMBO`; `UBER *TRIP 4471` → `UBER TRIP` (distinto de `UBER EATS`).
 2. **`scripts/bank-sync/rules.json`** (ignorado por git; copia `rules.example.json`): reglas en orden, la primera que calza gana.
 
    ```json
@@ -164,6 +164,8 @@ Entre monedas distintas solo se empareja si la tasa implícita cae dentro de una
 
    Al final de cada corrida se avisa cuántos movimientos quedan (o quedaron) en «Por categorizar» y cómo categorizarlos solos.
 3. **«Por categorizar»:** se crea (por tipo) dentro de la transacción si falta. Si existe archivada, la corrida falla antes de escribir: restáurala en `/categorias`.
+
+**Medir la categorización.** `pnpm exec tsx scripts/categorize-measure/cli.ts --fixture scripts/categorize-measure/fixtures/sample.json` (datos inventados) o `--email <email de moneytor>` (tu historial). Calcula, con leave-one-out sobre el historial, la cobertura y la precisión con `merchantKey` (antes) y `merchantName` (después). Es solo lectura: no escribe nada.
 
 ## Propuestas de categoría con Codex
 

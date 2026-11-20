@@ -28,6 +28,16 @@ test("merges notes that share a merchant key", () => {
   assert.deepEqual(groups[0].ids, [U1, U2]);
 });
 
+test("merges notes of the same merchant with different prefixes and cities", () => {
+  const groups = buildMerchantGroups([
+    row({ note: "COMPRA NACIONAL JUMBO LAS CONDES 001", ids: [U1] }),
+    row({ note: "JUMBO PROVIDENCIA", ids: [U2] }),
+  ]);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].label, "JUMBO");
+  assert.equal(groups[0].count, 2);
+});
+
 test("income and expense never share a group", () => {
   const groups = buildMerchantGroups([
     row({ type: "expense", note: "ACME", ids: [U1] }),

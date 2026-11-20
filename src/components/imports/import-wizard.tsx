@@ -6,6 +6,7 @@ import { useMemo, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { previewBankImportAction } from "@/app/actions/bank-imports";
 import { confirmImportAction, findImportDuplicatesAction } from "@/app/actions/imports";
+import { applyNormalizedCategorySuggestions } from "@/lib/category-suggestions";
 import { BankImportFlow } from "@/components/imports/bank-import-flow";
 import { ImportPreviewTable } from "@/components/imports/import-preview-table";
 import { readImportFile } from "@/components/imports/read-import-file";
@@ -153,13 +154,16 @@ export function ImportWizard({
         setFileErrors(parsed.fileErrors);
         return;
       }
-      const rows = parsed.rows.map((r) => normalizeRawRow(r, accounts));
+      let rows = parsed.rows.map((r) => normalizeRawRow(r, accounts));
       let duplicates = new Set<number>();
       const payloads = rows.flatMap((r) => (r.payload ? [r.payload] : []));
       if (payloads.length > 0 && !isImportRequestTooBig({ rows: payloads })) {
         try {
           const res = await findImportDuplicatesAction({ rows: payloads });
-          if (res.ok) duplicates = new Set(res.duplicateLines);
+          if (res.ok) {
+            duplicates = new Set(res.duplicateLines);
+            rows = applyNormalizedCategorySuggestions(rows, res.suggestedCategories);
+          }
           else toast.error(res.message);
         } catch {
           toast.error("No pudimos revisar duplicados. Intenta de nuevo.");

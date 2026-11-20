@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Categorizer } from "./sync-engine/categorize.ts";
-import { merchantKey } from "./sync-engine/text.ts";
+import { merchantName } from "./sync-engine/text.ts";
 import { decodeCursor, encodeCursor, type EntryType, type TransactionCursor } from "./transactions.ts";
 
 /** Máximo de movimientos por acción de categorizar/deshacer. */
@@ -113,7 +113,7 @@ export function countPending(rows: PendingGroupRow[]): number {
   return rows.reduce((acc, r) => acc + r.count, 0);
 }
 
-/** Fusiona filas agregadas por (type, note) en grupos por comercio normalizado. */
+/** Fusiona filas agregadas por (type, note) en grupos por comercio (`merchantName`). */
 export function buildMerchantGroups(
   rows: PendingGroupRow[],
   opts: { minCount?: number; limit?: number; maxIds?: number } = {},
@@ -124,7 +124,7 @@ export function buildMerchantGroups(
   const map = new Map<string, MerchantGroup & { bestCount: number }>();
   for (const r of rows) {
     if (r.note === null) continue;
-    const mk = merchantKey(r.note);
+    const mk = merchantName(r.note);
     if (mk === null) continue;
     const key = `${r.type}|${mk}`;
     const g = map.get(key);

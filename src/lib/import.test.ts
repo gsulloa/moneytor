@@ -200,7 +200,8 @@ test("normalizacion y resolucion de filas", () => {
   assert.ok(n({ currency: "USD" }).errors[0].includes("no coincide"));
   assert.ok(n({ amount: "12,5" }).errors[0].startsWith("Monto:"));
   assert.ok(n({ note: "x".repeat(501) }).errors[0].includes("500"));
-  assert.ok(n({ category: "" }).errors.includes("Falta la categoría."));
+  assert.ok(!n({ category: "" }).errors.includes("Falta la categoría."));
+  assert.equal(n({ category: "" }).payload?.category, null);
   assert.ok(n({ toAccount: "Euros" }).errors[0].includes("Cuenta destino"));
 
   // Resolución (servidor / vista previa)
@@ -421,4 +422,35 @@ test("importRowCountLabel distingue tickets de movimientos", () => {
   assert.equal(importRowCountLabel("extracto.xlsx", 1), "1 movimiento");
   assert.equal(importRowCountLabel("extracto.xlsx", 5), "5 movimientos");
   assert.equal(importRowCountLabel("bank-sync:falabella 2026-01-01..2026-01-31", 2), "2 movimientos");
+});
+
+test("sin categoría: resolveImportRow exige categoría y la sugerida queda como aviso", () => {
+  assert.ok(
+    resolveImportRow(payload({ category: null }), ctx()).errors.includes("Falta la categoría."),
+  );
+  const normalized = {
+    line: 2,
+    payload: payload({ category: "Comida" }),
+    errors: [],
+    display: {
+      date: "05-11-2026",
+      type: "Gasto",
+      account: "Banco",
+      toAccount: "",
+      category: "Comida",
+      amount: "$1.000",
+      note: "",
+    },
+    categorySuggested: true,
+  };
+  const preview = buildImportPreview(
+    [normalized],
+    { accounts, categories, today: TODAY },
+    DEFAULT_IMPORT_OPTIONS,
+    new Set(),
+    new Map(),
+  );
+  assert.equal(preview.rows[0].status, "warning");
+  assert.equal(preview.rows[0].willImport, true);
+  assert.ok(preview.rows[0].messages[0].startsWith("Categoría sugerida: «Comida»"));
 });

@@ -13,8 +13,14 @@ import {
   type ConfirmImportResult,
   type FindDuplicatesResult,
 } from "@/lib/import";
+import {
+  applyImportCategorySuggestions,
+  buildSuggestionCategorizer,
+  suggestImportCategories,
+} from "@/lib/category-suggestions";
 import { APP_TIME_ZONE, todayInTimeZone } from "@/lib/periods";
 import { requireUser } from "@/server/auth";
+import { listCategoryHistory } from "@/server/category-suggestions";
 import { deleteImport, executeImport, findDuplicateLines, listImportRefs } from "@/server/imports";
 
 const INVALID = "Datos de importación inválidos.";
@@ -24,11 +30,14 @@ export async function findImportDuplicatesAction(input: unknown): Promise<FindDu
   const parsed = importDuplicatesRequestSchema.safeParse(input);
   if (!parsed.success) return { ok: false, message: INVALID };
   try {
-    const refs = await listImportRefs(userId);
+    const [refs, history] = await Promise.all([listImportRefs(userId), listCategoryHistory(userId)]);
+    const categorizer = buildSuggestionCategorizer(refs.categories, history);
+    const suggestions = suggestImportCategories(parsed.data.rows, categorizer);
+    const rows = applyImportCategorySuggestions(parsed.data.rows, suggestions);
     const ctx = { ...refs, today: todayInTimeZone(), createMissingCategories: true };
-    const resolved = parsed.data.rows.map((p) => resolveImportRow(p, ctx));
+    const resolved = rows.map((p) => resolveImportRow(p, ctx));
     const lines = await findDuplicateLines(userId, resolved);
-    return { ok: true, duplicateLines: [...lines] };
+    return { ok: true, duplicateLines: [...lines], suggestedCategories: suggestions };
   } catch (err) {
     console.error(err);
     return { ok: false, message: "No pudimos revisar duplicados. Intenta de nuevo." };
