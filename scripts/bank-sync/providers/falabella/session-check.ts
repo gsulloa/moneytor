@@ -26,6 +26,43 @@ export function isBankUrl(url: string): boolean {
   }
 }
 
+export type SessionPageSignals = { url: string; productLinks: number; loginFormVisible: boolean };
+export type SessionNotLoggedReason =
+  | "fuera-del-banco"
+  | "otra-ruta"
+  | "formulario-de-login"
+  | "sin-productos";
+export type SessionPageVerdict =
+  | { kind: "logged_in" }
+  | { kind: "not_logged_in"; reason: SessionNotLoggedReason };
+
+/** Sesión válida solo con ruta del área de clientes + sin formulario de login + al menos 1 producto. */
+export function classifySessionPage(s: SessionPageSignals): SessionPageVerdict {
+  if (!isBankUrl(s.url)) return { kind: "not_logged_in", reason: "fuera-del-banco" };
+  let pathname = "";
+  try {
+    pathname = new URL(s.url).pathname;
+  } catch {
+    return { kind: "not_logged_in", reason: "fuera-del-banco" };
+  }
+  if (!pathname.startsWith(FALABELLA.urls.loggedInPath))
+    return { kind: "not_logged_in", reason: "otra-ruta" };
+  if (s.loginFormVisible) return { kind: "not_logged_in", reason: "formulario-de-login" };
+  if (s.productLinks < 1) return { kind: "not_logged_in", reason: "sin-productos" };
+  return { kind: "logged_in" };
+}
+
+const REASON_TEXT: Record<SessionNotLoggedReason, string> = {
+  "fuera-del-banco": "fuera del sitio del banco",
+  "otra-ruta": "fuera del área de clientes",
+  "formulario-de-login": "con el formulario de login visible",
+  "sin-productos": "sin productos visibles",
+};
+
+export function sessionReasonText(r: SessionNotLoggedReason): string {
+  return REASON_TEXT[r];
+}
+
 export function isNetworkNavError(e: unknown): boolean {
   if (isTransientNavError(e)) return true;
   if (e === null || typeof e !== "object") return false;

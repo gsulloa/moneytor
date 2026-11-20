@@ -5,6 +5,7 @@ import type { Locator, Page } from "playwright";
 import { z } from "zod";
 import type { DiagnosticMeta } from "../../core/diagnostics.ts";
 import type { Logger } from "../../core/provider.ts";
+import { OVERLAY_PROBE } from "./dom-scripts.ts";
 import { assertSafeToClick } from "./parse.ts";
 import { FALABELLA } from "./selectors.ts";
 
@@ -86,12 +87,45 @@ export async function dismissOverlaysWith(
   return { status: "still_visible", steps };
 }
 
-export function createOverlayPage(page: Page): OverlayPage {
+export type OverlayProbeEntry = {
+  selector: string;
+  isBackdrop: boolean;
+  fixedCover: boolean;
+  ariaModal: boolean;
+};
+
+/** Un contenedor solo bloquea si hay backdrop, un elemento fixed que cubre buena parte de la pantalla o aria-modal. */
+export function isBlockingOverlay(entries: readonly OverlayProbeEntry[]): boolean {
+  return entries.some((e) => e.isBackdrop || e.fixedCover || e.ariaModal);
+}
+
+const probeSchema = z.array(
+  z.object({
+    selector: z.string(),
+    isBackdrop: z.boolean(),
+    fixedCover: z.boolean(),
+    ariaModal: z.boolean(),
+  }),
+);
+
+export function createOverlayPage(
+  page: Page,
+  opts: { mode?: "blocking" | "any-visible" } = {},
+): OverlayPage {
   const O = FALABELLA.overlay;
+  const mode = opts.mode ?? "blocking";
   const visibleOf = (loc: Locator): Promise<boolean> => loc.isVisible().catch(() => false);
 
   return {
     async isOverlayVisible() {
+      if (mode === "blocking") {
+        try {
+          const parsed = probeSchema.safeParse(await page.evaluate(OVERLAY_PROBE));
+          return parsed.success && isBlockingOverlay(parsed.data);
+        } catch {
+          return false;
+        }
+      }
       if (await visibleOf(page.locator(O.backdropCss).first())) return true;
       for (const css of O.hostCss) {
         if (await visibleOf(page.locator(css).first())) return true;
@@ -152,6 +186,9 @@ const overlaySummarySchema = z
     ariaLabel: z.string(),
     text: z.string(),
     buttons: z.array(z.string()),
+    fixedCover: z.boolean().default(false),
+    ariaModal: z.boolean().default(false),
+    closeCandidates: z.array(z.string()).default([]),
   })
   .nullable();
 
@@ -178,6 +215,9 @@ export function overlayDiagnostic(
       role: s.role,
       ariaLabel: s.ariaLabel,
       buttons: s.buttons.slice(0, 10),
+      fixedCover: s.fixedCover,
+      ariaModal: s.ariaModal,
+      closeCandidates: s.closeCandidates.slice(0, 10),
       textLength: s.text.length,
     },
   };

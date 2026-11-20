@@ -16,6 +16,7 @@ import {
   CLICK_INICIO,
   CMR_HTML,
   CMR_SELECTS,
+  CMR_STATE,
   CMR_TABLES,
   OVERLAY_SUMMARY,
   PAGE_SUMMARY,
@@ -23,15 +24,30 @@ import {
 } from "./dom-scripts.ts";
 import {
   assertSafeToClick,
+  classifyCmrLoad,
   classifyHomePage,
   classifyLoginText,
+  cmrEmptyMessageSeen,
+  cmrLoadStep,
   parseDmy,
   parseProductLinks,
   productFromText,
 } from "./parse.ts";
-import type { CcRowRaw, CmrTableRaw, HomeVerdict, PageSummary, SelectOption } from "./parse.ts";
+import type {
+  CcRowRaw,
+  CmrLoadState,
+  CmrTableRaw,
+  HomeVerdict, PageSummary,
+  SelectOption,
+} from "./parse.ts";
 import { createOverlayPage, dismissOverlaysWith, overlayDiagnostic } from "./overlay.ts";
-import { checkStoredSession, sessionNetworkError } from "./session-check.ts";
+import {
+  checkStoredSession,
+  classifySessionPage,
+  sessionNetworkError,
+  sessionReasonText,
+} from "./session-check.ts";
+import type { SessionPageVerdict } from "./session-check.ts";
 import { FALABELLA } from "./selectors.ts";
 
 export interface FalabellaSite {
@@ -59,6 +75,14 @@ const cmrTablesSchema = z
 const cmrSelectsSchema = z
   .array(z.object({ index: z.number(), options: z.array(z.string()), selected: z.string() }))
   .nullable();
+const cmrStateSchema = z.object({
+  host: z.boolean(),
+  shadow: z.boolean(),
+  lastLabel: z.boolean(),
+  invoicedLabel: z.boolean(),
+  tables: z.number(),
+  text: z.string(),
+});
 const stringsSchema = z.array(z.string());
 const pageSummarySchema = z.object({
   title: z.string(),
@@ -231,9 +255,12 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
     },
   };
 
-  async function dismissOverlays(): Promise<void> {
+  async function dismissOverlays(opts: { anyVisible?: boolean } = {}): Promise<void> {
     const page = await getPage();
-    const result = await dismissOverlaysWith(createOverlayPage(page), { log: overlayLog });
+    const result = await dismissOverlaysWith(
+      createOverlayPage(page, { mode: opts.anyVisible ? "any-visible" : "blocking" }),
+      { log: overlayLog },
+    );
     if (result.status !== "still_visible" || overlayDiagSaved) return;
     overlayDiagSaved = true;
     const raw: unknown = await page.evaluate(OVERLAY_SUMMARY).catch(() => null);
@@ -242,12 +269,41 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
     // screenshot: false → página con sesión iniciada (saldos, nombre); no se puede sanitizar una captura.
   }
 
+  // Último veredicto de isLoggedIn(), para explicar por qué una sesión guardada no sirvió (#117).
+  let lastSession: {
+    verdict: SessionPageVerdict;
+    productLinks: number;
+    loginFormVisible: boolean;
+  } | null = null;
+
   async function isLoggedIn(): Promise<boolean> {
     try {
       const page = await getPage();
-      if (!page.url().includes(FALABELLA.urls.loggedInPath)) return false;
-      const texts = await evalJson(page, PRODUCT_LINK_TEXTS, stringsSchema, "links de producto");
-      return parseProductLinks(texts).length > 0;
+      const url = page.url();
+      let productLinks = 0;
+      let loginFormVisible = false;
+      if (url.includes(FALABELLA.urls.loggedInPath)) {
+        try {
+          const texts = await evalJson(page, PRODUCT_LINK_TEXTS, stringsSchema, "links de producto");
+          productLinks = parseProductLinks(texts).length;
+        } catch {
+          productLinks = 0;
+        }
+        loginFormVisible =
+          (await page
+            .locator(FALABELLA.login.rutCss)
+            .first()
+            .isVisible()
+            .catch(() => false)) ||
+          (await page
+            .getByRole("textbox", { name: FALABELLA.login.rutTextbox.name })
+            .first()
+            .isVisible()
+            .catch(() => false));
+      }
+      const verdict = classifySessionPage({ url, productLinks, loginFormVisible });
+      lastSession = { verdict, productLinks, loginFormVisible };
+      return verdict.kind === "logged_in";
     } catch {
       return false;
     }
@@ -339,7 +395,7 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
           await link.click({ timeout: T.element });
         } catch {
           // Un popup pudo aparecer entre medio: se cierra y se reintenta una sola vez.
-          await dismissOverlays();
+          await dismissOverlays({ anyVisible: true });
           await link.click({ timeout: T.element });
         }
         return;
@@ -361,7 +417,7 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
   }
 
   // Con --connect (Chrome del usuario) o con una sesión guardada restaurada: si ya hay sesión, no se ingresa la clave.
-  // NO VERIFICADO con el sitio real en headless (BS-13): loggedInUrl y la persistencia de cookies están por confirmar.
+  // Host web2 observado tras el login (#117); la reutilización de la sesión está por confirmar con el sitio real.
   // Con la agenda (09:30/21:00) la sesión tiene ~12 h y lo esperable es que el banco ya la haya caducado (#90).
   async function reuseOpenSession(): Promise<boolean> {
     const page = await getPage();
@@ -388,11 +444,35 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
     const age = ctx.restoredSessionSavedAt
       ? describeAge(Date.now() - ctx.restoredSessionSavedAt.getTime())
       : null;
+    const seen = lastSession as {
+      verdict: SessionPageVerdict;
+      productLinks: number;
+      loginFormVisible: boolean;
+    } | null;
+    const reason = seen && seen.verdict.kind === "not_logged_in" ? seen.verdict.reason : null;
+    const summary = await pageSummary(page);
+    // Sin captura: la página podría tener la sesión iniciada.
+    await saveDiagnostic({
+      name: "sesion-no-reconocida",
+      page,
+      text: summary.text,
+      screenshot: false,
+      meta: {
+        verdict: "session-not-recognized",
+        reason: reason ?? "desconocido",
+        productLinks: seen?.productLinks ?? 0,
+        loginFormVisible: seen?.loginFormVisible ?? false,
+        title: summary.title,
+        headings: summary.headings,
+        textLength: summary.text.length,
+      },
+    });
+    const why = reason ? `, ${sessionReasonText(reason)}` : "";
     await resetBeforeLogin();
     ctx.log.info(
       ctx.connected
-        ? `Banco Falabella: no hay sesión abierta en tu Chrome (la página quedó en ${where}); se intentará ingresar con RUT y clave (máximo 1 intento).`
-        : `Banco Falabella: la sesión guardada${age ? ` (guardada hace ${age})` : ""} no sirvió (la página quedó en ${where}); se intentará ingresar con RUT y clave (máximo 1 intento).`,
+        ? `Banco Falabella: no hay sesión abierta en tu Chrome (la página quedó en ${where}${why}); se intentará ingresar con RUT y clave (máximo 1 intento).`
+        : `Banco Falabella: la sesión guardada${age ? ` (guardada hace ${age})` : ""} no sirvió (la página quedó en ${where}${why}); se intentará ingresar con RUT y clave (máximo 1 intento).`,
     );
     return false;
   }
@@ -657,27 +737,82 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
     },
 
     async openCmr(ref) {
-      await clickProduct(ref);
       const page = await getPage();
-      const tables = await poll(
-        page,
-        async () => {
-          const t = await evalJson(page, CMR_TABLES, cmrTablesSchema, "tablas de la CMR");
-          return t && t.length > 0 ? t : null;
-        },
-        T.cmrTables,
-      );
-      if (!tables) {
+      const readCmrState = async (): Promise<CmrLoadState | null> => {
+        try {
+          return await evalJson(page, CMR_STATE, cmrStateSchema, "estado de la CMR");
+        } catch {
+          return null;
+        }
+      };
+      const cmrMeta = (state: CmrLoadState | null, attempt: number, verdict: string) => ({
+        verdict,
+        attempt,
+        host: state?.host ?? false,
+        shadow: state?.shadow ?? false,
+        lastLabel: state?.lastLabel ?? false,
+        invoicedLabel: state?.invoicedLabel ?? false,
+        tables: state?.tables ?? 0,
+        emptyMessage: cmrEmptyMessageSeen(state?.text ?? ""),
+        textLength: (state?.text ?? "").length,
+      });
+      let failDiag: string | null = null;
+      for (let attempt = 0; ; attempt++) {
+        if (attempt > 0) await ctx.humanPause(T.sessionRetryMinMs, T.sessionRetryMaxMs);
+        await clickProduct(ref);
+        const tables = await poll(
+          page,
+          async () => {
+            const t = await evalJson(page, CMR_TABLES, cmrTablesSchema, "tablas de la CMR");
+            return t && t.length > 0 ? t : null;
+          },
+          T.cmrTables,
+        );
+        const state = tables ? null : await readCmrState();
+        const step = cmrLoadStep(tables ? "tables" : classifyCmrLoad(state), attempt);
+        if (step === "use_tables") {
+          await ctx.humanPause(300, 900);
+          await dismissOverlays();
+          await page.locator(FALABELLA.cmr.lastMovementsLabelCss).click({ timeout: T.element });
+          await page.waitForTimeout(T.afterResponse);
+          return (await evalJson(page, CMR_TABLES, cmrTablesSchema, "tablas de la CMR")) ?? [];
+        }
+        if (step === "empty") {
+          await saveDiagnostic({
+            name: "cmr-sin-movimientos",
+            page,
+            text: state?.text ?? "",
+            screenshot: false,
+            meta: cmrMeta(state, attempt, "cmr-empty"),
+          });
+          await dismissOverlays();
+          await page
+            .locator(FALABELLA.cmr.lastMovementsLabelCss)
+            .click({ timeout: T.optionalClick })
+            .catch(() => undefined);
+          await page.waitForTimeout(T.afterResponse);
+          return (
+            (await evalJson(page, CMR_TABLES, cmrTablesSchema, "tablas de la CMR").catch(() => null)) ?? []
+          );
+        }
+        if (step === "retry_navigation") {
+          failDiag = await saveDiagnostic({
+            name: "cmr-fallo-de-carga",
+            page,
+            text: state?.shadow ? state.text : await bodyText(page),
+            screenshot: false,
+            meta: cmrMeta(state, attempt, "cmr-load-failed"),
+          });
+          ctx.log.warn(
+            "Banco Falabella: la CMR no terminó de cargar; se reintenta la navegación una vez (no se vuelve a ingresar la clave).",
+          );
+          continue;
+        }
         throw new BankSyncError(
           "provider",
-          "La CMR no mostró movimientos. Corre con --headful --capture.",
+          `Banco Falabella: la CMR no cargó sus movimientos ni tras reintentar la navegación una vez (no es un estado de cuenta vacío). Corre con --headful --capture.${diagSuffix(failDiag)}`,
         );
       }
-      await ctx.humanPause(300, 900);
-      await dismissOverlays();
-      await page.locator(FALABELLA.cmr.lastMovementsLabelCss).click({ timeout: T.element });
-      await page.waitForTimeout(T.afterResponse);
-      return (await evalJson(page, CMR_TABLES, cmrTablesSchema, "tablas de la CMR")) ?? [];
     },
 
     async cmrBillingOptions() {

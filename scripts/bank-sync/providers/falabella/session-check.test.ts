@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   checkStoredSession,
+  classifySessionPage,
+  sessionReasonText,
+  type SessionNotLoggedReason,
   isBankUrl,
   isChromeErrorUrl,
   isNetworkNavError,
@@ -151,4 +154,33 @@ test("sessionNetworkError", () => {
   assert.doesNotMatch(e.message, /no sirvió/);
   assert.match(e.message, /sesión guardada/);
   assert.match(sessionNetworkError("x", true).message, /sesión abierta en tu Chrome/);
+});
+
+const AREA = "https://web2.bancofalabella.cl/web-clientes/techbank-client";
+
+test("classifySessionPage: sesión válida y motivos de rechazo", () => {
+  const ok = { productLinks: 2, loginFormVisible: false };
+  assert.deepEqual(classifySessionPage({ url: AREA, ...ok }), { kind: "logged_in" });
+  assert.deepEqual(classifySessionPage({ url: `${AREA}?x=1#/home`, ...ok }), { kind: "logged_in" });
+  assert.deepEqual(
+    classifySessionPage({ url: "https://www.bancofalabella.cl/web-clientes/techbank-client", ...ok }),
+    { kind: "logged_in" },
+  );
+  const reason = (s: Parameters<typeof classifySessionPage>[0]) => {
+    const v = classifySessionPage(s);
+    return v.kind === "not_logged_in" ? v.reason : "logged_in";
+  };
+  assert.equal(reason({ url: "https://www.bancofalabella.cl/", ...ok }), "otra-ruta");
+  assert.equal(reason({ url: AREA, productLinks: 2, loginFormVisible: true }), "formulario-de-login");
+  assert.equal(reason({ url: AREA, productLinks: 0, loginFormVisible: false }), "sin-productos");
+  assert.equal(
+    reason({ url: "https://bancofalabella.cl.example.com/web-clientes/techbank-client", ...ok }),
+    "fuera-del-banco",
+  );
+  assert.equal(reason({ url: "about:blank", ...ok }), "fuera-del-banco");
+});
+
+test("sessionReasonText: texto para cada motivo", () => {
+  const all: SessionNotLoggedReason[] = ["fuera-del-banco", "otra-ruta", "formulario-de-login", "sin-productos"];
+  for (const r of all) assert.ok(sessionReasonText(r).length > 0);
 });

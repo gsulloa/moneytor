@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { EMPTY_COUNTS, formatEvent } from "../core/events.ts";
@@ -237,4 +237,17 @@ test("el hijo recibe --headful según el modo y antibot no pausa", async () => {
   // y una segunda corrida lo vuelve a intentar (no está pausado)
   await runScheduled("scheduled", { ...deps, randomToken: () => "tok-2" });
   assert.equal(spawner.calls.filter((c) => providerOf(c) === "falabella").length, 2);
+});
+
+test("la corrida programada rota los diagnósticos viejos y conserva los recientes", async () => {
+  const { dir, deps } = setup({ spawnChild: createFakeSpawner(() => ({ exitCode: 0 })) });
+  const diag = join(dir, ".bank-sync", "diagnostics");
+  const old = join(diag, "falabella-20261001-093000-aviso");
+  const recent = join(diag, "falabella-20261109-093000-aviso");
+  mkdirSync(old, { recursive: true });
+  mkdirSync(recent, { recursive: true });
+  await runScheduled("scheduled", deps);
+  assert.equal(existsSync(old), false);
+  assert.equal(existsSync(recent), true);
+  assert.match(logOf(dir), /Diagnósticos de más de 14 días borrados: 1/);
 });

@@ -168,6 +168,11 @@ export function createFalabellaProvider(deps: FalabellaProviderDeps = {}): BankP
 
       if (account.kind === "credit_card") {
         const ultimos = classifyCmrTables(await s.openCmr(account.ref));
+        if (ultimos.posted.length === 0 && ultimos.pending.length === 0) {
+          const msg = `${account.name}: el banco no mostró movimientos recientes de la tarjeta (sin compras en el periodo o estado de cuenta aún no publicado). La corrida sigue con los estados de cuenta facturados.`;
+          ctx.log.warn(msg);
+          if (!warned.includes(msg)) warned.push(msg);
+        }
         const billings = pickBillingDates(await s.cmrBillingOptions(), range);
         const facturados: { billing: string; tables: CmrTableRaw[]; rows: CmrRow[] }[] = [];
         for (const b of billings) {

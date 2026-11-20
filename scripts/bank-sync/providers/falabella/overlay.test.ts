@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Logger } from "../../core/provider.ts";
-import { dismissOverlaysWith, overlayDiagnostic } from "./overlay.ts";
+import { dismissOverlaysWith, isBlockingOverlay, overlayDiagnostic } from "./overlay.ts";
 import type { OverlayPage, OverlayStep } from "./overlay.ts";
 
 type FakeState = {
@@ -158,4 +158,42 @@ test("overlayDiagnostic: valid summary keeps text and structure", () => {
   assert.equal(d.meta.tag, "app-marketing");
   assert.equal(d.meta.textLength, text.length);
   assert.equal(d.meta.found, true);
+});
+
+test("isBlockingOverlay: sección inline visible no bloquea; backdrop, fixed o aria-modal sí", () => {
+  const base = { selector: "app-marketing", isBackdrop: false, fixedCover: false, ariaModal: false };
+  assert.equal(isBlockingOverlay([]), false);
+  assert.equal(isBlockingOverlay([base]), false);
+  assert.equal(isBlockingOverlay([{ ...base, isBackdrop: true }]), true);
+  assert.equal(isBlockingOverlay([base, { ...base, fixedCover: true }]), true);
+  assert.equal(isBlockingOverlay([{ ...base, ariaModal: true }]), true);
+});
+
+test("overlayDiagnostic: campos nuevos en el meta y defaults si faltan", () => {
+  const raw = {
+    selector: "app-marketing",
+    tag: "app-marketing",
+    id: "",
+    className: "",
+    role: "",
+    ariaLabel: "",
+    text: "Sección de ejemplo",
+    buttons: [],
+  };
+  const withNew = overlayDiagnostic(
+    {
+      ...raw,
+      fixedCover: true,
+      ariaModal: true,
+      closeCandidates: Array.from({ length: 12 }, (_, i) => `div.close-${i}`),
+    },
+    [],
+  );
+  assert.equal(withNew.meta.fixedCover, true);
+  assert.equal(withNew.meta.ariaModal, true);
+  assert.equal((withNew.meta.closeCandidates as string[]).length, 10);
+  const without = overlayDiagnostic(raw, []);
+  assert.equal(without.meta.found, true);
+  assert.equal(without.meta.fixedCover, false);
+  assert.deepEqual(without.meta.closeCandidates, []);
 });
