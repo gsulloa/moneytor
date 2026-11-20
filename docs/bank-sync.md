@@ -333,8 +333,11 @@ aplican (error de uso si se combinan).
   vuelve a correr».
 - Banco de Chile: si la sesión está abierta, salta la clave; si no, hace el login automático en la
   pestaña.
-- Banco Falabella: igual (la verificación de la sesión abierta aún está por validar en la primera
-  corrida real).
+- Banco Falabella: si la sesión está abierta, salta la clave. Cuenta como abierta con productos visibles
+  (también dentro de shadow DOM) o, tras esperar 20 s, con el área de clientes reconocible («Última conexión en
+  la web» y otro marcador: «Hola», «MIS PRODUCTOS», «Transferir»). Si la verificación termina en la home
+  pública, se hace **un** clic en «Mi Cuenta» (sin tipear nada) y se vuelve a esperar; si aparece el
+  formulario de login, se hace el login normal (1 intento).
 - Santander España: obligatorio. No espera el login; si no hay sesión, falla con «Inicia sesión en Santander (y confirma la SCA)…».
 - Captcha o segundo factor: el script espera a que los completes en esa pestaña.
 - RUT y clave se piden igual, por si la sesión no está abierta.
@@ -628,9 +631,10 @@ Los selectores y tiempos están en `providers/falabella/selectors.ts` (`overlay`
 - Con `--save-session`, Falabella intenta reutilizar la sesión guardada también en headless
   (por confirmar con el sitio real): navega a `https://web2.bancofalabella.cl/web-clientes/techbank-client`
   (host observado tras el login) y, si el banco la reconoce, no ingresa la clave; si no, hace el login normal
-  (1 intento). Solo cuenta como sesión vigente con la ruta del área de clientes, al menos un producto visible y
-  sin el formulario de login; la espera es de hasta 20 s. Si no la reconoce, el log dice el motivo y se guarda el
-  diagnóstico `sesion-no-reconocida` (texto, sin captura).
+  (1 intento). Solo cuenta como sesión vigente con la ruta del área de clientes, sin el formulario de login y con al
+  menos un producto visible (o, al agotar los 20 s de espera, con el área de clientes reconocible por sus
+  marcadores). El clic en «Mi Cuenta» solo se hace con `--connect`, no con sesiones guardadas. Si no la reconoce, el log dice el motivo y se guarda el
+  diagnóstico `sesion-no-reconocida` (texto, sin captura; su meta incluye `clientAreaMarkers` y `viaMiCuenta`).
   Si la verificación termina en una página de error de Chrome (`chromewebdata/`) o en un error
   de red, se reintenta **solo la navegación** una vez (pausa de 3–6 s). Si sigue fallando, termina con
   `network` (16) sin ingresar la clave (#96).
@@ -646,6 +650,9 @@ Texto del home leído en la misma visita que los productos: «Saldo contable» d
 
 - **Cuenta corriente:** mes a mes (`MM/YYYY` y "Mes en curso"; el sitio solo muestra 12 meses atrás).
 - **CMR:** "Últimos movimientos" más las facturaciones que cubren el rango.
+- **CMR, fechas de facturación:** antes de elegir los estados de cuenta se espera a que el select de fechas
+  termine de llenarse (lista igual durante 1,5 s, tope 15 s; una sola fecha no cuenta como lista completa y se
+  avisa si queda así). El log muestra cuántas fechas hay y cuáles se leen.
 - **CMR, estados de cuenta facturados:** se recorren **todas las páginas** (20 filas cada una) con «avanzar» hasta
   que se deshabilita; antes de cambiar de estado de cuenta y después del cambio se vuelve a la página 1 con «atrás».
   El log muestra `CMR <fecha> (<tarjeta>): N página(s), M fila(s)`.
