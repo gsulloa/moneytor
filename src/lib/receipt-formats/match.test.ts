@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { linkCounts, planReceiptLinks } from "./match.ts";
+import { checkManualLink, linkCounts, manualLinkOptions, planReceiptLinks } from "./match.ts";
 import type { LinkCandidate, LinkableReceipt } from "./match.ts";
 
 const RE = /MERCADONA/;
@@ -223,4 +223,77 @@ test("otra moneda: dos tickets con el mismo único candidato ⇒ compartido", ()
   const shared = { kind: "review", candidates: 1, shared: true };
   assert.deepEqual(m.get("A"), shared);
   assert.deepEqual(m.get("B"), shared);
+});
+
+// --- enlace manual (#125) ---
+
+const fxTx = (id: string, amountMinor: number, over: Partial<LinkCandidate> = {}) =>
+  clp({ id, amountMinor, ...over });
+const ids = (o: { tx: LinkCandidate }[]) => o.map((x) => x.tx.id);
+
+test("manualLinkOptions: los exactos ganan sobre los FX y se ordenan por fecha", () => {
+  const opts = manualLinkOptions(
+    receipt(),
+    [
+      tx({ id: "T2", occurredAt: "2026-01-06" }),
+      tx({ id: "T1", occurredAt: "2026-01-04" }),
+      fxTx("T3", 1400),
+    ],
+    RE,
+  );
+  assert.deepEqual(ids(opts), ["T1", "T2"]);
+  assert.ok(opts.every((o) => o.fxRateMicro === null));
+});
+
+test("manualLinkOptions: sin exactos lista los FX en banda por cercanía a la referencia", () => {
+  const r = receipt({ totalMinor: 4200 });
+  const opts = manualLinkOptions(
+    r,
+    [fxTx("F1", 47300), fxTx("F2", 47040), fxTx("F3", 60000)],
+    RE,
+  );
+  assert.deepEqual(ids(opts), ["F2", "F1"]);
+  assert.equal(opts[0].fxRateMicro, 1_120_000_000);
+  assert.ok(opts[1].fxRateMicro !== null && opts[1].fxRateMicro > 1_120_000_000);
+});
+
+test("manualLinkOptions: excluye lo que no calza y no muta", () => {
+  const input = [
+    tx({ id: "A", linked: true }),
+    tx({ id: "B", type: "income" }),
+    tx({ id: "C", accountType: "cash" }),
+    tx({ id: "D", occurredAt: "2026-01-08" }),
+    tx({ id: "E", note: "COMPRA OTRA TIENDA" }),
+    tx({ id: "OK", note: "Compra Mercadona Málaga" }),
+  ];
+  const copy = structuredClone(input);
+  assert.deepEqual(ids(manualLinkOptions(receipt(), input, RE)), ["OK"]);
+  assert.deepEqual(input, copy);
+});
+
+test("manualLinkOptions: efectivo y par sin respaldo", () => {
+  assert.deepEqual(manualLinkOptions(receipt({ paymentMethod: "cash" }), [tx()], RE), []);
+  const usd = fxTx("U", 1400, { currency: "USD" });
+  assert.deepEqual(manualLinkOptions(receipt(), [usd], RE), []);
+});
+
+test("checkManualLink", () => {
+  const r = receipt({ totalMinor: 4200 });
+  assert.deepEqual(checkManualLink(receipt(), tx(), RE), { ok: true, fxRateMicro: null });
+  assert.deepEqual(checkManualLink(r, fxTx("F", 47040), RE), {
+    ok: true,
+    fxRateMicro: 1_120_000_000,
+  });
+  assert.deepEqual(checkManualLink(receipt(), tx({ amountMinor: 999 }), RE), {
+    ok: false,
+    reason: "not_candidate",
+  });
+  assert.deepEqual(checkManualLink(receipt(), tx({ linked: true }), RE), {
+    ok: false,
+    reason: "not_candidate",
+  });
+  assert.deepEqual(checkManualLink(receipt({ paymentMethod: "cash" }), tx(), RE), {
+    ok: false,
+    reason: "cash",
+  });
 });

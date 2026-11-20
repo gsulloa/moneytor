@@ -20,12 +20,15 @@ export {
   RECEIPT_FX_FALLBACK_RATE_MICRO,
   RECEIPT_FX_MIN_UNIQUE,
   RECEIPT_LINK_ACCOUNT_TYPES,
+  RECEIPT_MANUAL_SCAN_LIMIT,
   RECEIPT_MATCH_WINDOW_DAYS,
   RECEIPT_RELINK_LOOKBACK_DAYS,
+  checkManualLink,
   fxPairKey,
   isFxLinkCandidate,
   isLinkCandidate,
   linkCounts,
+  manualLinkOptions,
   planReceiptLinks,
 } from "./match.ts";
 export {
@@ -38,6 +41,8 @@ export type {
   LinkCandidate,
   LinkCounts,
   LinkableReceipt,
+  ManualLinkCheck,
+  ManualLinkOption,
   ReceiptLinkDecision,
 } from "./match.ts";
 

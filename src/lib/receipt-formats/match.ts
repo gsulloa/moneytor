@@ -218,3 +218,67 @@ export function linkCounts(decisions: Iterable<ReceiptLinkDecision>): LinkCounts
   for (const d of decisions) c[d.kind]++;
   return c;
 }
+
+// --- Enlace manual desde la web (#125, docs/receipts.md §6) ---
+
+export const RECEIPT_MANUAL_SCAN_LIMIT = 100; // filas máximas que trae el detalle para elegir a mano
+export type ManualLinkOption = { tx: LinkCandidate; fxRateMicro: number | null };
+export type ManualLinkCheck =
+  | { ok: true; fxRateMicro: number | null }
+  | { ok: false; reason: "cash" | "not_candidate" };
+
+/** Tasa implícita si el candidato en otra moneda cae en la banda de la referencia de respaldo. */
+function fxInBand(
+  r: LinkableReceipt,
+  t: LinkCandidate,
+  bankNoteRe: RegExp,
+): { rate: number; ref: number } | null {
+  if (!isFxLinkCandidate(r, t, bankNoteRe)) return null;
+  const rate = implicitRateMicro({
+    txMinor: t.amountMinor,
+    txCurrency: t.currency,
+    receiptMinor: r.totalMinor,
+    receiptCurrency: r.currency,
+  });
+  const ref = RECEIPT_FX_FALLBACK_RATE_MICRO[fxPairKey(r.currency, t.currency)];
+  if (rate === null || ref === undefined) return null;
+  return Math.abs(rate - ref) * 10000 <= ref * RECEIPT_FX_BAND_BP ? { rate, ref } : null;
+}
+
+const cmpStr = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * Candidatos que se ofrecen al elegir a mano: los exactos ganan; si no hay, los FX en banda
+ * (ordenados por cercanía a la referencia). Lista todos, sin exigir unicidad. No muta.
+ */
+export function manualLinkOptions(
+  r: LinkableReceipt,
+  candidates: LinkCandidate[],
+  bankNoteRe: RegExp,
+): ManualLinkOption[] {
+  if (r.paymentMethod === "cash") return [];
+  const exact = candidates
+    .filter((t) => isLinkCandidate(r, t, bankNoteRe))
+    .sort((a, b) => cmpStr(a.occurredAt, b.occurredAt) || cmpStr(a.id, b.id));
+  if (exact.length > 0) return exact.map((tx) => ({ tx, fxRateMicro: null }));
+  const fx: { tx: LinkCandidate; rate: number; dist: number }[] = [];
+  for (const t of candidates) {
+    const b = fxInBand(r, t, bankNoteRe);
+    if (b) fx.push({ tx: t, rate: b.rate, dist: Math.abs(b.rate - b.ref) });
+  }
+  fx.sort((a, b) => a.dist - b.dist || cmpStr(a.tx.id, b.tx.id));
+  return fx.map((c) => ({ tx: c.tx, fxRateMicro: c.rate }));
+}
+
+/** Valida un único movimiento elegido a mano (no aplica «el exacto gana»). */
+export function checkManualLink(
+  r: LinkableReceipt,
+  tx: LinkCandidate,
+  bankNoteRe: RegExp,
+): ManualLinkCheck {
+  if (r.paymentMethod === "cash") return { ok: false, reason: "cash" };
+  if (isLinkCandidate(r, tx, bankNoteRe)) return { ok: true, fxRateMicro: null };
+  const b = fxInBand(r, tx, bankNoteRe);
+  if (b) return { ok: true, fxRateMicro: b.rate };
+  return { ok: false, reason: "not_candidate" };
+}

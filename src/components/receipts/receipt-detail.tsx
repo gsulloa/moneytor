@@ -9,6 +9,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { ReceiptLinkOptions, ReceiptUnlinkButton } from "@/components/receipts/receipt-link-controls";
 import { formatMoney } from "@/lib/money";
 import { formatFxRateOn } from "@/lib/receipt-formats/fx";
 import {
@@ -49,12 +50,15 @@ export function ReceiptDetail({ receipt }: { receipt: ReceiptDetailData }) {
             <dt className="text-muted-foreground">Movimiento</dt>
             <dd>
               {link ? (
-                <Link
-                  className="underline underline-offset-4"
-                  href={buildMovimientosHref({ from: link.occurredAt, to: link.occurredAt })}
-                >
-                  Enlazado a {link.accountName} el {formatReceiptDate(link.occurredAt)}
-                </Link>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Link
+                    className="underline underline-offset-4"
+                    href={buildMovimientosHref({ from: link.occurredAt, to: link.occurredAt })}
+                  >
+                    Enlazado a {link.accountName} el {formatReceiptDate(link.occurredAt)}
+                  </Link>
+                  <ReceiptUnlinkButton receiptId={receipt.id} />
+                </div>
               ) : (
                 <span className="text-muted-foreground">Sin movimiento enlazado</span>
               )}
@@ -73,6 +77,32 @@ export function ReceiptDetail({ receipt }: { receipt: ReceiptDetailData }) {
           </dl>
         </CardContent>
       </Card>
+      {!link && receipt.paymentMethod !== "cash" ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Elegir movimiento</CardTitle>
+            <CardDescription>
+              Gastos de cuentas bancarias o tarjetas con glosa MERCADONA, a ±2 días, sin otro
+              ticket y con el mismo monto (o un tipo de cambio razonable si la cuenta está en otra
+              moneda).
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            {receipt.linkOptions.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                No hay movimientos candidatos. Si el gasto aún no está en moneytor, impórtalo y
+                vuelve aquí.
+              </p>
+            ) : (
+              <ReceiptLinkOptions
+                receiptId={receipt.id}
+                receiptCurrency={currency}
+                options={receipt.linkOptions}
+              />
+            )}
+          </CardContent>
+        </Card>
+      ) : null}
       <Card>
         <CardHeader>
           <CardTitle>Productos</CardTitle>
