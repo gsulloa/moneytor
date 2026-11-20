@@ -1,6 +1,7 @@
 import "server-only";
 import { sql, type SQL } from "drizzle-orm";
 import { getDb } from "../db";
+import { notDuplicateSql } from "../db/duplicate-sql";
 import { receiptPaymentMethod } from "../db/schema";
 import {
   RECEIPT_PAYMENT_METHODS,
@@ -129,6 +130,7 @@ export function receiptDetailSql(userId: string, id: string): SQL {
                join accounts ca on ca.id = ct.account_id and ca.user_id = ${userId}::uuid
                where r.transaction_id is null and r.payment_method <> 'cash'
                  and ct.user_id = ${userId}::uuid
+                 and ${notDuplicateSql("ct")}
                  and ct.type = 'expense'
                  and ca.type in ('bank', 'credit_card')
                  and ct.occurred_at between r.purchased_on - ${RECEIPT_MATCH_WINDOW_DAYS}::int
@@ -336,6 +338,7 @@ export async function linkReceiptToTransaction(
         and exists (select 1 from transactions t
                     join accounts a on a.id = t.account_id and a.user_id = ${userId}::uuid
                     where t.id = ${transactionId}::uuid and t.user_id = ${userId}::uuid
+                      and ${notDuplicateSql("t")}
                       and t.type = 'expense' and a.type in ('bank', 'credit_card')
                       and ${amountCond})
       returning r.id
