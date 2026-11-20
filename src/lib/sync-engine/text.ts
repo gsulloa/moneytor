@@ -27,6 +27,125 @@ export function merchantKey(s: string): string | null {
   return key.length < 3 ? null : key;
 }
 
+/** Prefijos de medio de pago, ya normalizados, del más largo al más corto. Solo al inicio. */
+export const PAYMENT_PREFIXES: readonly string[] = [
+  "TRANSACCION CONTACTLESS EN",
+  "TRANSACCION CONTACTLESS",
+  "COMPRA CONTACTLESS EN",
+  "COMPRA CONTACTLESS",
+  "PAGO CON TARJETA EN",
+  "COMPRA CON TARJETA EN",
+  "COMPRA CON TARJETA",
+  "COMPRA INTERNACIONAL",
+  "COMPRA NACIONAL",
+  "COMPRA DEBITO",
+  "COMPRA CREDITO",
+  "COMPRA WEB",
+  "COMPRA ONLINE",
+  "COMPRA REDCOMPRA",
+  "COMPRA TARJETA",
+  "COMPRA TARJ",
+  "COMPRA EN",
+  "COMPRAS",
+  "COMPRA",
+  "PAGO MOVIL EN",
+  "PAGO MOVIL",
+  "PAGO EN",
+  "CARGO POR COMPRA EN",
+  "CARGO EN",
+  "TRANSACCION EN",
+  "REDCOMPRA",
+  "POS",
+  "EN",
+];
+
+/** Procesadores que anteponen «<PROC>*» o «<PROC> *» al comercio. Solo al inicio y con «*». */
+export const PROCESSOR_PREFIXES: readonly string[] = [
+  "MERCADO PAGO",
+  "MERCADOPAGO",
+  "MERPAGO",
+  "MP",
+  "SUMUP",
+  "PAYPAL",
+  "ZETTLE",
+  "IZ",
+  "SQ",
+  "DLOCAL",
+  "PAYU",
+  "STRIPE",
+  "GOOGLE",
+];
+
+/** Ciudades/comunas/países y ruido que se quitan solo al final (pueden ser de varias palabras). */
+const TRAILING_NOISE: ReadonlySet<string> = new Set([
+  // Chile
+  "SANTIAGO", "STGO", "LAS CONDES", "PROVIDENCIA", "NUNOA", "VITACURA", "LO BARNECHEA", "MAIPU",
+  "LA FLORIDA", "PUENTE ALTO", "VINA DEL MAR", "VALPARAISO", "CONCEPCION", "ESTACION CENTRAL",
+  "SAN MIGUEL", "LA REINA", "PENALOLEN", "HUECHURABA", "QUILICURA", "RECOLETA", "INDEPENDENCIA",
+  "MACUL", "SAN BERNARDO", "LA SERENA", "ANTOFAGASTA", "TEMUCO", "RANCAGUA", "TALCA",
+  "PUERTO MONTT", "VALDIVIA", "CHILLAN", "IQUIQUE", "ARICA",
+  // España
+  "MADRID", "BARCELONA", "VALENCIA", "SEVILLA", "MALAGA", "ALICANTE", "BILBAO", "ZARAGOZA",
+  "PALMA", "MURCIA", "GRANADA", "CASTELLON",
+  // Otras
+  "LONDON", "LONDRES", "DUBLIN", "AMSTERDAM", "LUXEMBOURG", "LUXEMBURGO", "NEW YORK",
+  "SAN FRANCISCO",
+  // País
+  "CL", "CHL", "CHILE", "ES", "ESP", "ESPANA", "US", "USA",
+  // Forma jurídica
+  "SPA", "LTDA", "LIMITADA", "SA", "SL", "SLU", "SAS", "EIRL", "INC", "LLC",
+  // Ruido
+  "TARJ", "TARJETA", "CARD", "CUOTA", "CUOTAS", "SUC", "SUCURSAL", "REF", "NRO", "NUM", "ID",
+]);
+
+const PROCESSOR_RE = new RegExp(`^(?:${PROCESSOR_PREFIXES.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})\\s*\\*\\s*`);
+
+/**
+ * Nombre del comercio: glosa normalizada sin prefijos de medio de pago ni de procesador, sin tokens con
+ * dígitos (tarjetas, ids, cuotas, sucursales), sin dominios ni ciudades/país/forma jurídica al final.
+ * Idempotente. null si queda con menos de 3 caracteres.
+ */
+export function merchantName(description: string): string | null {
+  let s = normalizeDescription(description)
+    .replace(/['´`’]/g, "")
+    .replace(/\.(COM|CL|ES|NET|ORG)\b/g, " ")
+    .replace(/[^A-Z0-9* ]/g, " ");
+  s = s
+    .split(/\s+/)
+    .filter((t) => t !== "" && !/\d/.test(t) && !/^X{3,}$/.test(t) && !/^\*+$/.test(t))
+    .join(" ");
+
+  for (let i = 0; i < 10; i++) {
+    const before = s;
+    if (PROCESSOR_RE.test(s)) {
+      s = s.replace(PROCESSOR_RE, "");
+    } else {
+      const p = PAYMENT_PREFIXES.find((x) => s === x || s.startsWith(`${x} `));
+      if (p) s = s.slice(p.length).trim();
+    }
+    s = s.replace(/^[\s*]+/, "");
+    if (s === before) break;
+  }
+
+  let tokens = s.split(/[\s*]+/).filter(Boolean);
+  while (tokens.length > 1) {
+    let cut = 0;
+    for (const k of [3, 2, 1]) {
+      if (tokens.length - k < 1) continue;
+      const tail = tokens.slice(-k).join(" ");
+      const head = tokens.slice(0, -k).join(" ");
+      if ((TRAILING_NOISE.has(tail) || (k === 1 && tail.length === 1)) && head.length >= 3) {
+        cut = k;
+        break;
+      }
+    }
+    if (cut === 0) break;
+    tokens = tokens.slice(0, -cut);
+  }
+  const key = tokens.join(" ");
+  return key.length < 3 ? null : key;
+}
+
 export const TRANSFER_HINT_RE =
   /\b(PAGO\s+(DE\s+)?(TARJETA|TC|TDC|CMR|VISA|MASTERCARD)|PAGO\s+RECIBIDO|TRASPASO|TRANSFERENCIA|TRANSF|TEF|WISE|CARGA\s+(DE\s+)?SALDO|ABONO\s+(DE\s+)?PAGO)\b/;
 

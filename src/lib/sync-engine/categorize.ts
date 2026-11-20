@@ -5,7 +5,7 @@ import { CATEGORY_NAME_MAX } from "../categories.ts";
 import { nameKey } from "../import.ts";
 import { buildFxBands, fxConfigSchema } from "./fx.ts";
 import type { FxBands } from "./fx.ts";
-import { merchantKey, normalizeDescription } from "./text.ts";
+import { merchantName, normalizeDescription } from "./text.ts";
 
 export const UNCATEGORIZED_CATEGORY_NAME = "Por categorizar";
 export const UNCATEGORIZED_CATEGORY_ICON = "circle-ellipsis";
@@ -80,17 +80,20 @@ export function buildCategorizer(input: {
   categories: CategoryRef[];
   history: HistoryRow[];
   rules: SyncRule[];
+  /** Clave de comercio (default `merchantName`); solo se cambia para medir contra `merchantKey`. */
+  keyOf?: (s: string) => string | null;
 }): Categorizer {
+  const keyOf = input.keyOf ?? merchantName;
   const fallbackKey = nameKey(UNCATEGORIZED_CATEGORY_NAME);
   const active = input.categories.filter((c) => !c.archived);
   const byId = new Map(active.map((c) => [c.id, c]));
 
-  // "type|merchantKey" → categoryId → { count, lastAt }
+  // "type|clave de comercio" → categoryId → { count, lastAt }
   const index = new Map<string, Map<string, { count: number; lastAt: string }>>();
   for (const row of input.history) {
     const cat = byId.get(row.categoryId);
     if (!cat || nameKey(cat.name) === fallbackKey || cat.kind !== row.type) continue;
-    const mk = merchantKey(row.note);
+    const mk = keyOf(row.note);
     if (!mk) continue;
     const key = `${row.type}|${mk}`;
     let perCategory = index.get(key);
@@ -113,7 +116,7 @@ export function buildCategorizer(input: {
   return {
     warnings,
     categorize(type, description) {
-      const mk = merchantKey(description);
+      const mk = keyOf(description);
       const hist = mk ? index.get(`${type}|${mk}`) : undefined;
       if (hist) {
         let best: { id: string; name: string; count: number; lastAt: string } | null = null;

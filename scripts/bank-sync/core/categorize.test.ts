@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildCategorizer, parseRules } from "./categorize.ts";
 import type { CategoryRef, HistoryRow } from "./categorize.ts";
+import { merchantKey } from "./text.ts";
 
 const cats: CategoryRef[] = [
   { id: "tr", name: "Transporte", kind: "expense", archived: false },
@@ -143,4 +144,38 @@ test("parseRules: fx opcional, mezclado con los defaults y validado", () => {
   const bad = parseRules(JSON.stringify({ rules: [], fx: { "CLP/USD": { min: 1300, max: 700 } } }));
   assert.equal(bad.ok, false);
   if (!bad.ok) assert.match(bad.error, /fx/);
+});
+
+test("el historial generaliza entre glosas del mismo comercio", () => {
+  const c = buildCategorizer({
+    categories: cats,
+    history: [hist({ note: "COMPRA NACIONAL JUMBO LAS CONDES 0012345", categoryId: "co" })],
+    rules: [],
+  });
+  assert.deepEqual(c.categorize("expense", "TRANSACCION CONTACTLESS EN JUMBO, SANTIAGO"), {
+    via: "historial",
+    categoryId: "co",
+    name: "Comida",
+  });
+});
+
+test("UBER EATS y UBER TRIP no comparten historial", () => {
+  const c = buildCategorizer({
+    categories: cats,
+    history: [
+      hist({ note: "UBER *EATS 1", categoryId: "co" }),
+      hist({ note: "UBER *TRIP 2", categoryId: "tr" }),
+    ],
+    rules: [],
+  });
+  assert.equal(c.categorize("expense", "UBER EATS 999").categoryId, "co");
+  assert.equal(c.categorize("expense", "UBER TRIP 999").categoryId, "tr");
+});
+
+test("keyOf permite medir con merchantKey", () => {
+  const history = [hist({ note: "JUMBO LAS CONDES", categoryId: "co" })];
+  const old = buildCategorizer({ categories: cats, history, rules: [], keyOf: merchantKey });
+  assert.equal(old.categorize("expense", "JUMBO PROVIDENCIA").via, "respaldo");
+  const now = buildCategorizer({ categories: cats, history, rules: [] });
+  assert.equal(now.categorize("expense", "JUMBO PROVIDENCIA").via, "historial");
 });
