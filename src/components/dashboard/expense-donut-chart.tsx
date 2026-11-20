@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
+import { useCategoryHighlight } from "@/components/dashboard/category-highlight";
 import { cn } from "@/lib/utils";
 
 export type DonutArc = {
@@ -27,7 +28,7 @@ export function ExpenseDonutChart({
   radius: number;
   stroke: number;
 }) {
-  const [active, setActive] = useState<string | null>(null);
+  const { active, setActive } = useCategoryHighlight();
   const rootRef = useRef<HTMLDivElement>(null);
   const activeArc = arcs.find((a) => a.key === active) ?? null;
 
@@ -42,7 +43,7 @@ export function ExpenseDonutChart({
     };
     document.addEventListener("pointerdown", onPointerDown);
     return () => document.removeEventListener("pointerdown", onPointerDown);
-  }, [active]);
+  }, [active, setActive]);
 
   return (
     <div ref={rootRef} className="relative aspect-square w-full">

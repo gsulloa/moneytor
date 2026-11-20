@@ -1,7 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildDonutSegments } from "./dashboard.ts";
-import { summarizeCategorySpend, type CategorySpendGroup } from "./dashboard-fx.ts";
+import {
+  formatUnconvertedMovements,
+  summarizeCategorySpend,
+  summarizePeriodTotals,
+  type CategorySpendGroup,
+} from "./dashboard-fx.ts";
 import { buildFxTable } from "./fx-rates.ts";
 
 const g = (
@@ -10,7 +15,9 @@ const g = (
   month: string,
   minor: number,
   count = 1,
+  type: "income" | "expense" = "expense",
 ): CategorySpendGroup => ({
+  type,
   categoryId: cat,
   categoryName: cat,
   categoryColor: null,
@@ -118,4 +125,83 @@ test("empty", () => {
   assert.deepEqual(v.expenses, []);
   assert.deepEqual(v.topExpenses, []);
   assert.equal(v.otherExpenses, null);
+});
+
+const baseExpenses = () => [
+  g("Comida", "CLP", "2026-10", 10000),
+  g("Comida", "EUR", "2026-10", 1200),
+  g("Transporte", "USD", "2026-10", 500),
+];
+
+test("totals convert income and expense to CLP", () => {
+  const t = summarizePeriodTotals("CLP", [
+    g("Sueldo", "CLP", "2026-10", 500000, 1, "income"),
+    g("Freelance", "EUR", "2026-10", 1000, 1, "income"),
+    ...baseExpenses(),
+  ], eurClp);
+  assert.equal(t.incomeMinor, BigInt(511000));
+  assert.equal(t.expenseMinor, BigInt(28162));
+  assert.deepEqual(t.fxUsed.map((f) => [f.from, f.source]), [
+    ["EUR", "month"],
+    ["USD", "fallback"],
+  ]);
+  assert.equal(t.unconvertedCount, 0);
+});
+
+test("totals expense matches donut", () => {
+  const groups = [g("Sueldo", "EUR", "2026-10", 1000, 1, "income"), ...baseExpenses()];
+  assert.equal(
+    summarizePeriodTotals("CLP", groups, eurClp).expenseMinor,
+    summarizeCategorySpend("CLP", groups, eurClp).expenseMinor,
+  );
+});
+
+test("income groups do not affect the donut", () => {
+  const a = summarizeCategorySpend("CLP", baseExpenses(), eurClp);
+  const b = summarizeCategorySpend("CLP", [
+    g("Sueldo", "EUR", "2026-10", 1000, 1, "income"),
+    ...baseExpenses(),
+  ], eurClp);
+  assert.equal(a.expenseMinor, b.expenseMinor);
+  assert.deepEqual(a.expenses, b.expenses);
+});
+
+test("totals same currency: exact, no fx", () => {
+  const t = summarizePeriodTotals("CLP", [
+    g("Sueldo", "CLP", "2026-10", 1000, 1, "income"),
+    g("Comida", "CLP", "2026-10", 400),
+  ], eurClp);
+  assert.equal(t.incomeMinor, BigInt(1000));
+  assert.equal(t.expenseMinor, BigInt(400));
+  assert.deepEqual(t.fxUsed, []);
+});
+
+test("totals without rate", () => {
+  const t = summarizePeriodTotals("CLP", [
+    g("Sueldo", "GBP", "2026-10", 1000, 2, "income"),
+    g("Comida", "GBP", "2026-10", 500, 3),
+    g("Comida", "CLP", "2026-10", 100),
+  ], eurClp);
+  assert.equal(t.unconvertedCount, 5);
+  assert.equal(t.incomeMinor, BigInt(0));
+  assert.equal(t.expenseMinor, BigInt(100));
+});
+
+test("totals previous month and inverted pair", () => {
+  const t = summarizePeriodTotals("EUR", [g("Sueldo", "CLP", "2026-11", 110000, 1, "income")], eurClp);
+  assert.equal(t.incomeMinor, BigInt(10000));
+  assert.equal(t.fxUsed[0].source, "previous_month");
+});
+
+test("formatUnconvertedMovements", () => {
+  assert.equal(formatUnconvertedMovements(0), null);
+  assert.equal(formatUnconvertedMovements(1), "1 movimiento sin tasa");
+  assert.equal(formatUnconvertedMovements(4), "4 movimientos sin tasa");
+});
+
+test("totals empty", () => {
+  const t = summarizePeriodTotals("CLP", [], eurClp);
+  assert.equal(t.incomeMinor, BigInt(0));
+  assert.equal(t.expenseMinor, BigInt(0));
+  assert.deepEqual(t.fxUsed, []);
 });

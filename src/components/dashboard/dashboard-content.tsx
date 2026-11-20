@@ -17,7 +17,7 @@ import {
   parseCurrencyCookie,
   pickDashboardCurrency,
 } from "@/lib/dashboard";
-import { summarizeCategorySpend } from "@/lib/dashboard-fx";
+import { summarizeCategorySpend, summarizePeriodTotals } from "@/lib/dashboard-fx";
 import { DEFAULT_CURRENCY, isCurrencyCode, type CurrencyCode } from "@/lib/money";
 import { PERIOD_KINDS, todayInTimeZone } from "@/lib/periods";
 import type { QuickEntryAccount } from "@/lib/quick-entry";
@@ -25,6 +25,7 @@ import { QuickEntrySheet } from "@/components/quick-entry/quick-entry-sheet";
 import { requireUser } from "@/server/auth";
 import { getDashboardData } from "@/server/dashboard";
 import { BalancesCard } from "./balances-card";
+import { CategoryHighlightProvider } from "./category-highlight";
 import { BudgetsSummaryCard } from "./budgets-summary-card";
 import { DashboardHero } from "./dashboard-hero";
 import { DashboardOnboarding } from "./dashboard-onboarding";
@@ -58,8 +59,9 @@ export async function DashboardContent({
     firstActiveCurrency: firstActive,
     summary: data.summary,
   });
-  const cs = data.summary.find((s) => s.currency === currency);
   const view = summarizeCategorySpend(currency, data.categorySpend, data.fxTable);
+  const totals = summarizePeriodTotals(currency, data.categorySpend, data.fxTable);
+  const segments = buildDonutSegments(view);
   const approximate = view.fxUsed.length > 0;
   const keep = params.currency; // se preserva solo una moneda pedida explícitamente
   const quickAccounts: QuickEntryAccount[] = data.accounts
@@ -80,6 +82,7 @@ export async function DashboardContent({
       ) : null}
       {data.reviewCount > 0 ? <ReviewsPendingBanner count={data.reviewCount} /> : null}
       {data.pendingCount > 0 ? <PendingCategorizationBanner count={data.pendingCount} /> : null}
+      <CategoryHighlightProvider>
       <DashboardHero
         nav={{
           label,
@@ -110,9 +113,11 @@ export async function DashboardContent({
             : []
         }
         currency={currency}
-        incomeMinor={cs?.incomeMinor ?? BigInt(0)}
-        expenseMinor={cs?.expenseMinor ?? BigInt(0)}
-        segments={buildDonutSegments(view)}
+        incomeMinor={totals.incomeMinor}
+        expenseMinor={totals.expenseMinor}
+        totalsApproximate={totals.fxUsed.length > 0}
+        totalsFx={{ fxUsed: totals.fxUsed, unconvertedCount: totals.unconvertedCount }}
+        segments={segments}
         donutTotalMinor={view.expenseMinor}
         approximate={approximate}
         ring={orderRingCategories(data.categories, view.expenses)}
@@ -125,6 +130,7 @@ export async function DashboardContent({
           fx={{ fxUsed: view.fxUsed, unconvertedCount: view.unconvertedCount }}
           range={period.range}
           periodLabel={label}
+          segments={segments}
         />
         <BudgetsSummaryCard
           budgets={data.budgets}
@@ -134,6 +140,7 @@ export async function DashboardContent({
         <BalancesCard balances={data.balances} />
         <RecentTransactionsCard items={data.recent} />
       </div>
+      </CategoryHighlightProvider>
     </div>
   );
 }

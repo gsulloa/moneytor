@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {
   buildDonutSegments,
   buildPeriodSummary,
+  donutSegmentKey,
+  type DonutSegment,
   groupBalancesByCurrency,
   orderRingCategories,
   parseCurrencyCookie,
@@ -195,4 +197,15 @@ test("parseCurrencyCookie", () => {
   for (const bad of ["eur", "EURO", "", undefined, null]) {
     assert.equal(parseCurrencyCookie(bad), null);
   }
+});
+
+test("donutSegmentKey", () => {
+  const seg = (key: string, isOther = false): DonutSegment => ({
+    key, name: key, color: null, isOther, amountMinor: 1, percent: 1, approximate: false,
+  });
+  const segments = [seg("a"), seg("none"), seg("other", true)];
+  assert.equal(donutSegmentKey("a", segments), "a");
+  assert.equal(donutSegmentKey(null, segments), "none");
+  assert.equal(donutSegmentKey("z", segments), "other");
+  assert.equal(donutSegmentKey("z", segments.slice(0, 2)), null);
 });
