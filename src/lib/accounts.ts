@@ -13,6 +13,8 @@ export const ACCOUNT_TYPE_LABELS: Record<AccountTypeValue, string> = {
 };
 export const ACCOUNT_NAME_MAX = 60;
 
+export type AccountValuationSummary = { monthMinor: number; yearMinor: number };
+
 export type AccountListItem = {
   id: string;
   name: string;
@@ -23,7 +25,10 @@ export type AccountListItem = {
   archived: boolean;
   hasTransactions: boolean;
   reconciliation?: AccountReconciliation | null; // #116: saldo del banco vs app a la fecha del snapshot
+  valuation?: AccountValuationSummary | null; // #119: null si la cuenta no tiene ajustes
 };
+
+export type UpdateValueInput = { accountId: string; value: string; date: string };
 
 export type AdjustBalanceInput =
   | { accountId: string; mode: "snapshot" }
