@@ -66,6 +66,13 @@ export const FALABELLA = {
     selectCss: "select.select-movements",
     pendingHeaderPrefix: "PENDIENTES",
     postedHeaderPrefix: "FECHA DE COMPRA",
+    // Paginador de «Movimientos facturados» (#137), dentro del shadow root de credit-card-movements.
+    pagerButtonCss: "button.btn-pagination",
+    pagerNextImgCss: 'img[alt="boton avanzar"]',
+    pagerPrevImgCss: 'img[alt="boton atras"]',
+    pagerPageCss: "span.m-2", // se busca solo dentro del contenedor de los botones
+    pageSize: 20, // filas por página según el texto de ayuda del sitio
+    maxPages: 30, // tope de seguridad por estado de cuenta (y de clics para volver a la 1)
     columns: {
       description: "DESCRIPCION",
       person: "PERSONA",
@@ -105,6 +112,8 @@ export const FALABELLA = {
     secondFactor: 180_000,
     manualFallback: 120_000,
     cmrTables: 30_000,
+    cmrPageChange: 15_000, // espera máxima a que cambie de página tras un clic en avanzar/atrás
+    cmrPageStableMs: 1_000, // la página nueva debe quedar igual este tiempo antes de leerla
     afterResponse: 1_500,
     optionalClick: 5_000,
     existingSession: 20_000, // la SPA de clientes carga por partes (#117)

@@ -427,10 +427,22 @@ export function classifyCmrTables(tables: CmrTableRaw[]): { pending: CmrRow[]; p
   return { pending, posted };
 }
 
+/** Huella de una tabla de la CMR: encabezados y filas en orden, normalizados con cellText (#118). */
+export function cmrTableFingerprint(t: CmrTableRaw): string {
+  return JSON.stringify([t.headers.map(cellText), t.rows.map((r) => r.map(cellText))]);
+}
+
+/** Huella de una página completa (todas sus tablas visibles, en orden). */
+export function cmrPageFingerprint(tables: readonly CmrTableRaw[]): string {
+  return JSON.stringify(tables.map(cmrTableFingerprint));
+}
+
 /**
  * #118: une las tablas o páginas de UNA lectura de la CMR descartando las idénticas (mismos encabezados y filas, en
  * orden) a una ya aceptada: una página releída daría índices de repetición nuevos y, con ellos, external_id nuevos.
  * Nunca descarta filas sueltas (dos compras iguales el mismo día son reales).
+ * En #137 recibe todas las páginas de un estado de cuenta concatenadas; el recorrido ya aborta ante una página
+ * repetida, así que esto queda como red de seguridad.
  */
 export function mergeCmrPages(pages: readonly CmrTableRaw[]): {
   tables: CmrTableRaw[];
@@ -440,7 +452,7 @@ export function mergeCmrPages(pages: readonly CmrTableRaw[]): {
   const tables: CmrTableRaw[] = [];
   let repeated = 0;
   for (const p of pages) {
-    const fp = JSON.stringify([p.headers.map(cellText), p.rows.map((r) => r.map(cellText))]);
+    const fp = cmrTableFingerprint(p);
     if (seen.has(fp)) {
       repeated++;
       continue;
