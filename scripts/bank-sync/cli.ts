@@ -1,4 +1,5 @@
 // Entrada: pnpm bank-sync <proveedor> --email <email> [opciones]  (ver docs/bank-sync.md)
+import "./core/browsers-env.ts"; // primero: fija PLAYWRIGHT_BROWSERS_PATH (#126)
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";

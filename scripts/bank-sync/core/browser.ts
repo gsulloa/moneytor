@@ -84,7 +84,7 @@ export async function launchBrowser(opts: {
     if (msg.includes("Executable doesn't exist")) {
       throw new BankSyncError(
         "config",
-        "Falta Chromium para Playwright. Ejecuta: pnpm exec playwright install chromium",
+        `Falta Chromium para Playwright en ${process.env.PLAYWRIGHT_BROWSERS_PATH ?? "la ruta por defecto"}. Ejecuta: PLAYWRIGHT_BROWSERS_PATH=~/.bank-sync/ms-playwright pnpm exec playwright install chromium (o pnpm bank-sync:schedule install).`,
       );
     }
     throw e;
