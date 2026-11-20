@@ -646,12 +646,29 @@ Texto del home leído en la misma visita que los productos: «Saldo contable» d
 
 - **Cuenta corriente:** mes a mes (`MM/YYYY` y "Mes en curso"; el sitio solo muestra 12 meses atrás).
 - **CMR:** "Últimos movimientos" más las facturaciones que cubren el rango.
+- **CMR, estados de cuenta facturados:** se recorren **todas las páginas** (20 filas cada una) con «avanzar» hasta
+  que se deshabilita; antes de cambiar de estado de cuenta y después del cambio se vuelve a la página 1 con «atrás».
+  El log muestra `CMR <fecha> (<tarjeta>): N página(s), M fila(s)`.
 - Los pagos a la tarjeta (montos negativos) entran como ingreso en la CMR; el motor los empareja
   como transferencia con "Transf para Pago Tarjeta CMR" de la cuenta corriente.
 - Las compras en cuotas se registran completas en la fecha de compra (D6); las cuotas siguientes se omiten.
 - Las compras del adicional llevan "(ADICIONAL)" en la glosa.
 - Los pendientes de confirmación solo entran con `--include-pending` (con la fecha de hoy; pueden
   duplicarse cuando el banco los confirme).
+
+#### Paginación de la CMR (#137)
+
+- Solo **clics de UI** sobre «avanzar»/«atrás»; el estado (número de página, botones habilitados) y las tablas se
+  leen del DOM renderizado. No se usan APIs internas, cookies ni storage.
+- Condición de avance tras cada clic: el número de página sube exactamente 1 **y** la tabla es distinta de la
+  anterior, y la lectura queda estable ~1 s. El tope es de 30 páginas por estado de cuenta.
+- Si algo no cuadra (la página no avanza, el banco repite una página ya leída, se llega al tope, la lectura no
+  empieza en la página 1, hay más de un paginador, el número no es legible o no se puede volver a la página 1) se
+  aborta con `provider` (20) y se guarda el diagnóstico `cmr-paginacion` en `.bank-sync/diagnostics/` (texto sin
+  captura; meta con `reason`, `phase`, `billing`, `pagesRead`, `lastPage`). Un aborto **no importa nada** de
+  Falabella en esa corrida, para no dejar un estado de cuenta a medias.
+- Si no se encuentra el paginador se asume una sola página; si esa página trae 20 filas o más se avisa
+  («no se encontró el paginador… podrían faltar filas») sin fallar.
 
 La CMR lee «Últimos movimientos» más todos los estados de cuenta facturados cuyo periodo se cruza con el rango y,
 **siempre**, el más reciente (aunque su fecha de facturación quede fuera del rango: las compras recientes pueden
@@ -677,8 +694,9 @@ fecha, glosa, monto total, número de cuotas, persona e índice entre iguales de
 Las tablas o páginas **idénticas** (mismos encabezados y filas, en orden) dentro de una misma lectura se
 descartan (`mergeCmrPages`, #118) y se avisa en el log: releer una página daría índices de repetición nuevos y,
 con ellos, `external_id` nuevos (duplicados). Nunca se descartan filas sueltas: dos compras iguales el mismo día
-son reales. La paginación de 20 filas de los estados de cuenta aún no se recorre (pendiente de inspección con
-`--connect`); `mergeCmrPages` ya sirve para unir esas páginas.
+son reales. Las páginas de un estado de cuenta se concatenan en orden y el índice entre iguales se cuenta sobre el
+estado de cuenta completo: dos compras idénticas en páginas distintas tienen ids distintos, iguales a los que daría
+una sola tabla. Las filas de la página 1, que antes era lo único que se leía, conservan su id.
 
 Las filas que la app marcó como duplicado (`duplicate_of`, #118) cuentan como «ya existe» por `external_id` y no
 son candidatas para enlazar ni convertir.
@@ -720,6 +738,8 @@ página en `dom-scripts.ts`). Regenera las fixtures con `--capture` (ver `fixtur
 - "Falta Chromium para Playwright": `pnpm exec playwright install chromium`.
 - "La CMR no cargó sus movimientos ni tras reintentar la navegación una vez": revisa el diagnóstico
   `cmr-fallo-de-carga` en `.bank-sync/diagnostics/` y corre con `--headful --capture`.
+- "No se pudo recorrer el estado de cuenta … de la CMR": revisa `cmr-paginacion` en `.bank-sync/diagnostics/` y
+  corre con `--headful --capture`.
 - "Banco Falabella solo muestra 12 meses": el rango pedido es más antiguo que lo que expone el sitio.
 - Si el modo sin ventana o `--headful` es bloqueado, usa `--connect` (ver «Conectarse a tu Chrome»).
 

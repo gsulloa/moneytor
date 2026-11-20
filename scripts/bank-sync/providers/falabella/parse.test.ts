@@ -13,6 +13,9 @@ import {
   classifyHomePage,
   isAntibotBlock,
   mergeCmrPages,
+  cellText,
+  cmrPageFingerprint,
+  cmrTableFingerprint,
   isMaintenanceNotice,
   isMaintenanceText,
   normalizeCcRows,
@@ -587,4 +590,18 @@ test("cmrLoadStep: mapea veredicto e intento", () => {
 test("assertSafeToClick: bloquea tarjetas de ofertas de crédito pre aprobado", () => {
   assert.throws(() => assertSafeToClick("Ana, tienes un crédito pre aprobado de $1.000.000"));
   assert.doesNotThrow(() => assertSafeToClick("Cerrar"));
+});
+
+test("cmrPageFingerprint ignora espacios y distingue filas y orden; cmrTableFingerprint conserva la huella de #118", () => {
+  const r1 = ["01/10/2026", "COMPRA  UNO", "Titular", "01/01", "$1.000"];
+  const r1b = ["01/10/2026", "COMPRA UNO", "Titular", "01/01", "$1.000"];
+  const r2 = ["02/10/2026", "COMPRA DOS", "Titular", "01/01", "$2.000"];
+  const a = tbl(POSTED_HEADERS, [r1, r2]);
+  assert.equal(cmrPageFingerprint([a]), cmrPageFingerprint([tbl(POSTED_HEADERS, [r1b, r2])]));
+  assert.notEqual(cmrPageFingerprint([a]), cmrPageFingerprint([tbl(POSTED_HEADERS, [r2, r1])]));
+  assert.notEqual(cmrPageFingerprint([a]), cmrPageFingerprint([tbl(POSTED_HEADERS, [r1])]));
+  assert.equal(
+    cmrTableFingerprint(a),
+    JSON.stringify([POSTED_HEADERS.map(cellText), [r1, r2].map((r) => r.map(cellText))]),
+  );
 });

@@ -1,6 +1,7 @@
 // Helper SOLO para tests: extrae por regex las fixtures HTML a las mismas formas crudas que
 // devuelve `site.ts` (no hay parser HTML en las dependencias).
 import { readFileSync } from "node:fs";
+import type { CmrPagerState } from "./cmr-pager.ts";
 import type { CcRowRaw, CmrTableRaw } from "./parse.ts";
 
 export function decodeEntities(s: string): string {
@@ -55,6 +56,28 @@ export function extractCmrTables(html: string): CmrTableRaw[] {
     out.push({ headers, rows });
   }
   return out;
+}
+
+/** Páginas de la fixture paginada: cada <app-movements-table> es una página con su paginador (#137). */
+export function extractCmrPagerPages(html: string): { tables: CmrTableRaw[]; state: CmrPagerState }[] {
+  const enabled = (block: string, alt: string): boolean => {
+    for (const b of block.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)) {
+      if (b[2].includes(`alt="${alt}"`)) return !/\bdisabled\b/.test(b[1]);
+    }
+    return false;
+  };
+  return Array.from(html.matchAll(/<app-movements-table\b[^>]*>([\s\S]*?)<\/app-movements-table>/g)).map(
+    (m) => ({
+      tables: extractCmrTables(m[1]),
+      state: {
+        found: true,
+        count: 1,
+        page: innerText(/<span class="m-2">([\s\S]*?)<\/span>/.exec(m[1])?.[1] ?? "").trim(),
+        nextEnabled: enabled(m[1], "boton avanzar"),
+        prevEnabled: enabled(m[1], "boton atras"),
+      },
+    }),
+  );
 }
 
 export function readFixture(name: string): string {
