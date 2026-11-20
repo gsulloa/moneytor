@@ -10,8 +10,9 @@ import {
   type AccountFormState,
   type AccountInput,
 } from "@/lib/accounts";
-import { CURRENCY_CODES, isCurrencyCode, parseMoneyInput } from "@/lib/money";
+import { CURRENCY_CODES, formatSignedMoney, isCurrencyCode, parseMoneyInput } from "@/lib/money";
 import { todayInTimeZone } from "@/lib/periods";
+import { isoDateSchema } from "@/lib/transactions";
 import { requireUser } from "@/server/auth";
 import {
   adjustAccountBalance,
@@ -23,6 +24,7 @@ import {
   type AdjustBalanceResult,
   type AccountMutationResult,
 } from "@/server/accounts";
+import { updateAccountValue, type UpdateValueResult } from "@/server/valuations";
 
 const GENERIC_ERROR = "No pudimos guardar los cambios. Intenta de nuevo.";
 const INVALID_MONEY = "Monto inválido. Usa el formato 100.000 o 1.234,56.";
@@ -234,5 +236,58 @@ export async function adjustAccountBalanceAction(input: unknown): Promise<Accoun
   return {
     ok: true,
     message: data.mode === "snapshot" ? "Saldo ajustado al del banco." : "Saldo ajustado.",
+  };
+}
+
+const updateValueSchema = z.strictObject({
+  accountId: idSchema,
+  value: z.string().trim().min(1, { error: INVALID_MONEY }).max(30, { error: INVALID_MONEY }),
+  date: isoDateSchema,
+});
+
+/** Registra la rentabilidad: valor informado menos saldo de la app a esa fecha (#119). */
+export async function updateAccountValueAction(input: unknown): Promise<AccountActionResult> {
+  const userId = await requireUser();
+  const parsed = updateValueSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, message: "Datos inválidos." };
+  const data = parsed.data;
+  if (data.date > todayInTimeZone()) return { ok: false, message: "La fecha no puede ser futura." };
+  let res: UpdateValueResult;
+  let currency: string;
+  try {
+    const [acc] = await getAccountQuery(userId, data.accountId);
+    if (!acc) return { ok: false, message: "No encontramos esa cuenta." };
+    if (!isCurrencyCode(acc.currency)) {
+      return { ok: false, message: "Esta cuenta tiene una moneda no soportada." };
+    }
+    currency = acc.currency;
+    const money = parseMoneyInput(data.value, acc.currency, { allowNegative: false });
+    if (!money.ok) return { ok: false, message: money.error };
+    res = await updateAccountValue(userId, {
+      accountId: data.accountId,
+      reportedMinor: money.minor,
+      date: data.date,
+    });
+  } catch (err) {
+    console.error(err);
+    return { ok: false, message: GENERIC_ERROR };
+  }
+  if (!res.ok) {
+    return {
+      ok: false,
+      message:
+        res.reason === "not_found"
+          ? "No encontramos esa cuenta."
+          : "Solo se puede actualizar el valor de cuentas activas de tipo «Otra».",
+    };
+  }
+  revalidatePath("/cuentas");
+  revalidatePath("/dashboard");
+  if (res.diffMinor === 0) {
+    return { ok: true, message: "El valor coincide con el saldo; no se registró ajuste." };
+  }
+  return {
+    ok: true,
+    message: `Valor actualizado. Rentabilidad registrada: ${formatSignedMoney(res.diffMinor, currency)}.`,
   };
 }

@@ -23,6 +23,7 @@ import { Button } from "@/components/ui/button";
 import type { AccountActionResult, AccountListItem } from "@/lib/accounts";
 import { AdjustBalanceDialog } from "./adjust-balance-dialog";
 import { EditAccountDialog } from "./edit-account-dialog";
+import { UpdateValueDialog } from "./update-value-dialog";
 
 export function AccountRowActions({ account }: { account: AccountListItem }) {
   const [pending, startTransition] = useTransition();
@@ -40,6 +41,7 @@ export function AccountRowActions({ account }: { account: AccountListItem }) {
     <div className="flex flex-wrap items-center gap-1">
       {!account.archived && <EditAccountDialog account={account} />}
       {!account.archived && <AdjustBalanceDialog account={account} />}
+      {!account.archived && account.type === "other" && <UpdateValueDialog account={account} />}
       {account.archived ? (
         <Button
           variant="ghost"
