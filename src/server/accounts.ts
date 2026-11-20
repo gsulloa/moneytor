@@ -1,6 +1,7 @@
 import "server-only";
 import { and, asc, desc, eq, exists, not, or, sql } from "drizzle-orm";
 import { getDb } from "../db";
+import { valuationsUpToSql, valuationTotalsSubquery } from "../db/valuation-sql";
 import {
   accountBalanceSnapshots,
   accounts,
@@ -8,6 +9,8 @@ import {
   type AccountType,
 } from "../db/schema";
 import { buildReconciliation } from "../lib/balance-reconciliation";
+import { todayInTimeZone } from "../lib/periods";
+import { rentabilityRanges } from "../lib/valuations";
 import { rowsOf } from "./bank-imports";
 import {
   ACCOUNT_TYPES,
@@ -53,10 +56,11 @@ function latestSnapshotSubquery(userId: string, alias: string) {
     .as(alias);
 }
 
-export function listAccountsQuery(userId: string) {
+export function listAccountsQuery(userId: string, today: string) {
   const db = getDb();
   const snapT = latestSnapshotSubquery(userId, "snap_t");
   const snap = latestSnapshotSubquery(userId, "snap");
+  const v = valuationTotalsSubquery(userId, rentabilityRanges(today), "v");
   const deltaCase = sql`case when ${transactions.type} = 'income' then ${transactions.amountMinor}
                                   when ${transactions.type} = 'expense' then -${transactions.amountMinor}
                                   when ${transactions.type} = 'transfer' and ${transactions.transferDirection} = 'in' then ${transactions.amountMinor}
@@ -84,7 +88,7 @@ export function listAccountsQuery(userId: string) {
       currency: accounts.currency,
       initialBalanceMinor: accounts.initialBalanceMinor,
       archivedAt: accounts.archivedAt,
-      balanceMinor: sql<number>`(${accounts.initialBalanceMinor} + coalesce(${t.delta}, 0))::bigint`.mapWith(
+      balanceMinor: sql<number>`(${accounts.initialBalanceMinor} + coalesce(${t.delta}, 0) + coalesce(${v.total}, 0))::bigint`.mapWith(
         Number,
       ),
       txCount: sql<number>`coalesce(${t.txCount}, 0)::int`.mapWith(Number),
@@ -93,13 +97,17 @@ export function listAccountsQuery(userId: string) {
       snapshotBalanceMinor: sql<number | null>`${snap.balanceMinor}::bigint`.mapWith((v) =>
         v === null || v === undefined ? null : Number(v),
       ),
-      appAtSnapshotMinor: sql<number | null>`case when ${snap.asOf} is null then null else (${accounts.initialBalanceMinor} + coalesce(${t.deltaAt}, 0))::bigint end`.mapWith(
+      appAtSnapshotMinor: sql<number | null>`case when ${snap.asOf} is null then null else (${accounts.initialBalanceMinor} + coalesce(${t.deltaAt}, 0) + ${valuationsUpToSql(userId, accounts.id, snap.asOf)})::bigint end`.mapWith(
         (v) => (v === null || v === undefined ? null : Number(v)),
       ),
+      valuationCount: sql<number>`coalesce(${v.count}, 0)::int`.mapWith(Number),
+      valuationMonthMinor: sql<number>`coalesce(${v.month}, 0)::bigint`.mapWith(Number),
+      valuationYearMinor: sql<number>`coalesce(${v.year}, 0)::bigint`.mapWith(Number),
     })
     .from(accounts)
     .leftJoin(t, eq(t.accountId, accounts.id))
     .leftJoin(snap, eq(snap.accountId, accounts.id))
+    .leftJoin(v, eq(v.accountId, accounts.id))
     .where(eq(accounts.userId, userId))
     .orderBy(
       sql`${accounts.archivedAt} is not null`,
@@ -166,7 +174,7 @@ export function getAccountQuery(userId: string, id: string) {
 }
 
 export async function listAccountsWithBalance(userId: string): Promise<AccountListItem[]> {
-  const rows = await listAccountsQuery(userId);
+  const rows = await listAccountsQuery(userId, todayInTimeZone());
   return rows.map((r) => ({
     id: r.id,
     name: r.name,
@@ -182,6 +190,10 @@ export async function listAccountsWithBalance(userId: string): Promise<AccountLi
       bankMinor: r.snapshotBalanceMinor,
       appAtAsOfMinor: r.appAtSnapshotMinor,
     }),
+    valuation:
+      r.valuationCount > 0
+        ? { monthMinor: r.valuationMonthMinor, yearMinor: r.valuationYearMinor }
+        : null,
   }));
 }
 
@@ -238,7 +250,7 @@ export type AdjustBalanceResult =
   | { ok: false; reason: "not_found" | "unavailable" };
 
 // Efecto de un movimiento en el saldo de su cuenta (alias `t`), igual que listAccountsQuery.
-const TX_DELTA_SQL = sql`case when t.type = 'income' then t.amount_minor
+export const TX_DELTA_SQL = sql`case when t.type = 'income' then t.amount_minor
                               when t.type = 'expense' then -t.amount_minor
                               when t.type = 'transfer' and t.transfer_direction = 'in' then t.amount_minor
                               when t.type = 'transfer' and t.transfer_direction = 'out' then -t.amount_minor
@@ -265,7 +277,8 @@ export async function adjustAccountBalance(
             where user_id = ${userId}::uuid and account_id = ${id}::uuid
             order by as_of desc, created_at desc limit 1),
           d as (
-            select coalesce(sum(${TX_DELTA_SQL}), 0)::bigint as delta
+            select coalesce(sum(${TX_DELTA_SQL}), 0)::bigint
+                   + ${valuationsUpToSql(userId, sql`${id}::uuid`, sql`(select as_of from s)`)} as delta
             from transactions t, s
             where t.user_id = ${userId}::uuid and t.account_id = ${id}::uuid and t.occurred_at <= s.as_of)
           update accounts a
@@ -275,7 +288,8 @@ export async function adjustAccountBalance(
           returning prev.initial_balance_minor::text as old_initial, a.initial_balance_minor::text as new_initial`)
       : await db.execute(sql`
           with d as (
-            select coalesce(sum(${TX_DELTA_SQL}), 0)::bigint as delta
+            select coalesce(sum(${TX_DELTA_SQL}), 0)::bigint
+                   + ${valuationsUpToSql(userId, sql`${id}::uuid`, sql`${input.asOf}::date`)} as delta
             from transactions t
             where t.user_id = ${userId}::uuid and t.account_id = ${id}::uuid
               and t.occurred_at <= ${input.asOf}::date),

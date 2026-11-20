@@ -270,6 +270,26 @@ export const accountBalanceSnapshots = pgTable(
   ],
 );
 
+// #119: ajuste de valorización (rentabilidad) de una cuenta de inversión. Cuenta en el saldo, nunca en
+// ingresos/gastos/presupuestos (tabla aparte de transactions a propósito). Signo: + ganancia, − pérdida.
+export const accountValuations = pgTable(
+  "account_valuations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: userId(),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => accounts.id, { onDelete: "cascade" }),
+    occurredAt: date("occurred_at", { mode: "string" }).notNull(),
+    amountMinor: bigint("amount_minor", { mode: "number" }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check("account_valuations_amount_minor_nonzero", sql`${t.amountMinor} <> 0`),
+    index("account_valuations_user_account_occurred_idx").on(t.userId, t.accountId, t.occurredAt),
+  ],
+);
+
 export const budgets = pgTable(
   "budgets",
   {
@@ -449,6 +469,7 @@ export type ReversalDismissal = typeof reversalDismissals.$inferSelect;
 export type AccountLink = typeof accountLinks.$inferSelect;
 export type SyncReview = typeof syncReviews.$inferSelect;
 export type AccountBalanceSnapshot = typeof accountBalanceSnapshots.$inferSelect;
+export type AccountValuation = typeof accountValuations.$inferSelect;
 export type ImportRecord = typeof imports.$inferSelect;
 export type Budget = typeof budgets.$inferSelect;
 export type NewBudget = typeof budgets.$inferInsert;

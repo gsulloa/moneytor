@@ -2,13 +2,23 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { ACCOUNT_TYPE_LABELS, type AccountListItem } from "@/lib/accounts";
 import { formatMoney } from "@/lib/money";
+import { todayInTimeZone } from "@/lib/periods";
 import { cn } from "@/lib/utils";
 import { listAccountsWithBalance } from "@/server/accounts";
 import { requireUser } from "@/server/auth";
 import { AccountRowActions } from "./account-row-actions";
 import { ReconciliationLine } from "./reconciliation-line";
+import { RentabilityLine } from "./rentability-line";
 
-function AccountCards({ items, dim }: { items: AccountListItem[]; dim?: boolean }) {
+function AccountCards({
+  items,
+  year,
+  dim,
+}: {
+  items: AccountListItem[];
+  year: string;
+  dim?: boolean;
+}) {
   return (
     <ul className="flex flex-col gap-3">
       {items.map((a) => (
@@ -23,6 +33,9 @@ function AccountCards({ items, dim }: { items: AccountListItem[]; dim?: boolean 
                 </div>
                 {a.reconciliation && !a.archived && (
                   <ReconciliationLine reconciliation={a.reconciliation} currency={a.currency} />
+                )}
+                {a.valuation && (
+                  <RentabilityLine valuation={a.valuation} currency={a.currency} year={year} />
                 )}
               </div>
               <div className="flex flex-col gap-1 sm:items-end">
@@ -47,6 +60,7 @@ function AccountCards({ items, dim }: { items: AccountListItem[]; dim?: boolean 
 export async function AccountsList() {
   const userId = await requireUser();
   const items = await listAccountsWithBalance(userId);
+  const year = todayInTimeZone().slice(0, 4);
   const active = items.filter((a) => !a.archived);
   const archived = items.filter((a) => a.archived);
 
@@ -63,7 +77,7 @@ export async function AccountsList() {
   return (
     <div className="flex flex-col gap-4">
       {active.length > 0 ? (
-        <AccountCards items={active} />
+        <AccountCards items={active} year={year} />
       ) : (
         <p className="text-sm text-muted-foreground">No tienes cuentas activas.</p>
       )}
@@ -73,7 +87,7 @@ export async function AccountsList() {
             Archivadas ({archived.length})
           </summary>
           <div className="mt-3">
-            <AccountCards items={archived} dim />
+            <AccountCards items={archived} year={year} dim />
           </div>
         </details>
       )}

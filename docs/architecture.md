@@ -163,6 +163,9 @@ Una transferencia son dos filas `transfer` con el mismo `transfer_group_id`: la 
 ### `account_balance_snapshots`
 `id`, `user_id`, `account_id` (FK a `accounts`, `on delete cascade`), `as_of` (date), `balance_minor` (bigint, signo de moneytor: la deuda de una tarjeta es negativa), `source`, `created_at`; único `(account_id, as_of, source)` y check `source ~ '^(manual|bank-sync:[a-z0-9-]+|import:[a-z0-9-]+)$'` (migración `0012`). Saldo real que informó el banco (o el usuario) en una fecha: uno por cuenta, día y fuente; el último gana. Ver [Conciliación de saldos](#conciliación-de-saldos-116).
 
+### `account_valuations`
+`id`, `user_id`, `account_id` (FK a `accounts`, `on delete cascade`), `occurred_at` (date), `amount_minor` (bigint **con signo**: + ganancia, − pérdida; check `<> 0`), `created_at`; índice `(user_id, account_id, occurred_at)` (migración `0014`). Ajuste de valorización de una cuenta de inversión; filas inmutables. Ver [Inversiones y valorización](#inversiones-y-valorización-119).
+
 ### `budgets`
 `id`, `user_id`, `category_id` (`on delete no action`), `period` (`weekly` | `monthly`), `amount_minor` (bigint, check > 0), `currency` (check `^[A-Z]{3}$`), `starts_on`, `created_at`, `updated_at`. El progreso se calcula al leer. Índice único `budgets_user_category_period_currency_uq` sobre `(user_id, category_id, period, currency)` (migración `0002`): se permite semanal y mensual para la misma categoría, o la misma categoría en dos monedas. Los presupuestos se **borran** (sin archivado; nada los referencia). `starts_on` es `min(hoy, inicio del periodo visto)` (`budgetStartsOn` en `src/lib/periods.ts`): al crear mirando un periodo pasado (`?fecha=`), el presupuesto empieza en ese periodo (lunes o día 1 según su tipo) y aparece en esa vista y en las siguientes; mirando hoy o el futuro, empieza hoy. Aparece en todo periodo cuyo fin sea `>= starts_on`, y el primer periodo cuenta completo.
 
@@ -289,10 +292,22 @@ Pantalla `/movimientos/por-revisar` (#115). Guarda lo que bank-sync deja en `rev
 - **Snapshot vigente:** el último por cuenta, `as_of desc, created_at desc`, de cualquier fuente. Un upsert por `(cuenta, día, fuente)` deja solo el último de cada día.
 - **Quién lo escribe:** `pnpm bank-sync --commit` (`bank-sync:<proveedor>`), el import web `.xls` (`import:santander-es`, dentro de `bankImportSql`) y «Ajustar saldo» en modo manual (`manual`).
 - **Signo:** `snapshotBalanceMinor` (`src/lib/balance-reconciliation.ts`): cuentas tal cual; tarjetas `−utilizado`, o `+(disponible − cupo)` si el disponible supera el cupo.
-- **Lectura:** `listAccountsQuery` calcula en la misma consulta el saldo de la app a la fecha del snapshot (`initial + Σ(occurred_at <= as_of)`); la diferencia es `app − banco`. `/cuentas` y el dashboard la muestran; el dashboard no suma consultas.
+- **Lectura:** `listAccountsQuery` calcula en la misma consulta el saldo de la app a la fecha del snapshot (`initial + Σ movimientos + Σ ajustes (occurred_at <= as_of)`); la diferencia es `app − banco`. `/cuentas` y el dashboard la muestran; el dashboard no suma consultas.
 - **«Ajustar saldo»:** modo banco, `initial = banco − Σ(occurred_at <= as_of)` con el snapshot leído en el servidor (el cliente no manda el monto); modo manual, el usuario escribe el saldo real de hoy y `initial = real − Σ(todos los movimientos)`, además de guardar un snapshot `manual` de hoy. Una sola sentencia con verificación de propiedad. Los movimientos no cambian. Caso borde: con movimientos de fecha futura, la línea de conciliación mostrará una diferencia igual a esos movimientos.
 - **Antes/después:** la vista previa se calcula en el cliente con los datos ya cargados (`previewAdjustment`); el servidor recalcula siempre.
 - **Aviso de la agenda:** `RunSummary.balanceDiffs` (huellas de diferencias ≠ 0) y `seenBalanceDiffs` en `state.json`.
+
+## Inversiones y valorización (#119)
+
+- **Tabla aparte:** el ajuste vive en `account_valuations`, no en `transactions`. Ninguna consulta de ingresos, gastos, presupuestos, dona, bandejas, listados, export ni dedupe la lee, así que queda excluido por construcción.
+- **Solo cuentas `other`** (activas): «Actualizar valor» aparece solo ahí y el servidor lo exige (`updateAccountValue`, `src/server/valuations.ts`). La línea de rentabilidad se muestra en cualquier cuenta con ajustes.
+- **Diferencia:** `valor informado − saldo_app(fecha)`, con `saldo_app(fecha) = initial + Σ movimientos(occurred_at <= fecha) + Σ ajustes(occurred_at <= fecha)`, en una sola sentencia SQL. Fecha por defecto hoy, nunca futura. Diferencia 0: no se inserta nada. Para corregir un error se repite la acción con el valor correcto.
+- **Consultas de saldo que suman los ajustes:** `listAccountsQuery` (saldo y saldo a la fecha del snapshot), `adjustAccountBalance` (ambos modos) y `appBalancesAt` en `scripts/bank-sync/core/balances-repo.ts`.
+- **Rentabilidad del mes y del año:** `listAccountsQuery` agrega en SQL (`valuationTotalsSubquery`) la Σ de ajustes del mes y del año de `todayInTimeZone()`; sigue siendo una consulta.
+- **Diferencia con «Ajustar saldo»:** este cambia el saldo inicial sin fecha; «Actualizar valor» deja un registro con fecha que suma al saldo desde ese día y se puede agregar por periodo.
+- **Migración manual del caso Fintual** (la hace el usuario):
+  - Opción A: no migrar; desde hoy usar «Actualizar valor» con el valor que muestra Fintual. La rentabilidad anterior queda dentro del saldo inicial.
+  - Opción B: anotar el valor total `V0` y la ganancia acumulada `R` al 2026-11-16; aplicar la migración (`pnpm db:migrate`); bajar el saldo inicial en `R` desde editar la cuenta; «Actualizar valor» con fecha 2026-11-16 y valor `V0` (registra +`R`); luego «Actualizar valor» con la fecha de hoy y el valor actual. Verificar que el saldo coincide con Fintual y que ingresos y gastos no cambiaron.
 
 ## Dashboard
 
