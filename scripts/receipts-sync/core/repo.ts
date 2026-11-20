@@ -131,6 +131,7 @@ export async function findLinkCandidates(
         and(
           eq(transactions.userId, userId),
           eq(transactions.type, "expense"),
+          isNull(transactions.duplicateOf),
           inArray(accounts.type, [...RECEIPT_LINK_ACCOUNT_TYPES] as ("bank" | "credit_card")[]),
           gte(transactions.occurredAt, from),
           lte(transactions.occurredAt, to),

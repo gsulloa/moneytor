@@ -1,6 +1,7 @@
 import "server-only";
 import { sql, type SQL } from "drizzle-orm";
 import { getDb } from "../db";
+import { notDuplicateSql } from "../db/duplicate-sql";
 import type { BankImportAccountRow, BankImportWrite } from "../lib/bank-import";
 import { DEFAULT_CATEGORY_COLOR } from "../lib/categories";
 import { addDays } from "../lib/periods";
@@ -76,7 +77,8 @@ export function bankWindowSql(userId: string, from: string, to: string): SQL {
     from transactions t
     join accounts a on a.id = t.account_id and a.user_id = ${userId}::uuid
     left join imports i on i.id = t.import_id and i.user_id = ${userId}::uuid
-    where t.user_id = ${userId}::uuid and t.occurred_at between ${from}::date and ${to}::date`;
+    where t.user_id = ${userId}::uuid and t.occurred_at between ${from}::date and ${to}::date
+      and ${notDuplicateSql("t")}`;
 }
 
 export function mapAccountRow(r: Record<string, unknown>): BankImportAccountRow {
@@ -213,7 +215,7 @@ export function bankImportSql(userId: string, input: BankImportSqlInput): SQL {
       select t.id from transactions t join v on v.transaction_id = t.id
       where t.user_id = ${userId}::uuid and t.account_id = v.account_id and t.type = v.type
         and t.amount_minor = v.amount_minor and t.transfer_group_id is null
-        and t.reversal_group_id is null
+        and t.reversal_group_id is null and ${notDuplicateSql("t")}
         and t.converted_by_import_id is null and t.source like ${BANK_SYNC_LIKE}
         and exists (select 1 from imports i where i.id = t.import_id and i.user_id = ${userId}::uuid
                     and i.file_name like ${BANK_SYNC_LIKE})
@@ -265,7 +267,7 @@ export function bankImportSql(userId: string, input: BankImportSqlInput): SQL {
       from v cross join imp
       where t.id = v.transaction_id and t.user_id = ${userId}::uuid and t.account_id = v.account_id
         and t.type = v.type and t.amount_minor = v.amount_minor and t.transfer_group_id is null
-        and t.reversal_group_id is null
+        and t.reversal_group_id is null and ${notDuplicateSql("t")}
         and t.converted_by_import_id is null and t.source like ${BANK_SYNC_LIKE}
       returning t.id, t.occurred_at, t.note, v.group_id, v.new_direction, v.new_amount_minor, v.external_id),
     ins as (

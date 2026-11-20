@@ -46,7 +46,8 @@ export async function appBalancesAt(
                       when t.type = 'transfer' and t.transfer_direction = 'out' then -t.amount_minor
                       else 0 end)
       from transactions t
-      where t.user_id = ${userId}::uuid and t.account_id = a.id and t.occurred_at <= x.as_of), 0)
+      where t.user_id = ${userId}::uuid and t.account_id = a.id and t.occurred_at <= x.as_of
+        and t.duplicate_of is null), 0)
       + coalesce((select sum(v.amount_minor) from account_valuations v
       where v.user_id = ${userId}::uuid and v.account_id = a.id and v.occurred_at <= x.as_of), 0))::text as app
     from jsonb_to_recordset(${json}::jsonb) as x(account_id uuid, as_of date)

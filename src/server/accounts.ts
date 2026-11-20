@@ -61,7 +61,8 @@ export function listAccountsQuery(userId: string, today: string) {
   const snapT = latestSnapshotSubquery(userId, "snap_t");
   const snap = latestSnapshotSubquery(userId, "snap");
   const v = valuationTotalsSubquery(userId, rentabilityRanges(today), "v");
-  const deltaCase = sql`case when ${transactions.type} = 'income' then ${transactions.amountMinor}
+  const deltaCase = sql`case when ${transactions.duplicateOf} is not null then 0
+                                  when ${transactions.type} = 'income' then ${transactions.amountMinor}
                                   when ${transactions.type} = 'expense' then -${transactions.amountMinor}
                                   when ${transactions.type} = 'transfer' and ${transactions.transferDirection} = 'in' then ${transactions.amountMinor}
                                   when ${transactions.type} = 'transfer' and ${transactions.transferDirection} = 'out' then -${transactions.amountMinor}
@@ -250,7 +251,8 @@ export type AdjustBalanceResult =
   | { ok: false; reason: "not_found" | "unavailable" };
 
 // Efecto de un movimiento en el saldo de su cuenta (alias `t`), igual que listAccountsQuery.
-export const TX_DELTA_SQL = sql`case when t.type = 'income' then t.amount_minor
+export const TX_DELTA_SQL = sql`case when t.duplicate_of is not null then 0
+                              when t.type = 'income' then t.amount_minor
                               when t.type = 'expense' then -t.amount_minor
                               when t.type = 'transfer' and t.transfer_direction = 'in' then t.amount_minor
                               when t.type = 'transfer' and t.transfer_direction = 'out' then -t.amount_minor

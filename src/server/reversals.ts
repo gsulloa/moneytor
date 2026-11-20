@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { sql, type SQL } from "drizzle-orm";
 import { getDb } from "../db";
+import { notDuplicateSql } from "../db/duplicate-sql";
 import { groupRefundedMinorSql } from "../db/reversal-sql";
 import { transactions } from "../db/schema";
 import {
@@ -68,7 +69,7 @@ export function linkRefundsSql(
              coalesce(e.reversal_group_id, ${newGroupId}::uuid) as group_id
       from transactions e
       where e.id = ${expenseId}::uuid and e.user_id = ${userId}::uuid and e.type = 'expense'
-        and e.transfer_group_id is null
+        and e.transfer_group_id is null and ${notDuplicateSql("e")}
       for update of e
     ),
     prev as (
@@ -82,6 +83,7 @@ export function linkRefundsSql(
       from transactions i, x
       where i.user_id = ${userId}::uuid and i.id in ${idList(incomeIds)}
         and i.type = 'income' and i.transfer_group_id is null and i.reversal_group_id is null
+        and ${notDuplicateSql("i")}
         and i.account_id = x.account_id
         and i.occurred_at >= x.occurred_at
         and i.occurred_at <= x.occurred_at + ${REFUND_MAX_DAYS}::int
@@ -222,7 +224,7 @@ export function refundDialogSql(userId: string, expenseId: string): SQL {
       select i.id, i.amount_minor, i.occurred_at, i.note, i.category_id, 'candidate'::text as kind
       from transactions i join x on i.account_id = x.account_id
       where i.user_id = ${userId}::uuid and i.type = 'income' and i.reversal_group_id is null
-        and i.transfer_group_id is null
+        and i.transfer_group_id is null and ${notDuplicateSql("i")}
         and i.occurred_at >= x.occurred_at and i.occurred_at <= x.occurred_at + ${REFUND_MAX_DAYS}::int
         and i.amount_minor <= x.amount_minor - x.refunded
       order by i.occurred_at, i.id
@@ -288,10 +290,12 @@ export function reversalProposalsSql(userId: string): SQL {
     join transactions i on i.user_id = ${userId}::uuid and i.account_id = e.account_id
          and i.type = 'income' and i.amount_minor = e.amount_minor
          and i.reversal_group_id is null and i.transfer_group_id is null
+         and ${notDuplicateSql("i")}
          and i.occurred_at >= e.occurred_at
          and i.occurred_at <= e.occurred_at + ${REVERSAL_PROPOSAL_MAX_DAYS}::int
     join accounts a on a.id = e.account_id and a.user_id = ${userId}::uuid
     where e.user_id = ${userId}::uuid and e.type = 'expense' and e.reversal_group_id is null
+      and ${notDuplicateSql("e")}
       and not exists (select 1 from reversal_dismissals d
                       where d.user_id = ${userId}::uuid and d.expense_id = e.id and d.income_id = i.id)
     order by e.occurred_at desc, e.id, i.id

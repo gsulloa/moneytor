@@ -98,7 +98,7 @@ export function listTransactionsQuery(
   cursor: TransactionCursor | null,
   limit = TRANSACTIONS_PAGE_SIZE + 1,
 ) {
-  const conds: SQL[] = [eq(transactions.userId, userId)];
+  const conds: SQL[] = [eq(transactions.userId, userId), isNull(transactions.duplicateOf)];
   if (filters.accountId) conds.push(eq(transactions.accountId, filters.accountId));
   if (filters.categoryId) conds.push(eq(transactions.categoryId, filters.categoryId));
   if (filters.uncategorized) conds.push(uncategorizedSql(userId));
@@ -295,6 +295,7 @@ export async function listTransactionsForExport(
     .where(
       and(
         eq(transactions.userId, userId),
+        isNull(transactions.duplicateOf),
         gte(transactions.occurredAt, range.start),
         lte(transactions.occurredAt, range.end),
       ),
