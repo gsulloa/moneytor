@@ -125,6 +125,7 @@ export async function commitReceipts(
               sql`exists (select 1 from transactions t
                           join accounts a on a.id = t.account_id and a.user_id = ${userId}
                           where t.id = ${l.transactionId} and t.user_id = ${userId}
+                            and t.duplicate_of is null
                             and t.type = 'expense' and a.type in ('bank', 'credit_card')
                             and ${amountCond})`,
             ),

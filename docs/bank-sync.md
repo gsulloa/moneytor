@@ -674,6 +674,15 @@ si sigue igual, termina con `provider` (20). Nunca se reintenta el login.
 El banco no entrega ids: se usa un hash estable. Cuenta: fecha y hora, monto, glosa y saldo. CMR:
 fecha, glosa, monto total, número de cuotas, persona e índice entre iguales del día.
 
+Las tablas o páginas **idénticas** (mismos encabezados y filas, en orden) dentro de una misma lectura se
+descartan (`mergeCmrPages`, #118) y se avisa en el log: releer una página daría índices de repetición nuevos y,
+con ellos, `external_id` nuevos (duplicados). Nunca se descartan filas sueltas: dos compras iguales el mismo día
+son reales. La paginación de 20 filas de los estados de cuenta aún no se recorre (pendiente de inspección con
+`--connect`); `mergeCmrPages` ya sirve para unir esas páginas.
+
+Las filas que la app marcó como duplicado (`duplicate_of`, #118) cuentan como «ya existe» por `external_id` y no
+son candidatas para enlazar ni convertir.
+
 ### Privacidad
 
 La glosa, el RUT, el número de cuenta y los nombres se muestran completos en logs, tabla y capturas

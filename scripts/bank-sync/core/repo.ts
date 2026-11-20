@@ -167,7 +167,10 @@ export async function listCategoryHistory(db: ScriptDb, userId: string): Promise
 
 const ID_BATCH = 1000;
 
-/** Q6. Claves `${accountId}|${externalId}` que ya existen. */
+/**
+ * Q6. Claves `${accountId}|${externalId}` que ya existen. Incluye a propósito las filas marcadas como
+ * duplicado (#118): así no se recrean.
+ */
 export async function findExistingExternalKeys(
   db: ScriptDb,
   userId: string,
@@ -225,6 +228,7 @@ export async function listWindowTransactions(
     .where(
       and(
         eq(transactions.userId, userId),
+        isNull(transactions.duplicateOf),
         gte(transactions.occurredAt, from),
         lte(transactions.occurredAt, to),
       ),

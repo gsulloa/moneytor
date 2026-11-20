@@ -102,6 +102,7 @@ export type LedgerRow = {
   occurredAt: string;
   categoryId: string | null;
   reversalGroupId: string | null;
+  duplicateOf?: string | null;
 };
 
 /** Σ devoluciones (income) por grupo, sin filtrar por fecha. */
@@ -117,14 +118,16 @@ export function refundedByGroup(rows: LedgerRow[]): Map<string, bigint> {
 
 /** Espejo de countedMinorSql: sin grupo → amount; income con grupo → 0; expense con grupo → amount − Σ; transfer → 0. */
 export function countedMinor(row: LedgerRow, refunded: Map<string, bigint>): bigint {
+  if (row.duplicateOf) return BigInt(0);
   if (row.type === "transfer") return BigInt(0);
   if (row.reversalGroupId === null) return BigInt(row.amountMinor);
   if (row.type === "income") return BigInt(0);
   return BigInt(row.amountMinor) - (refunded.get(row.reversalGroupId) ?? BigInt(0));
 }
 
-/** Delta de saldo (espejo del CASE de listAccountsQuery). Ignora reversal_group_id a propósito. */
+/** Delta de saldo (espejo del CASE de listAccountsQuery). Ignora reversal_group_id a propósito; excluye duplicados (#118). */
 export function balanceDelta(row: LedgerRow): bigint {
+  if (row.duplicateOf) return BigInt(0);
   const a = BigInt(row.amountMinor);
   if (row.type === "income") return a;
   if (row.type === "expense") return -a;

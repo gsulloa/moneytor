@@ -12,6 +12,7 @@ import type {
 } from "../../core/provider.ts";
 import {
   classifyCmrTables,
+  mergeCmrPages,
   detectCmrGap,
   dedupeMovements,
   filterRange,
@@ -167,7 +168,18 @@ export function createFalabellaProvider(deps: FalabellaProviderDeps = {}): BankP
       }
 
       if (account.kind === "credit_card") {
-        const ultimos = classifyCmrTables(await s.openCmr(account.ref));
+        const merge = (tables: CmrTableRaw[], label: string): CmrTableRaw[] => {
+          const m = mergeCmrPages(tables);
+          if (m.repeated > 0) {
+            ctx.log.warn(
+              `${account.name}: se descartaron ${m.repeated} página(s) repetida(s) de la CMR (${label}).`,
+            );
+          }
+          return m.tables;
+        };
+        const ultimos = classifyCmrTables(
+          merge(await s.openCmr(account.ref), "últimos movimientos"),
+        );
         if (ultimos.posted.length === 0 && ultimos.pending.length === 0) {
           const msg = `${account.name}: el banco no mostró movimientos recientes de la tarjeta (sin compras en el periodo o estado de cuenta aún no publicado). La corrida sigue con los estados de cuenta facturados.`;
           ctx.log.warn(msg);
@@ -176,7 +188,7 @@ export function createFalabellaProvider(deps: FalabellaProviderDeps = {}): BankP
         const billings = pickBillingDates(await s.cmrBillingOptions(), range);
         const facturados: { billing: string; tables: CmrTableRaw[]; rows: CmrRow[] }[] = [];
         for (const b of billings) {
-          const tables = await s.cmrBillingTables(b);
+          const tables = merge(await s.cmrBillingTables(b), `facturación ${b}`);
           facturados.push({ billing: b, tables, rows: classifyCmrTables(tables).posted });
         }
         const latest = facturados[facturados.length - 1];

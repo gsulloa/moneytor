@@ -1,6 +1,7 @@
 import "server-only";
 import { sql, type SQL } from "drizzle-orm";
 import { getDb } from "../db";
+import { notDuplicateSql } from "../db/duplicate-sql";
 import { receiptPaymentMethod } from "../db/schema";
 import {
   RECEIPT_PAYMENT_METHODS,
@@ -129,6 +130,7 @@ export function receiptDetailSql(userId: string, id: string): SQL {
                join accounts ca on ca.id = ct.account_id and ca.user_id = ${userId}::uuid
                where r.transaction_id is null and r.payment_method <> 'cash'
                  and ct.user_id = ${userId}::uuid
+                 and ${notDuplicateSql("ct")}
                  and ct.type = 'expense'
                  and ca.type in ('bank', 'credit_card')
                  and ct.occurred_at between r.purchased_on - ${RECEIPT_MATCH_WINDOW_DAYS}::int
@@ -269,7 +271,7 @@ export async function linkReceiptToTransaction(
     `),
     db.execute(sql`
       select t.id, t.occurred_at::text as occurred_at, t.amount_minor::text as amount_minor, t.note,
-             t.type::text as type, a.id as account_id, a.name as account_name,
+             t.type::text as type, (t.duplicate_of is not null) as is_duplicate, a.id as account_id, a.name as account_name,
              a.type::text as account_type, a.currency::text as currency,
              exists (select 1 from receipts r2
                      where r2.user_id = ${userId}::uuid and r2.transaction_id = t.id) as linked
@@ -282,6 +284,7 @@ export async function linkReceiptToTransaction(
   if (!rr) return linkFail("receipt_not_found");
   const tr = rowsOf(txRes)[0];
   if (!tr) return linkFail("transaction_not_found");
+  if (tr.is_duplicate === true || tr.is_duplicate === "t") return linkFail("duplicate");
   if (rr.transaction_id != null) return linkFail("already_linked");
   const format = receiptFormatOf(String(rr.merchant));
   if (!format) return linkFail("not_candidate");
@@ -336,6 +339,7 @@ export async function linkReceiptToTransaction(
         and exists (select 1 from transactions t
                     join accounts a on a.id = t.account_id and a.user_id = ${userId}::uuid
                     where t.id = ${transactionId}::uuid and t.user_id = ${userId}::uuid
+                      and ${notDuplicateSql("t")}
                       and t.type = 'expense' and a.type in ('bank', 'credit_card')
                       and ${amountCond})
       returning r.id

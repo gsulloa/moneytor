@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { sql, type SQL } from "drizzle-orm";
 import { getDb } from "../db";
+import { notDuplicateSql } from "../db/duplicate-sql";
 import { accounts, transactions } from "../db/schema";
 import { UNCATEGORIZED_CATEGORY_NAME } from "../lib/sync-engine/categorize";
 import { decodeCursor, encodeCursor, type EntryType } from "../lib/transactions";
@@ -67,7 +68,7 @@ export async function listConversionCandidates(
       from transactions s
       join accounts sa on sa.id = s.account_id and sa.user_id = ${userId}::uuid
       where s.id = ${sourceId}::uuid and s.user_id = ${userId}::uuid and s.type in ('income', 'expense')
-        and s.transfer_group_id is null and s.reversal_group_id is null
+        and s.transfer_group_id is null and s.reversal_group_id is null and ${notDuplicateSql("s")}
     )
     select c.id::text as id, c.type::text as type, c.amount_minor::text as amount_minor,
            c.occurred_at::text as occurred_at, c.note, c.account_id::text as account_id,
@@ -76,7 +77,7 @@ export async function listConversionCandidates(
            src.amount_minor::text as src_amount, src.currency as src_currency, src.occurred_at::text as src_date
     from src
     join transactions c on c.user_id = ${userId}::uuid and c.type in ('income', 'expense') and c.type <> src.type
-      and c.transfer_group_id is null and c.reversal_group_id is null and c.account_id <> src.account_id
+      and c.transfer_group_id is null and c.reversal_group_id is null and c.account_id <> src.account_id and ${notDuplicateSql("c")}
     join accounts ca on ca.id = c.account_id and ca.user_id = ${userId}::uuid
     left join categories cat on cat.id = c.category_id and cat.user_id = ${userId}::uuid
     where (ca.currency <> src.currency or c.amount_minor = src.amount_minor)
@@ -157,9 +158,9 @@ export function convertPairSql(
       select s.id as s_id, c.id as c_id
       from transactions s, transactions c, accounts sa, accounts ca
       where s.id = ${sourceId}::uuid and s.user_id = ${userId}::uuid and s.type in ('income', 'expense')
-        and s.transfer_group_id is null and s.reversal_group_id is null
+        and s.transfer_group_id is null and s.reversal_group_id is null and ${notDuplicateSql("s")}
         and c.id = ${counterpartId}::uuid and c.user_id = ${userId}::uuid and c.type in ('income', 'expense')
-        and c.transfer_group_id is null and c.reversal_group_id is null
+        and c.transfer_group_id is null and c.reversal_group_id is null and ${notDuplicateSql("c")}
         and c.id <> s.id and c.type <> s.type
         and sa.id = s.account_id and sa.user_id = ${userId}::uuid
         and ca.id = c.account_id and ca.user_id = ${userId}::uuid
@@ -222,7 +223,7 @@ export function convertCreateSql(
       select s.id as s_id, s.type as s_type, s.note as s_note, dst.id as dst_id${rvSelect}
       from transactions s, accounts sa, accounts dst${rvFrom}
       where s.id = ${input.sourceId}::uuid and s.user_id = ${userId}::uuid and s.type in ('income', 'expense')
-        and s.transfer_group_id is null and s.reversal_group_id is null
+        and s.transfer_group_id is null and s.reversal_group_id is null and ${notDuplicateSql("s")}
         and sa.id = s.account_id and sa.user_id = ${userId}::uuid
         and dst.id = ${input.accountId}::uuid and dst.user_id = ${userId}::uuid and dst.archived_at is null
         and dst.currency = ${input.currency} and dst.id <> sa.id

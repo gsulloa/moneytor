@@ -1,6 +1,7 @@
 import { FileUp, Inbox, ListChecks, ReceiptText } from "lucide-react";
 import Link from "next/link";
 import { Suspense } from "react";
+import { DuplicatesLink, DuplicatesLinkBase } from "@/components/duplicates/duplicates-link";
 import { buttonVariants } from "@/components/ui/button";
 import { TransactionsSection } from "@/components/transactions/transactions-section";
 import { TransactionsSkeleton } from "@/components/transactions/transactions-skeleton";
@@ -28,6 +29,9 @@ export default function MovimientosPage({ searchParams }: PageProps<"/movimiento
           >
             <Inbox aria-hidden="true" /> Por categorizar
           </Link>
+          <Suspense fallback={<DuplicatesLinkBase count={null} />}>
+            <DuplicatesLink searchParams={searchParams} />
+          </Suspense>
           <Link
             href="/movimientos/importar"
             className={buttonVariants({ variant: "outline", size: "sm" })}

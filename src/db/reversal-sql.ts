@@ -15,13 +15,14 @@ export function groupRefundedMinorSql(userId: string, alias: string): SQL {
 }
 
 /**
- * Monto que cuenta en ingresos/gastos: sin grupo → amount; devolución (income con grupo) → 0;
+ * Monto que cuenta en ingresos/gastos: marcada como duplicado (#118) → 0; sin grupo → amount; devolución (income con grupo) → 0;
  * gasto con grupo → amount − Σ devoluciones (neto). Los totales filtran `> 0` (reverso total fuera).
  * Espejo puro: `countedMinor` en src/lib/reversals.ts.
  */
 export function countedMinorSql(userId: string, alias: string): SQL {
   const a = sql.identifier(alias);
-  return sql`(case when ${a}.reversal_group_id is null then ${a}.amount_minor
+  return sql`(case when ${a}.duplicate_of is not null then 0::bigint
+    when ${a}.reversal_group_id is null then ${a}.amount_minor
     when ${a}.type = 'income' then 0::bigint
     else ${a}.amount_minor - ${groupRefundedMinorSql(userId, alias)} end)`;
 }

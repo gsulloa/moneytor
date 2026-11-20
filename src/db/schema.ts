@@ -131,6 +131,9 @@ export const transactions = pgTable(
     transferDirection: transferDirection("transfer_direction"),
     // #110: grupo de reverso = 1 gasto + 1..N devoluciones (ingresos) de la misma cuenta. Ver docs/architecture.md#reversos-y-devoluciones.
     reversalGroupId: uuid("reversal_group_id"),
+    // #118: fila de banco (con external_id) confirmada como duplicado de otra. Fuera de totales, saldos y listados;
+    // bank-sync la sigue viendo por external_id para no recrearla. Sin FK a propósito (ver docs/architecture.md#duplicados-118).
+    duplicateOf: uuid("duplicate_of"),
     importId: uuid("import_id").references(() => imports.id, { onDelete: "cascade" }),
     // bank-sync (scripts locales): id del banco y origen (`bank-sync:<proveedor>`; null = manual).
     externalId: text("external_id"),
@@ -194,6 +197,10 @@ export const transactions = pgTable(
       sql`${t.appConvertedAt} is null or ${t.type} = 'transfer'`,
     ),
     check(
+      "transactions_duplicate_check",
+      sql`${t.duplicateOf} is null or (${t.type} in ('income', 'expense') and ${t.reversalGroupId} is null and ${t.duplicateOf} <> ${t.id})`,
+    ),
+    check(
       "transactions_reversal_type_check",
       sql`${t.reversalGroupId} is null or ${t.type} in ('income', 'expense')`,
     ),
@@ -223,6 +230,21 @@ export const reversalDismissals = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex("reversal_dismissals_user_pair_uq").on(t.userId, t.expenseId, t.incomeId)],
+);
+
+// #118: grupo de posibles duplicados descartado («No es duplicado»). Clave = sha1 de los ids ordenados.
+export const duplicateDismissals = pgTable(
+  "duplicate_dismissals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: userId(),
+    groupKey: text("group_key").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("duplicate_dismissals_user_key_uq").on(t.userId, t.groupKey),
+    check("duplicate_dismissals_key_format", sql`${t.groupKey} ~ '^[0-9a-f]{40}$'`),
+  ],
 );
 
 // Enlace entre una cuenta externa de un proveedor de bank-sync y una cuenta de moneytor.
@@ -466,6 +488,7 @@ export type NewCategory = typeof categories.$inferInsert;
 export type Transaction = typeof transactions.$inferSelect;
 export type NewTransaction = typeof transactions.$inferInsert;
 export type ReversalDismissal = typeof reversalDismissals.$inferSelect;
+export type DuplicateDismissal = typeof duplicateDismissals.$inferSelect;
 export type AccountLink = typeof accountLinks.$inferSelect;
 export type SyncReview = typeof syncReviews.$inferSelect;
 export type AccountBalanceSnapshot = typeof accountBalanceSnapshots.$inferSelect;

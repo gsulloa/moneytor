@@ -228,6 +228,7 @@ export async function commitPlan(
               eq(transactions.amountMinor, c.existing.amountMinor),
               isNull(transactions.transferGroupId),
               isNull(transactions.reversalGroupId),
+              isNull(transactions.duplicateOf),
               isNull(transactions.convertedByImportId),
               like(transactions.source, bankSyncLike),
               sql`exists (select 1 from ${imports} where ${imports.id} = ${transactions.importId} and ${imports.userId} = ${userId} and ${imports.fileName} like ${bankSyncLike})`,

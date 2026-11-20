@@ -427,6 +427,30 @@ export function classifyCmrTables(tables: CmrTableRaw[]): { pending: CmrRow[]; p
   return { pending, posted };
 }
 
+/**
+ * #118: une las tablas o páginas de UNA lectura de la CMR descartando las idénticas (mismos encabezados y filas, en
+ * orden) a una ya aceptada: una página releída daría índices de repetición nuevos y, con ellos, external_id nuevos.
+ * Nunca descarta filas sueltas (dos compras iguales el mismo día son reales).
+ */
+export function mergeCmrPages(pages: readonly CmrTableRaw[]): {
+  tables: CmrTableRaw[];
+  repeated: number;
+} {
+  const seen = new Set<string>();
+  const tables: CmrTableRaw[] = [];
+  let repeated = 0;
+  for (const p of pages) {
+    const fp = JSON.stringify([p.headers.map(cellText), p.rows.map((r) => r.map(cellText))]);
+    if (seen.has(fp)) {
+      repeated++;
+      continue;
+    }
+    seen.add(fp);
+    tables.push(p);
+  }
+  return { tables, repeated };
+}
+
 export function normalizeCmrRows(
   rows: CmrRow[],
   opts: { status: "posted" | "pending"; todayCl: string },
