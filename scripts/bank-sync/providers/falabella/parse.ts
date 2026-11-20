@@ -101,6 +101,37 @@ export function assertSafeToClick(text: string): void {
   }
 }
 
+export type CmrLoadState = {
+  host: boolean;
+  shadow: boolean;
+  lastLabel: boolean;
+  invoicedLabel: boolean;
+  tables: number;
+  text: string;
+};
+export type CmrLoadVerdict = "tables" | "empty" | "load_failed";
+export type CmrLoadStep = "use_tables" | "empty" | "retry_navigation" | "fail";
+
+/** `empty` solo si el componente cargó completo y sin error; ante cualquier duda, `load_failed`. */
+export function classifyCmrLoad(s: CmrLoadState | null): CmrLoadVerdict {
+  if (s === null) return "load_failed";
+  if (s.tables > 0) return "tables";
+  if (!s.host || !s.shadow || !s.lastLabel || !s.invoicedLabel) return "load_failed";
+  if (FALABELLA.cmr.loadErrorText.test(normalizeDescription(s.text))) return "load_failed";
+  return "empty";
+}
+
+/** Solo informativo (meta del diagnóstico). */
+export function cmrEmptyMessageSeen(text: string): boolean {
+  return FALABELLA.cmr.emptyText.test(normalizeDescription(text));
+}
+
+export function cmrLoadStep(verdict: CmrLoadVerdict, attempt: number): CmrLoadStep {
+  if (verdict === "tables") return "use_tables";
+  if (verdict === "empty") return "empty";
+  return attempt < 1 ? "retry_navigation" : "fail";
+}
+
 export function productFromText(text: string): ProductLink | null {
   const t = cellText(text.replace(/[•·*]/g, " "));
   const cc = FALABELLA.products.cc.exec(t);

@@ -295,3 +295,17 @@ test("CMR sin hueco: no hay avisos", async () => {
   assert.deepEqual(p.warnings?.() ?? [], []);
   assert.ok(f.accounts.length > 0);
 });
+
+test("CMR sin movimientos recientes avisa sin fallar", async () => {
+  const { site } = fakeSite();
+  site.openCmr = async () => [];
+  const p = provider(site);
+  const c = makeCtx();
+  await p.login(c.ctx, { rut: "12.345.678-5", password: "x" });
+  const accounts = await p.listAccounts(c.ctx);
+  const cmr = accounts.find((a) => a.kind === "credit_card");
+  assert.ok(cmr);
+  const moves = await p.fetchMovements(c.ctx, cmr, RANGE);
+  assert.ok(Array.isArray(moves));
+  assert.ok((p.warnings?.() ?? []).some((w) => /no mostró movimientos recientes/.test(w)));
+});

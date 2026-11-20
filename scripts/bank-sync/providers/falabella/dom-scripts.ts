@@ -78,10 +78,47 @@ export const PAGE_SUMMARY = `(() => ({
   text: document.body ? document.body.innerText : "",
 }))()`;
 
+// Calcula, para un elemento, si él o un descendiente (DOM o shadow root) es `position:fixed` y cubre
+// una fracción grande del viewport, o marca aria-modal. Se repite inline en cada script (sin funciones).
+export const OVERLAY_PROBE = `(() => {
+  const min = ${j(FALABELLA.overlay.minCoverRatio)};
+  const backdrop = ${j(FALABELLA.overlay.backdropCss)};
+  const out = [];
+  for (const css of ${j([FALABELLA.overlay.backdropCss, ...FALABELLA.overlay.hostCss])}) {
+    const els = Array.from(document.querySelectorAll(css)).filter((e) => e.getClientRects().length > 0).slice(0, 3);
+    for (const el of els) {
+      const nodes = [el, ...Array.from(el.querySelectorAll("*")), ...(el.shadowRoot ? Array.from(el.shadowRoot.querySelectorAll("*")) : [])].slice(0, 300);
+      const fixedCover = nodes.some((n) => {
+        const cs = getComputedStyle(n);
+        if (cs.position !== "fixed" || cs.visibility === "hidden" || cs.pointerEvents === "none") return false;
+        const r = n.getBoundingClientRect();
+        return r.width * r.height >= min * innerWidth * innerHeight;
+      });
+      const ariaModal = el.getAttribute("aria-modal") === "true" ||
+        !!el.querySelector('[aria-modal="true"]') ||
+        !!(el.shadowRoot && el.shadowRoot.querySelector('[aria-modal="true"]'));
+      out.push({ selector: css, isBackdrop: css === backdrop, fixedCover, ariaModal });
+    }
+  }
+  return out;
+})()`;
+
 export const OVERLAY_SUMMARY = `(() => {
+  const min = ${j(FALABELLA.overlay.minCoverRatio)};
   for (const css of ${j([FALABELLA.overlay.backdropCss, ...FALABELLA.overlay.hostCss])}) {
     const el = Array.from(document.querySelectorAll(css)).find((e) => e.getClientRects().length > 0);
     if (!el) continue;
+    const nodes = [el, ...Array.from(el.querySelectorAll("*")), ...(el.shadowRoot ? Array.from(el.shadowRoot.querySelectorAll("*")) : [])].slice(0, 300);
+    const fixedCover = nodes.some((n) => {
+      const cs = getComputedStyle(n);
+      if (cs.position !== "fixed" || cs.visibility === "hidden" || cs.pointerEvents === "none") return false;
+      const r = n.getBoundingClientRect();
+      return r.width * r.height >= min * innerWidth * innerHeight;
+    });
+    const ariaModal = el.getAttribute("aria-modal") === "true" ||
+      !!el.querySelector('[aria-modal="true"]') ||
+      !!(el.shadowRoot && el.shadowRoot.querySelector('[aria-modal="true"]'));
+    const closeSel = '[class*="close" i], [class*="cerrar" i], [aria-label*="cerrar" i], [aria-label*="close" i]';
     return {
       selector: css,
       tag: el.tagName.toLowerCase(),
@@ -92,7 +129,24 @@ export const OVERLAY_SUMMARY = `(() => {
       text: (el.innerText || "").slice(0, 4000),
       buttons: Array.from(el.querySelectorAll("button, [role=button], a")).slice(0, 10)
         .map((b) => (b.getAttribute("aria-label") || b.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 80)),
+      fixedCover,
+      ariaModal,
+      closeCandidates: Array.from(el.querySelectorAll(closeSel)).slice(0, 10)
+        .map((c) => c.tagName.toLowerCase() + "." + String(c.className).slice(0, 60)),
     };
   }
   return null;
+})()`;
+
+export const CMR_STATE = `(() => {
+  const host = document.querySelector(${j(FALABELLA.cmr.hostTag)});
+  const root = host ? host.shadowRoot : null;
+  return {
+    host: !!host,
+    shadow: !!root,
+    lastLabel: !!(root && root.querySelector(${j(FALABELLA.cmr.lastMovementsInnerCss)})),
+    invoicedLabel: !!(root && root.querySelector(${j(FALABELLA.cmr.invoicedInnerCss)})),
+    tables: root ? Array.from(root.querySelectorAll("table")).filter((t) => t.offsetParent !== null).length : 0,
+    text: root ? Array.from(root.children).map((c) => c.innerText || c.textContent || "").join("\\n").slice(0, 4000) : "",
+  };
 })()`;

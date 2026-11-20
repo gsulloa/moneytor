@@ -3,6 +3,9 @@ import { test } from "node:test";
 import { BankSyncError } from "../../core/errors.ts";
 import {
   assertSafeToClick,
+  classifyCmrLoad,
+  cmrEmptyMessageSeen,
+  cmrLoadStep,
   classifyCmrTables,
   classifyLoginText,
   dedupeMovements,
@@ -500,4 +503,45 @@ test("parseHomeBalances: dos valores distintos se descartan con un aviso; el mis
 
 test("parseHomeBalances: texto sin etiquetas no da saldos", () => {
   assert.deepEqual(homeSummary([HOME_CC, HOME_CMR, "Hola"].join("\n")).balances, []);
+});
+
+const CMR_OK = {
+  host: true,
+  shadow: true,
+  lastLabel: true,
+  invoicedLabel: true,
+  tables: 0,
+  text: "Últimos movimientos Facturados",
+};
+
+test("classifyCmrLoad: tablas, vacía y fallos de carga", () => {
+  assert.equal(classifyCmrLoad({ ...CMR_OK, tables: 2 }), "tables");
+  assert.equal(classifyCmrLoad(CMR_OK), "empty");
+  const msg = { ...CMR_OK, text: "No tienes movimientos en este periodo" };
+  assert.equal(classifyCmrLoad(msg), "empty");
+  assert.equal(cmrEmptyMessageSeen(msg.text), true);
+  assert.equal(cmrEmptyMessageSeen(CMR_OK.text), false);
+  assert.equal(classifyCmrLoad({ ...CMR_OK, host: false }), "load_failed");
+  assert.equal(classifyCmrLoad({ ...CMR_OK, shadow: false }), "load_failed");
+  assert.equal(classifyCmrLoad({ ...CMR_OK, invoicedLabel: false }), "load_failed");
+  assert.equal(
+    classifyCmrLoad({ ...CMR_OK, text: "¡Oops! Tuvimos un problema, inténtalo más tarde" }),
+    "load_failed",
+  );
+  assert.equal(classifyCmrLoad({ ...CMR_OK, text: "Cargando…" }), "load_failed");
+  assert.equal(classifyCmrLoad(null), "load_failed");
+});
+
+test("cmrLoadStep: mapea veredicto e intento", () => {
+  assert.equal(cmrLoadStep("tables", 0), "use_tables");
+  assert.equal(cmrLoadStep("tables", 1), "use_tables");
+  assert.equal(cmrLoadStep("empty", 0), "empty");
+  assert.equal(cmrLoadStep("empty", 1), "empty");
+  assert.equal(cmrLoadStep("load_failed", 0), "retry_navigation");
+  assert.equal(cmrLoadStep("load_failed", 1), "fail");
+});
+
+test("assertSafeToClick: bloquea tarjetas de ofertas de crédito pre aprobado", () => {
+  assert.throws(() => assertSafeToClick("Ana, tienes un crédito pre aprobado de $1.000.000"));
+  assert.doesNotThrow(() => assertSafeToClick("Cerrar"));
 });

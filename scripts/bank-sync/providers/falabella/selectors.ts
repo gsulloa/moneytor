@@ -5,8 +5,8 @@ export const FALABELLA = {
   urls: {
     home: "https://www.bancofalabella.cl/",
     loggedInPath: "/web-clientes/techbank-client",
-    // Solo con --connect, para reutilizar una sesión abierta. URL no verificada aún con el sitio real.
-    loggedInUrl: "https://www.bancofalabella.cl/web-clientes/techbank-client",
+    // Host observado tras el login; www. no redirige al área de clientes (#117).
+    loggedInUrl: "https://web2.bancofalabella.cl/web-clientes/techbank-client",
     // dominio propio: una URL fuera de él tras un error de red no es "sesión vencida"
     bankDomain: "bancofalabella.cl",
   },
@@ -43,6 +43,8 @@ export const FALABELLA = {
     timeoutMs: 5_000, // espera máxima tras Escape
     pollMs: 250,
     clickTimeoutMs: 2_000,
+    /** Fracción del viewport que debe cubrir un elemento `position:fixed` para considerarlo bloqueante. */
+    minCoverRatio: 0.25,
   },
   cc: {
     periodSelectCss: "select#selectField_movimientos",
@@ -53,6 +55,14 @@ export const FALABELLA = {
     hostTag: "credit-card-movements",
     lastMovementsLabelCss: 'credit-card-movements label[for="last-movements"]',
     invoicedLabelCss: 'credit-card-movements label[for="invoicedMovements"]',
+    // Dentro del shadow root (document.querySelector no lo atraviesa).
+    lastMovementsInnerCss: 'label[for="last-movements"]',
+    invoicedInnerCss: 'label[for="invoicedMovements"]',
+    loadErrorText:
+      /(OOPS|TUVIMOS UN PROBLEMA|NO PUDIMOS|INTENTA(LO)? (DE NUEVO|NUEVAMENTE|MAS TARDE)|NO DISPONIBLE|CARGANDO|\bERROR\b)/,
+    // Solo informativo (meta del diagnóstico): el texto real del estado vacío no se conoce.
+    emptyText:
+      /(NO (TIENES|HAY|REGISTRAS?|EXISTEN|SE ENCONTRARON) (MOVIMIENTOS|COMPRAS|TRANSACCIONES)|SIN MOVIMIENTOS)/,
     selectCss: "select.select-movements",
     pendingHeaderPrefix: "PENDIENTES",
     postedHeaderPrefix: "FECHA DE COMPRA",
@@ -73,6 +83,7 @@ export const FALABELLA = {
     /^pagar$/i,
     /pagar\s+o\s+recargar/i,
     /avances\s+y\s+cr[eé]ditos/i,
+    /pre[\s-]?aprobad/i, // tarjetas de ofertas de crédito en app-marketing (#117)
   ],
   loginErrors: {
     blocked: /bloquead/i,
@@ -96,7 +107,7 @@ export const FALABELLA = {
     cmrTables: 30_000,
     afterResponse: 1_500,
     optionalClick: 5_000,
-    existingSession: 10_000,
+    existingSession: 20_000, // la SPA de clientes carga por partes (#117)
     sessionCheckNavigation: 15_000,
     networkIdle: 8_000,
     productsSettle: 15_000,
