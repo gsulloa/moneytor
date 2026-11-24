@@ -1,5 +1,6 @@
 // Diagnóstico de fallos previos al login (siempre activo). El texto visible se guarda tal cual
-// (herramienta personal); nunca HTML, URL con query, cookies, storage, headers ni tokens, y los
+// (herramienta personal); HTML solo acotado y saneado de secciones sin formularios (opt-in por
+// diagnóstico, #141); nunca URL con query, cookies, storage, headers ni tokens, y los
 // secretos registrados se ocultan. Carpeta 0700 y archivos 0600 en `.bank-sync/diagnostics/`.
 import { existsSync, lstatSync, readdirSync, rmSync } from "node:fs";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
@@ -11,6 +12,7 @@ import type { Logger, ProviderId } from "./provider.ts";
 import type { SecretScrubber } from "./secrets.ts";
 
 export const MAX_DIAG_TEXT = 20_000;
+export const MAX_DIAG_HTML = 50_000;
 
 export type DiagnosticMeta = Record<string, string | number | boolean | null | readonly string[]>;
 export type DiagnosticInput = {
@@ -18,6 +20,9 @@ export type DiagnosticInput = {
   meta: DiagnosticMeta;
   /** innerText visible; se trunca. */
   text: string;
+  /** HTML acotado de una sección SIN formularios de login (p. ej. la tabla de la CMR, #141); se sanea con
+   *  `sanitizeDiagHtml` y pasa por el scrubber. */
+  html?: string;
   /** PNG; solo si el llamador garantiza que no hay datos tipeados. */
   screenshot?: Uint8Array | null;
 };
@@ -51,6 +56,12 @@ export function createDiagnostics(opts: {
           await chmod(path, 0o600);
         };
         const truncated = input.text.length > MAX_DIAG_TEXT;
+        const html =
+          typeof input.html === "string" && input.html !== ""
+            ? sanitizeDiagHtml(input.html, MAX_DIAG_HTML)
+            : null;
+        const htmlMeta =
+          html !== null ? { htmlTruncated: html.length > MAX_DIAG_HTML } : {};
         await write(
           "meta.json",
           JSON.stringify(
@@ -58,6 +69,7 @@ export function createDiagnostics(opts: {
               ...input.meta,
               savedAt: when.toISOString(),
               textTruncated: truncated,
+              ...htmlMeta,
             }),
             null,
             2,
@@ -68,6 +80,7 @@ export function createDiagnostics(opts: {
           opts.scrubber.text(input.text.slice(0, MAX_DIAG_TEXT)) +
             (truncated ? `\n[… texto truncado a ${MAX_DIAG_TEXT} caracteres]` : ""),
         );
+        if (html !== null) await write("section.html", opts.scrubber.text(html));
         if (input.screenshot && input.screenshot.length > 0) {
           await write("screenshot.png", input.screenshot);
         }
@@ -81,6 +94,19 @@ export function createDiagnostics(opts: {
       }
     },
   };
+}
+
+/** Saneo del HTML de un diagnóstico: sin estilos, scripts, comentarios, atributos de Angular ni valores de inputs. */
+export function sanitizeDiagHtml(html: string, max: number): string {
+  const clean = html
+    .replace(/<style\b[\s\S]*?<\/style>/gi, "")
+    .replace(/<script\b[\s\S]*?<\/script>/gi, "")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/\s_ng(content|host)-[\w-]+=""/g, "")
+    .replace(/\svalue="[^"]*"/g, ' value="…"')
+    .replace(/>\s+</g, "><");
+  if (clean.length <= max) return clean;
+  return clean.slice(0, max) + `\n<!-- … HTML truncado a ${max} caracteres -->`;
 }
 
 /** host + pathname sin query, hash ni ids de sesión. */
