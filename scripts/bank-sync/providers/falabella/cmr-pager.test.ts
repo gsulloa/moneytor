@@ -286,6 +286,10 @@ test("cmrStatementReady", () => {
   assert.equal(cmrStatementReady(mk("1", 3), B, cmrPageFingerprint(posted(3))), false);
   assert.equal(cmrStatementReady(mk("1", 3), B, cmrPageFingerprint(posted(2))), true);
   assert.equal(cmrStatementReady({ state: noPager, tables: posted(3) }, B, null), true);
+  assert.equal(cmrStatementReady({ state: noPager, tables: posted(19) }, B, null), true);
+  assert.equal(cmrStatementReady({ state: noPager, tables: posted(20) }, B, null), false);
+  assert.equal(cmrStatementReady({ state: noPager, tables: posted(25) }, B, null), false);
+  assert.equal(cmrStatementReady({ ...mk("1", 25), state: state("1") }, B, null), true);
   assert.equal(cmrStatementReady(mk("1", 0, sum(B, 0)), B, null), true);
   assert.equal(cmrStatementReady(mk("1", 0, sum(B, 5000)), B, null), false);
   assert.equal(cmrStatementReady(mk("1", 0, sum("19/09/2026", 0)), B, null), false);

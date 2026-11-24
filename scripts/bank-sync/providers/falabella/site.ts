@@ -48,6 +48,7 @@ import {
   cmrEmptyStatementVerdict,
   cmrPagerReasonText,
   cmrPostedRowCount,
+  cmrPagerMissingForFullPage,
   cmrStatementReady,
   cmrStatementTimeoutAccept,
   isOnFirstCmrPage,
@@ -575,6 +576,8 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
     let detalle = "";
     if (f.reason === "statement_not_loaded" && obs && isOnFirstCmrPage(obs) && cmrPostedRowCount(obs.tables) === 0) {
       detalle = `; 0 filas y ${cmrEmptyStatementVerdict({ postedRows: 0, billing, summary: obs.summary }).why}`;
+    } else if (f.reason === "statement_not_loaded" && obs && cmrPagerMissingForFullPage(obs)) {
+      detalle = `; ${cmrPostedRowCount(obs.tables)} filas pero sin paginador, podrían faltar páginas`;
     }
     throw new BankSyncError(
       "provider",

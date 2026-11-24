@@ -269,10 +269,16 @@ export function cmrEmptyStatementVerdict(i: {
   };
 }
 
+/** Sin paginador pero con una página completa de filas: el paginador aún no cargó (o faltan páginas). */
+export function cmrPagerMissingForFullPage(v: CmrPageView): boolean {
+  return !v.state.found && cmrPostedRowCount(v.tables) >= FALABELLA.cmr.pageSize;
+}
+
 /** La vista corresponde al estado de cuenta pedido y ya cargó. `preFp`: huella antes de cambiar el select. */
 export function cmrStatementReady(v: CmrPageView, billing: string, preFp: string | null): boolean {
   return (
     isOnFirstCmrPage(v) &&
+    !cmrPagerMissingForFullPage(v) &&
     (preFp === null || cmrPageFingerprint(v.tables) !== preFp) &&
     cmrEmptyStatementVerdict({ postedRows: cmrPostedRowCount(v.tables), billing, summary: v.summary })
       .verdict !== "suspicious"
@@ -317,7 +323,7 @@ export function cmrPagerReasonText(reason: CmrPagerFailure, maxPages = 30): stri
     case "bad_page_number":
       return "el número de página no es legible";
     case "statement_not_loaded":
-      return "el estado de cuenta no terminó de cargar (tabla vacía o igual a la anterior tras elegir la fecha)";
+      return "el estado de cuenta no terminó de cargar (tabla vacía o igual a la anterior tras elegir la fecha, o filas sin paginador)";
   }
 }
 
