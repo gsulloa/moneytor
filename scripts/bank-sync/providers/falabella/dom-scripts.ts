@@ -84,6 +84,42 @@ export const CMR_PAGER = `(() => {
   };
 })()`;
 
+// Texto visible de la sección «Movimientos facturados» (cabecera con fecha y monto facturado, #141).
+export const CMR_INVOICED_TEXT = `(() => {
+  const host = document.querySelector(${j(FALABELLA.cmr.hostTag)});
+  const root = host ? host.shadowRoot : null;
+  if (!root) return null;
+  const s = root.querySelector(${j(FALABELLA.cmr.invoicedSectionCss)});
+  return s ? (s.innerText || "").slice(0, ${j(FALABELLA.cmr.invoicedTextMax)}) : "";
+})()`;
+
+// Lectura atómica (una sola llamada a evaluate): paginador, tablas y cabecera (#141).
+export const CMR_VIEW = `(() => ({ pager: ${CMR_PAGER}, tables: ${CMR_TABLES}, invoicedText: ${CMR_INVOICED_TEXT} }))()`;
+
+// Diagnóstico de la CMR (solo lectura, #141): texto visible y HTML acotado de la sección.
+export const CMR_DIAG = `(() => {
+  const host = document.querySelector(${j(FALABELLA.cmr.hostTag)});
+  const root = host ? host.shadowRoot : null;
+  if (!root) return null;
+  const section = root.querySelector(${j(FALABELLA.cmr.invoicedSectionCss)});
+  const scope = section || root;
+  const img = Array.from(scope.querySelectorAll(${j(FALABELLA.cmr.pagerNextImgCss)})).find((i) => {
+    const b = i.closest("button");
+    return !!b && b.getClientRects().length > 0;
+  });
+  const bar = img ? img.closest("button").parentElement : null;
+  const modal = root.querySelector(${j(FALABELLA.cmr.modalCss)});
+  return {
+    sectionFound: !!section,
+    pagerText: bar ? (bar.innerText || "").trim() : "",
+    pagerHtml: bar ? bar.outerHTML : "",
+    modalText: modal ? (modal.innerText || "").trim() : "",
+    tablesText: Array.from(root.querySelectorAll("table")).filter((t) => t.getClientRects().length > 0).map((t) => t.innerText || "").join("\\n---\\n"),
+    sectionText: section ? (section.innerText || "") : Array.from(root.children).filter((c) => !["STYLE", "SCRIPT", "LINK", "TEMPLATE"].includes(c.tagName)).map((c) => c.innerText || "").join("\\n").slice(0, 4000),
+    html: section ? section.outerHTML : "",
+  };
+})()`;
+
 export const CMR_SELECTS = `(() => {
   const host = document.querySelector(${j(FALABELLA.cmr.hostTag)});
   const root = host ? host.shadowRoot : null;
@@ -183,6 +219,6 @@ export const CMR_STATE = `(() => {
     lastLabel: !!(root && root.querySelector(${j(FALABELLA.cmr.lastMovementsInnerCss)})),
     invoicedLabel: !!(root && root.querySelector(${j(FALABELLA.cmr.invoicedInnerCss)})),
     tables: root ? Array.from(root.querySelectorAll("table")).filter((t) => t.offsetParent !== null).length : 0,
-    text: root ? Array.from(root.children).map((c) => c.innerText || c.textContent || "").join("\\n").slice(0, 4000) : "",
+    text: root ? Array.from(root.children).filter((c) => !["STYLE", "SCRIPT", "LINK", "TEMPLATE"].includes(c.tagName)).map((c) => c.innerText || "").join("\\n").slice(0, 4000) : "",
   };
 })()`;

@@ -25,6 +25,8 @@ import {
   parseDmy,
   parseHomeBalances,
   parseInstallments,
+  parseCmrInvoicedSummary,
+  sameDmy,
   parseProductLinks,
   parseSortvalueDate,
   detectCmrGap,
@@ -604,4 +606,29 @@ test("cmrPageFingerprint ignora espacios y distingue filas y orden; cmrTableFing
     cmrTableFingerprint(a),
     JSON.stringify([POSTED_HEADERS.map(cellText), [r1, r2].map((r) => r.map(cellText))]),
   );
+});
+
+test("parseCmrInvoicedSummary lee fecha y monto de la cabecera", () => {
+  assert.deepEqual(
+    parseCmrInvoicedSummary(
+      "Fecha de facturación\n19/10/2026\nMonto facturado\n $1.234.567\nFecha de vencimiento\n05/11/2026\nPago minimo\n $100.000",
+    ),
+    { billingDate: "19/10/2026", billedMinor: 1234567, emptyMessage: false },
+  );
+  assert.equal(parseCmrInvoicedSummary("Monto facturado -$5.000").billedMinor, -5000);
+  assert.equal(parseCmrInvoicedSummary("Monto facturado $ -5.000").billedMinor, -5000);
+  const zero = parseCmrInvoicedSummary("Fecha de facturación 19/11/2026 Monto facturado $0");
+  assert.equal(zero.billedMinor, 0);
+  assert.ok(!Object.is(zero.billedMinor, -0));
+  const none = parseCmrInvoicedSummary("Otro texto");
+  assert.equal(none.billingDate, null);
+  assert.equal(none.billedMinor, null);
+  assert.equal(parseCmrInvoicedSummary("No tienes movimientos en este periodo").emptyMessage, true);
+  assert.equal(parseCmrInvoicedSummary("Fecha de facturación 31/02/2026").billingDate, null);
+});
+
+test("sameDmy compara fechas dd/mm/aaaa", () => {
+  assert.equal(sameDmy("19/10/2026", " 19/10/2026 "), true);
+  assert.equal(sameDmy(null, "19/10/2026"), false);
+  assert.equal(sameDmy("19/10/2026", "19/11/2026"), false);
 });

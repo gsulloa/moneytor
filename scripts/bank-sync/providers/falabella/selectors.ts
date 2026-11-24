@@ -69,7 +69,7 @@ export const FALABELLA = {
     invoicedInnerCss: 'label[for="invoicedMovements"]',
     loadErrorText:
       /(OOPS|TUVIMOS UN PROBLEMA|NO PUDIMOS|INTENTA(LO)? (DE NUEVO|NUEVAMENTE|MAS TARDE)|NO DISPONIBLE|CARGANDO|\bERROR\b)/,
-    // Solo informativo (meta del diagnóstico): el texto real del estado vacío no se conoce.
+    // Señal de estado vacío (#141): solo cuenta si la cabecera no muestra un monto facturado > 0 para esa fecha.
     emptyText:
       /(NO (TIENES|HAY|REGISTRAS?|EXISTEN|SE ENCONTRARON) (MOVIMIENTOS|COMPRAS|TRANSACCIONES)|SIN MOVIMIENTOS)/,
     selectCss: "select.select-movements",
@@ -83,7 +83,15 @@ export const FALABELLA = {
     pagerPrevImgCss: 'img[alt="boton atras"]',
     pagerPageCss: "span.m-2", // se busca solo dentro del contenedor de los botones
     pageSize: 20, // filas por página según el texto de ayuda del sitio
-    maxPages: 30, // tope de seguridad por estado de cuenta (y de clics para volver a la 1)
+    maxPages: 30, // tope de seguridad por estado de cuenta
+    invoicedSectionCss: "app-invoiced-movements", // sección de «Movimientos facturados» dentro del shadow root (#141)
+    modalCss: "app-modal-message", // modal de avisos/errores del componente (vacío en estado normal) (#141)
+    // Cabecera de la sección (texto normalizado con normalizeDescription): «Fecha de facturación 19/10/2026»,
+    // «Monto facturado $2.305.873». No está verificado que siga al select (#141): solo se usa como señal.
+    summaryBillingDate: /FECHA DE FACTURACION:? ?(\d{2}\/\d{2}\/\d{4})/,
+    summaryBilledAmount: /MONTO FACTURADO:? ?(-)? ?\$ ?(-)? ?(\d{1,3}(?:\.\d{3})*|\d+)/,
+    invoicedTextMax: 4_000, // caracteres del innerText de la sección que se leen en cada sondeo (#141)
+    diagHtmlMax: 30_000, // HTML de la sección que se guarda en el diagnóstico (#141)
     columns: {
       description: "DESCRIPCION",
       person: "PERSONA",
@@ -123,8 +131,10 @@ export const FALABELLA = {
     secondFactor: 180_000,
     manualFallback: 120_000,
     cmrTables: 30_000,
-    cmrPageChange: 15_000, // espera máxima a que cambie de página tras un clic en avanzar/atrás
-    cmrPageStableMs: 1_000, // la página nueva debe quedar igual este tiempo antes de leerla
+    cmrPageChange: 30_000, // espera máxima (por ventana) a la página nueva tras «avanzar» (#141)
+    cmrPageStableMs: 1_500, // la página nueva debe quedar igual este tiempo antes de leerla
+    cmrStatementLoad: 30_000, // espera a que el estado de cuenta elegido cargue (página 1 con filas o vacío probado) (#141)
+    cmrPollMs: 250, // intervalo de sondeo del paginador
     afterResponse: 1_500,
     optionalClick: 5_000,
     existingSession: 20_000, // la SPA de clientes carga por partes (#117)

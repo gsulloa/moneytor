@@ -654,7 +654,9 @@ Texto del home leído en la misma visita que los productos: «Saldo contable» d
   termine de llenarse (lista igual durante 1,5 s, tope 15 s; una sola fecha no cuenta como lista completa y se
   avisa si queda así). El log muestra cuántas fechas hay y cuáles se leen.
 - **CMR, estados de cuenta facturados:** se recorren **todas las páginas** (20 filas cada una) con «avanzar» hasta
-  que se deshabilita; antes de cambiar de estado de cuenta y después del cambio se vuelve a la página 1 con «atrás».
+  que se deshabilita; antes de leer un estado de cuenta se espera a que cargue (página 1 con filas, o vacío probado
+  por la cabecera «Monto facturado $0» o un aviso «sin movimientos»; tope 30 s). Si hay que cambiar de fecha y el
+  paginador no está en la 1, se vuelve a abrir la CMR (sin volver a ingresar la clave).
   El log muestra `CMR <fecha> (<tarjeta>): N página(s), M fila(s)`.
 - Los pagos a la tarjeta (montos negativos) entran como ingreso en la CMR; el motor los empareja
   como transferencia con "Transf para Pago Tarjeta CMR" de la cuenta corriente.
@@ -663,17 +665,26 @@ Texto del home leído en la misma visita que los productos: «Saldo contable» d
 - Los pendientes de confirmación solo entran con `--include-pending` (con la fecha de hoy; pueden
   duplicarse cuando el banco los confirme).
 
-#### Paginación de la CMR (#137)
+#### Paginación de la CMR (#137, #141)
 
-- Solo **clics de UI** sobre «avanzar»/«atrás»; el estado (número de página, botones habilitados) y las tablas se
-  leen del DOM renderizado. No se usan APIs internas, cookies ni storage.
-- Condición de avance tras cada clic: el número de página sube exactamente 1 **y** la tabla es distinta de la
-  anterior, y la lectura queda estable ~1 s. El tope es de 30 páginas por estado de cuenta.
+- Solo **clics de UI** sobre «avanzar»; el estado (número de página, botones habilitados), las tablas y la cabecera
+  se leen del DOM renderizado en una sola lectura. No se usan APIs internas, cookies ni storage.
+- Condición de avance tras cada clic: el número de página sube exactamente 1, la tabla es distinta de la anterior y
+  trae al menos 1 fila, y la lectura atómica queda estable 1,5 s y 3 lecturas (ventana de 30 s). El tope es de 30
+  páginas por estado de cuenta.
+- Un **reintento de clic** por página, solo si la lectura posterior muestra que el clic no tuvo efecto (misma página y
+  misma tabla). Si se ve un cambio a medias se espera otra ventana sin clicar.
+- Una **recuperación** por estado de cuenta: ante fallas recuperables se reabre la CMR (sin volver a ingresar la
+  clave) y se relee el estado de cuenta desde cero.
 - Si algo no cuadra (la página no avanza, el banco repite una página ya leída, se llega al tope, la lectura no
-  empieza en la página 1, hay más de un paginador, el número no es legible o no se puede volver a la página 1) se
-  aborta con `provider` (20) y se guarda el diagnóstico `cmr-paginacion` en `.bank-sync/diagnostics/` (texto sin
-  captura; meta con `reason`, `phase`, `billing`, `pagesRead`, `lastPage`). Un aborto **no importa nada** de
-  Falabella en esa corrida, para no dejar un estado de cuenta a medias.
+  empieza en la página 1, hay más de un paginador, el número no es legible o el estado de cuenta no terminó de
+  cargar) se aborta con `provider` (20) y se guarda el diagnóstico `cmr-paginacion` o `cmr-estado-sin-cargar`. Un
+  aborto **no importa nada** de Falabella en esa corrida, para no dejar un estado de cuenta a medias.
+- **0 filas:** un estado de cuenta leído sin filas es error `provider` (20) salvo que la cabecera de esa fecha
+  muestre monto facturado ≤ 0 o el banco muestre un aviso de estado vacío; se guarda `cmr-estado-sin-cargar`.
+- Diagnóstico: `page.txt` con texto visible del paginador, del aviso del banco, de las tablas y de la sección, más
+  las respuestas `/movement-cc/` (solo status y ruta); `section.html` con el HTML saneado (sin estilos, truncado a
+  50.000 caracteres). El meta incluye `phase`, `attempts`, `observed*`, `summary*` y `retriedClick`.
 - Si no se encuentra el paginador se asume una sola página; si esa página trae 20 filas o más se avisa
   («no se encontró el paginador… podrían faltar filas») sin fallar.
 
@@ -745,8 +756,10 @@ página en `dom-scripts.ts`). Regenera las fixtures con `--capture` (ver `fixtur
 - "Falta Chromium para Playwright": `pnpm exec playwright install chromium`.
 - "La CMR no cargó sus movimientos ni tras reintentar la navegación una vez": revisa el diagnóstico
   `cmr-fallo-de-carga` en `.bank-sync/diagnostics/` y corre con `--headful --capture`.
-- "No se pudo recorrer el estado de cuenta … de la CMR": revisa `cmr-paginacion` en `.bank-sync/diagnostics/` y
-  corre con `--headful --capture`.
+- "No se pudo leer el estado de cuenta … de la CMR": revisa `cmr-paginacion` o `cmr-estado-sin-cargar` en
+  `.bank-sync/diagnostics/` y corre con `--headful --capture`.
+- "…se leyó con 0 filas y no hay señal de que esté vacío": revisa `cmr-estado-sin-cargar` en
+  `.bank-sync/diagnostics/`.
 - "Banco Falabella solo muestra 12 meses": el rango pedido es más antiguo que lo que expone el sitio.
 - Si el modo sin ventana o `--headful` es bloqueado, usa `--connect` (ver «Conectarse a tu Chrome»).
 

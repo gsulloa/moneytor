@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { createDiagnostics, describeAge, diagnosticsToDelete, rotateDiagnostics, safeUrlPath } from "./diagnostics.ts";
+import { createDiagnostics, describeAge, diagnosticsToDelete, rotateDiagnostics, safeUrlPath, sanitizeDiagHtml } from "./diagnostics.ts";
 import type { Logger } from "./provider.ts";
 import { createSecretScrubber } from "./secrets.ts";
 
@@ -148,4 +148,39 @@ test("rotateDiagnostics: borra la carpeta vieja y conserva archivos sueltos y re
   assert.equal(existsSync(join(dir, "falabella-20261001-093000-aviso")), false);
   assert.equal(existsSync(join(dir, "falabella-20261109-093000-aviso")), true);
   assert.equal(existsSync(join(dir, "falabella-20261001-093000-x.txt")), true);
+});
+
+test("save con html escribe section.html 0600, sin style y con secretos ocultos", async () => {
+  const root = tmp();
+  const scrubber = createSecretScrubber();
+  scrubber.addSecret("sekreto-123");
+  const shown = (await make(root, logger(), scrubber).save({
+    name: "con-html",
+    meta: {},
+    text: "x",
+    html: "<style>.a{}</style><div>hola sekreto-123</div>",
+  })) as string;
+  const f = join(root, shown, "section.html");
+  assert.equal(mode(f), 0o600);
+  const body = readFileSync(f, "utf8");
+  assert.ok(!body.includes("<style"));
+  assert.ok(!body.includes("sekreto-123"));
+  assert.ok(body.includes("hola"));
+});
+
+test("save sin html no crea section.html", async () => {
+  const root = tmp();
+  const shown = (await make(root).save({ name: "sin-html", meta: {}, text: "x" })) as string;
+  assert.ok(!existsSync(join(root, shown, "section.html")));
+});
+
+test("sanitizeDiagHtml quita ruido, enmascara values y trunca", () => {
+  const html =
+    '<style>.x{}</style><script>a()</script><!-- c --><div _ngcontent-abc-c1="" _nghost-x-c2="">a</div>\n  <input value="secreto">';
+  const out = sanitizeDiagHtml(html, 1000);
+  assert.ok(!/style|script|<!--|_ng|secreto/.test(out), out);
+  assert.ok(out.includes('value="…"'));
+  assert.ok(out.includes("</div><input"));
+  const cut = sanitizeDiagHtml("<p>" + "a".repeat(100) + "</p>", 10);
+  assert.ok(cut.includes("HTML truncado a 10 caracteres"));
 });
