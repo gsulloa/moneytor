@@ -126,6 +126,31 @@ export function cmrEmptyMessageSeen(text: string): boolean {
   return FALABELLA.cmr.emptyText.test(normalizeDescription(text));
 }
 
+/** Cabecera de «Movimientos facturados» (#141). `billedMinor` en pesos (CLP sin decimales); number porque solo se
+ *  compara con 0 y va a meta.json (bigint no serializa). null = no se encontró. */
+export type CmrInvoicedSummary = { billingDate: string | null; billedMinor: number | null; emptyMessage: boolean };
+
+export function parseCmrInvoicedSummary(text: string): CmrInvoicedSummary {
+  const t = normalizeDescription(text);
+  const d = FALABELLA.cmr.summaryBillingDate.exec(t);
+  const billingDate = d && parseDmy(d[1]) !== null ? d[1] : null;
+  const m = FALABELLA.cmr.summaryBilledAmount.exec(t);
+  let billedMinor: number | null = null;
+  if (m) {
+    const n = Number(m[3].replace(/\./g, ""));
+    billedMinor = m[1] || m[2] ? -n : n;
+    if (billedMinor === 0) billedMinor = 0; // evita -0
+  }
+  return { billingDate, billedMinor, emptyMessage: cmrEmptyMessageSeen(text) };
+}
+
+/** Misma fecha dd/mm/aaaa (compara por ISO para tolerar espacios). */
+export function sameDmy(a: string | null, b: string): boolean {
+  if (a === null) return false;
+  const x = parseDmy(a);
+  return x !== null && x === parseDmy(b);
+}
+
 export function cmrLoadStep(verdict: CmrLoadVerdict, attempt: number): CmrLoadStep {
   if (verdict === "tables") return "use_tables";
   if (verdict === "empty") return "empty";
