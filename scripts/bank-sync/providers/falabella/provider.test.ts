@@ -359,11 +359,12 @@ async function readStatement(
   pages: ReturnType<typeof cmrTable>[][],
   pagerFound: boolean,
   range = { from: "2026-09-25", to: "2026-10-25" },
+  emptyReason?: string,
 ) {
   const { site } = fakeSite();
   site.openCmr = async () => [];
   site.cmrBillingOptions = async () => ["19/10/2026"];
-  site.cmrBillingPages = async () => ({ pages, pagerFound });
+  site.cmrBillingPages = async () => ({ pages, pagerFound, emptyReason });
   const p = provider(site);
   const c = makeCtx();
   await p.login(c.ctx, { rut: "12.345.678-5", password: "clave-secreta" });
@@ -441,4 +442,21 @@ test("CMR: con la fixture paginada", async () => {
   const peaje = r.moves.filter((m) => m.description.includes("PEAJE"));
   assert.equal(peaje.length, 3);
   assert.equal(new Set(peaje.map((m) => m.externalId)).size, 3);
+});
+
+test("CMR: un estado de cuenta con 0 filas y sin señal de vacío es error", async () => {
+  await assert.rejects(
+    () => readStatement([[cmrTable([])]], false),
+    (e: unknown) =>
+      e instanceof BankSyncError &&
+      e.code === "provider" &&
+      /0 filas/.test(e.message) &&
+      /No se importa nada de Falabella/.test(e.message),
+  );
+});
+
+test("CMR: 0 filas con evidencia de estado vacío se acepta y se registra", async () => {
+  const r = await readStatement([[cmrTable([])]], false, undefined, "monto facturado $0 en la cabecera");
+  assert.equal(r.moves.length, 0);
+  assert.ok(r.logs.some((l) => l.includes("estado de cuenta sin movimientos")));
 });

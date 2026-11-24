@@ -1,7 +1,7 @@
 // Capa Playwright de Banco Falabella. Lee el DOM renderizado (las APIs del sitio vienen cifradas):
 // las URLs de las peticiones solo se usan para ESPERAR, nunca para leer su cuerpo.
 // Solo importa tipos de Playwright: el navegador se carga en `core/browser.ts`.
-import type { Frame, Page } from "playwright";
+import type { Frame, Page, Response } from "playwright";
 import { z } from "zod";
 import { describeAge, safeUrlPath } from "../../core/diagnostics.ts";
 import { BankSyncError } from "../../core/errors.ts";
@@ -14,11 +14,12 @@ import {
   CC_TABLE_HTML,
   CC_TABLE_ROWS,
   CLICK_INICIO,
+  CMR_DIAG,
   CMR_HTML,
-  CMR_PAGER,
   CMR_SELECTS,
   CMR_STATE,
   CMR_TABLES,
+  CMR_VIEW,
   OVERLAY_SUMMARY,
   PAGE_SUMMARY,
   PRODUCT_LINK_TEXTS,
@@ -31,6 +32,7 @@ import {
   cmrEmptyMessageSeen,
   cmrPageFingerprint,
   cmrLoadStep,
+  parseCmrInvoicedSummary,
   parseProductLinks,
   productFromText,
 } from "./parse.ts";
@@ -41,9 +43,21 @@ import type {
   HomeVerdict, PageSummary,
   SelectOption,
 } from "./parse.ts";
-import { cmrPagerReasonText, readAllCmrPages, rewindCmrToFirstPage } from "./cmr-pager.ts";
-import type { CmrPageView, CmrPager, CmrPagerResult } from "./cmr-pager.ts";
+import {
+  cmrDiagText,
+  cmrEmptyStatementVerdict,
+  cmrPagerReasonText,
+  cmrPostedRowCount,
+  cmrStatementReady,
+  cmrStatementTimeoutAccept,
+  isOnFirstCmrPage,
+  isRecoverableCmrFailure,
+  readAllCmrPages,
+  waitForStableCmrView,
+} from "./cmr-pager.ts";
+import type { CmrDiagRead, CmrPageView, CmrPager, CmrPagerFailed } from "./cmr-pager.ts";
 import { billingOptionsMessages, pickBillingSelect, waitForBillingOptions } from "./cmr-billing.ts";
+import type { BillingOptionsResult } from "./cmr-billing.ts";
 import { createOverlayPage, dismissOverlaysWith, overlayDiagnostic } from "./overlay.ts";
 import {
   checkStoredSession,
@@ -55,8 +69,9 @@ import {
 import type { ClientAreaMarker, SessionPageSignals, SessionPageVerdict } from "./session-check.ts";
 import { FALABELLA } from "./selectors.ts";
 
-/** Páginas de un estado de cuenta, en orden; `pagerFound: false` si no había paginador visible (#137). */
-export type CmrStatementPages = { pages: CmrTableRaw[][]; pagerFound: boolean };
+/** Páginas de un estado de cuenta, en orden; `pagerFound: false` sin paginador (#137). `emptyReason` solo si se
+ *  leyeron 0 filas Y hay evidencia de estado vacío (#141). */
+export type CmrStatementPages = { pages: CmrTableRaw[][]; pagerFound: boolean; emptyReason?: string | null };
 
 export interface FalabellaSite {
   login(input: { rut: string; password: string }): Promise<void>;
@@ -106,6 +121,20 @@ const cmrPagerSchema = z
     page: z.string(),
     nextEnabled: z.boolean(),
     prevEnabled: z.boolean(),
+  })
+  .nullable();
+const cmrViewSchema = z
+  .object({ pager: cmrPagerSchema, tables: cmrTablesSchema, invoicedText: z.string().nullable() })
+  .nullable();
+const cmrDiagSchema = z
+  .object({
+    sectionFound: z.boolean(),
+    pagerText: z.string(),
+    pagerHtml: z.string(),
+    modalText: z.string(),
+    tablesText: z.string(),
+    sectionText: z.string(),
+    html: z.string(),
   })
   .nullable();
 const stringsSchema = z.array(z.string());
@@ -260,18 +289,22 @@ async function findFrame(page: Page, css: string, timeoutMs: number): Promise<Fr
 }
 
 /**
- * Adaptador de Playwright del paginador de la CMR (#137). Solo clics de UI sobre los botones y lectura del DOM
+ * Adaptador de Playwright del paginador de la CMR (#137, #141). Solo clics de UI sobre los botones y lectura del DOM
  * renderizado; no se leen respuestas de red, cookies ni storage.
  */
 export function createPlaywrightCmrPager(
   page: Page,
-  deps: { beforeClick: () => Promise<void>; changeTimeoutMs: number; stableMs: number },
+  deps: { beforeClick: () => Promise<void>; changeTimeoutMs: number; stableMs: number; everyMs: number },
 ): CmrPager {
   const read = async (): Promise<CmrPageView | null> => {
     try {
-      const state = await evalJson(page, CMR_PAGER, cmrPagerSchema, "paginador de la CMR");
-      const tables = (await evalJson(page, CMR_TABLES, cmrTablesSchema, "tablas de la CMR")) ?? [];
-      return state === null ? null : { state, tables };
+      const v = await evalJson(page, CMR_VIEW, cmrViewSchema, "vista de la CMR");
+      if (v === null || v.pager === null) return null;
+      return {
+        state: v.pager,
+        tables: v.tables ?? [],
+        summary: v.invoicedText ? parseCmrInvoicedSummary(v.invoicedText) : null,
+      };
     } catch {
       return null; // la página puede estar re-renderizando
     }
@@ -297,30 +330,46 @@ export function createPlaywrightCmrPager(
   return {
     read,
     clickNext: () => click(FALABELLA.cmr.pagerNextImgCss, "avanzar"),
-    clickPrev: () => click(FALABELLA.cmr.pagerPrevImgCss, "atrás"),
-    async waitFor(accept) {
-      const r = await readUntilStable<CmrPageView>({
-        read: async () => {
-          const v = await read();
-          return v && accept(v) ? v : null;
-        },
-        key: (v) =>
-          [v.state.page, v.state.nextEnabled, v.state.prevEnabled, cmrPageFingerprint(v.tables)].join("|"),
+    waitFor: (accept, timeoutMs) =>
+      waitForStableCmrView({
+        read,
+        accept,
         stableMs: deps.stableMs,
-        timeoutMs: deps.changeTimeoutMs,
-        everyMs: 250,
+        timeoutMs: timeoutMs ?? deps.changeTimeoutMs,
+        everyMs: deps.everyMs,
         sleep: (ms) => page.waitForTimeout(ms),
         now: () => Date.now(),
-      });
-      return r.stable ? r.value : null;
-    },
+      }),
   };
 }
+
+/** Solo estado y ruta de las respuestas /movement-cc/ (nunca cuerpo ni headers; regla Bancos). */
+function recordCmrResponses(page: Page): { lines: () => string[]; stop: () => void } {
+  const t0 = Date.now();
+  const out: string[] = [];
+  const fn = (r: Response): void => {
+    if (!FALABELLA.responses.cmrAny.test(r.url())) return;
+    out.push(`+${((Date.now() - t0) / 1000).toFixed(1)} s ${r.status()} ${safeUrlPath(r.url())}`);
+    if (out.length > 30) out.shift();
+  };
+  page.on("response", fn);
+  return { lines: () => [...out], stop: () => void page.off("response", fn) };
+}
+
+type StatementFailure = CmrPagerFailed & { phase: "select" | "statement" | "read" };
+type StatementOk = {
+  ok: true;
+  pages: CmrTableRaw[][];
+  pagerFound: boolean;
+  retriedClicks: number;
+  first: CmrPageView;
+};
 
 export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
   const T = FALABELLA.timeouts;
   let ccFrame: Frame | null = null;
   let billingSelectIndex = -1;
+  let cmrRef: string | null = null;
 
   const getPage = async (): Promise<Page> => (await ctx.browser()).page;
 
@@ -437,6 +486,7 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
     page: Page;
     text: string;
     screenshot: boolean;
+    html?: string;
     meta: Record<string, string | number | boolean | null | readonly string[]>;
   }): Promise<string | null> {
     if (!ctx.diagnostics) return null;
@@ -446,6 +496,7 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
     return ctx.diagnostics.save({
       name: input.name,
       text: input.text,
+      html: input.html,
       screenshot: shot,
       meta: {
         ...input.meta,
@@ -468,35 +519,160 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
     }
   }
 
-  async function failPagination(
-    r: Extract<CmrPagerResult, { ok: false }>,
+  async function selectedBilling(page: Page): Promise<string | null> {
+    try {
+      const selects = await evalJson(page, CMR_SELECTS, cmrSelectsSchema, "selects de la CMR");
+      return selects?.find((x) => x.index === billingSelectIndex)?.selected ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function failStatement(
+    f: StatementFailure,
     billing: string,
-    phase: "rewind" | "read",
+    attempts: number,
+    responses: string[],
   ): Promise<never> {
     const page = await getPage();
-    const state = await readCmrState(page);
-    const diag = await saveDiagnostic({
-      name: "cmr-paginacion",
+    const diag: CmrDiagRead | null = await evalJson(page, CMR_DIAG, cmrDiagSchema, "diagnóstico de la CMR").catch(
+      () => null,
+    );
+    const obs = f.observed;
+    const diagPath = await saveDiagnostic({
+      name: f.reason === "statement_not_loaded" ? "cmr-estado-sin-cargar" : "cmr-paginacion",
       page,
-      text: state?.text ?? "",
+      text: cmrDiagText(diag, responses),
+      html: diag?.html ?? "",
       screenshot: false,
       meta: {
-        reason: r.reason,
-        phase,
+        reason: f.reason,
+        phase: f.phase,
         billing,
-        pagesRead: r.pagesRead,
-        lastPage: r.lastPage,
-        found: r.state?.found ?? false,
-        pagerCount: r.state?.count ?? 0,
-        nextEnabled: r.state?.nextEnabled ?? false,
-        prevEnabled: r.state?.prevEnabled ?? false,
+        attempts,
+        pagesRead: f.pagesRead,
+        lastPage: f.lastPage,
+        found: f.state?.found ?? false,
+        pagerCount: f.state?.count ?? 0,
+        nextEnabled: f.state?.nextEnabled ?? false,
+        prevEnabled: f.state?.prevEnabled ?? false,
+        retriedClick: f.retriedClick,
+        observedPage: obs?.state.page ?? null,
+        observedFound: obs?.state.found ?? false,
+        observedNextEnabled: obs?.state.nextEnabled ?? false,
+        observedPrevEnabled: obs?.state.prevEnabled ?? false,
+        observedRows: obs ? cmrPostedRowCount(obs.tables) : null,
+        summaryBillingDate: obs?.summary?.billingDate ?? null,
+        summaryBilledMinor: obs?.summary?.billedMinor ?? null,
+        emptyMessage: obs?.summary?.emptyMessage ?? false,
+        selectedBilling: await selectedBilling(page),
+        sectionFound: diag?.sectionFound ?? false,
+        modalText: (diag?.modalText ?? "").slice(0, 300),
         maxPages: FALABELLA.cmr.maxPages,
+        responses,
       },
     });
+    let detalle = "";
+    if (f.reason === "statement_not_loaded" && obs && isOnFirstCmrPage(obs) && cmrPostedRowCount(obs.tables) === 0) {
+      detalle = `; 0 filas y ${cmrEmptyStatementVerdict({ postedRows: 0, billing, summary: obs.summary }).why}`;
+    }
     throw new BankSyncError(
       "provider",
-      `Banco Falabella: no se pudo recorrer el estado de cuenta ${billing} de la CMR (${cmrPagerReasonText(r.reason, FALABELLA.cmr.maxPages)}; páginas leídas: ${r.pagesRead}). No se importa nada de Falabella en esta corrida para no dejar el estado de cuenta a medias. Corre con --headful --capture.${diagSuffix(diag)}`,
+      `Banco Falabella: no se pudo leer el estado de cuenta ${billing} de la CMR (${cmrPagerReasonText(f.reason, FALABELLA.cmr.maxPages)}${detalle}; páginas leídas: ${f.pagesRead}; intentos: ${attempts}). No se importa nada de Falabella en esta corrida para no dejar el estado de cuenta a medias. Corre con --headful --capture.${diagSuffix(diagPath)}`,
     );
+  }
+
+  async function openInvoicedTab(): Promise<BillingOptionsResult> {
+    const page = await getPage();
+    await ctx.humanPause();
+    await dismissOverlays();
+    await page.locator(FALABELLA.cmr.invoicedLabelCss).click({ timeout: T.element });
+    return waitForBillingOptions({
+      read: async () =>
+        pickBillingSelect((await evalJson(page, CMR_SELECTS, cmrSelectsSchema, "selects de la CMR")) ?? []),
+      minOptions: 2,
+      stableMs: T.cmrBillingStableMs,
+      timeoutMs: T.cmrBillingSettle,
+      everyMs: 500,
+      sleep: (ms) => page.waitForTimeout(ms),
+      now: () => Date.now(),
+    });
+  }
+
+  async function reopenCmrInvoiced(): Promise<void> {
+    if (cmrRef === null) {
+      throw new BankSyncError(
+        "provider",
+        "Banco Falabella: no se abrió la CMR antes de leer sus estados de cuenta.",
+      );
+    }
+    const page = await getPage();
+    await clickProduct(cmrRef);
+    await page.locator(FALABELLA.cmr.invoicedLabelCss).waitFor({ state: "visible", timeout: T.cmrTables });
+    const r = await openInvoicedTab();
+    if (r.select === null) {
+      throw new BankSyncError(
+        "provider",
+        "Banco Falabella: al volver a abrir la CMR no aparecieron las fechas de facturación. Corre con --headful --capture.",
+      );
+    }
+    billingSelectIndex = r.select.index;
+  }
+
+  async function readStatementOnce(pager: CmrPager, billing: string): Promise<StatementOk | StatementFailure> {
+    const page = await getPage();
+    const before = await pager.read();
+    const selected = await selectedBilling(page);
+    if (!isOnFirstCmrPage(before)) {
+      return {
+        ok: false,
+        reason: "not_first_page",
+        phase: "select",
+        pagesRead: 0,
+        lastPage: before?.state.page ?? "",
+        state: before?.state ?? null,
+        observed: before,
+        retriedClick: false,
+      };
+    }
+    let preFp: string | null = null;
+    if (selected !== billing) {
+      preFp = before ? cmrPageFingerprint(before.tables) : null;
+      await ctx.humanPause();
+      await dismissOverlays();
+      await Promise.all([
+        page
+          .waitForResponse((r) => FALABELLA.responses.cmrMovements.test(r.url()), { timeout: T.element })
+          .catch(() => null),
+        page
+          .locator(`${FALABELLA.cmr.hostTag} ${FALABELLA.cmr.selectCss}`)
+          .nth(billingSelectIndex)
+          .selectOption({ label: billing }),
+      ]);
+    }
+    const w = await pager.waitFor((v) => cmrStatementReady(v, billing, preFp), T.cmrStatementLoad);
+    const first = w.view ?? (cmrStatementTimeoutAccept(w.last, billing) ? w.last : null);
+    if (first === null) {
+      return {
+        ok: false,
+        reason: "statement_not_loaded",
+        phase: "statement",
+        pagesRead: 0,
+        lastPage: w.last?.state.page ?? "",
+        state: w.last?.state ?? null,
+        observed: w.last,
+        retriedClick: false,
+      };
+    }
+    ctx.log.info(
+      `Banco Falabella: estado de cuenta ${billing} de la CMR cargado (cabecera: fecha ${first.summary?.billingDate ?? "?"}, monto facturado ${first.summary?.billedMinor ?? "?"}).`,
+    );
+    if (cmrPostedRowCount(first.tables) === 0) {
+      return { ok: true, pages: [first.tables], pagerFound: first.state.found, retriedClicks: 0, first };
+    }
+    const r = await readAllCmrPages(pager, first, { maxPages: FALABELLA.cmr.maxPages });
+    if (!r.ok) return { ...r, phase: "read" };
+    return { ...r, first };
   }
 
   async function goHome(): Promise<void> {
@@ -933,6 +1109,7 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
     },
 
     async openCmr(ref) {
+      cmrRef = ref;
       const page = await getPage();
       const cmrMeta = (state: CmrLoadState | null, attempt: number, verdict: string) => ({
         verdict,
@@ -1005,20 +1182,7 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
     },
 
     async cmrBillingOptions() {
-      const page = await getPage();
-      await ctx.humanPause();
-      await dismissOverlays();
-      await page.locator(FALABELLA.cmr.invoicedLabelCss).click({ timeout: T.element });
-      const r = await waitForBillingOptions({
-        read: async () =>
-          pickBillingSelect((await evalJson(page, CMR_SELECTS, cmrSelectsSchema, "selects de la CMR")) ?? []),
-        minOptions: 2,
-        stableMs: T.cmrBillingStableMs,
-        timeoutMs: T.cmrBillingSettle,
-        everyMs: 500,
-        sleep: (ms) => page.waitForTimeout(ms),
-        now: () => Date.now(),
-      });
+      const r = await openInvoicedTab();
       for (const m of billingOptionsMessages(r)) ctx.log[m.level](m.text);
       if (!r.select) {
         billingSelectIndex = -1;
@@ -1030,6 +1194,9 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
 
     async cmrBillingPages(billing) {
       const page = await getPage();
+      if (billingSelectIndex < 0) {
+        throw new BankSyncError("provider", "No hay select de facturación en la CMR.");
+      }
       const pager = createPlaywrightCmrPager(page, {
         beforeClick: async () => {
           await ctx.humanPause();
@@ -1037,42 +1204,49 @@ export function createPlaywrightSite(ctx: ProviderContext): FalabellaSite {
         },
         changeTimeoutMs: T.cmrPageChange,
         stableMs: T.cmrPageStableMs,
+        everyMs: T.cmrPollMs,
       });
-      const pagerOpts = { maxPages: FALABELLA.cmr.maxPages };
-      if (billingSelectIndex < 0) {
-        throw new BankSyncError("provider", "No hay select de facturación en la CMR.");
+      const responses = recordCmrResponses(page);
+      try {
+        // El sitio no vuelve solo a la página 1 al cambiar de fecha y «atrás» se trababa (#141).
+        if ((await selectedBilling(page)) !== billing && !isOnFirstCmrPage(await pager.read())) {
+          ctx.log.info(
+            `Banco Falabella: se vuelve a abrir la CMR para leer ${billing} desde la página 1 (no se vuelve a ingresar la clave).`,
+          );
+          await reopenCmrInvoiced();
+        }
+        let failure: StatementFailure | null = null;
+        let attempts = 0;
+        for (let attempt = 1; attempt <= 2; attempt++) {
+          attempts = attempt;
+          if (attempt === 2 && failure) {
+            ctx.log.warn(
+              `Banco Falabella: ${cmrPagerReasonText(failure.reason, FALABELLA.cmr.maxPages)} en el estado de cuenta ${billing} de la CMR; se vuelve a abrir la CMR y se relee desde la página 1 (no se vuelve a ingresar la clave).`,
+            );
+            await reopenCmrInvoiced();
+          }
+          const r = await readStatementOnce(pager, billing);
+          if (r.ok) {
+            if (r.retriedClicks > 0) {
+              ctx.log.info(
+                `Banco Falabella: en ${billing} se repitió el clic en «avanzar» ${r.retriedClicks} vez/veces porque el primero no tuvo efecto.`,
+              );
+            }
+            const rows = r.pages.reduce((n, p) => n + cmrPostedRowCount(p), 0);
+            const v = cmrEmptyStatementVerdict({ postedRows: rows, billing, summary: r.first.summary });
+            return {
+              pages: r.pages,
+              pagerFound: r.pagerFound,
+              emptyReason: v.verdict === "empty_ok" ? v.why : null,
+            };
+          }
+          failure = r;
+          if (!isRecoverableCmrFailure(r.reason)) break;
+        }
+        return await failStatement(failure as StatementFailure, billing, attempts, responses.lines());
+      } finally {
+        responses.stop();
       }
-      const selects = await evalJson(page, CMR_SELECTS, cmrSelectsSchema, "selects de la CMR");
-      const current = selects?.find((x) => x.index === billingSelectIndex)?.selected;
-      if (current !== billing) {
-        // Volver a la página 1 del estado actual antes de cambiar el select.
-        const back = await rewindCmrToFirstPage(pager, pagerOpts);
-        if (!back.ok) return failPagination(back, billing, "rewind");
-        await ctx.humanPause();
-        await dismissOverlays();
-        await Promise.all([
-          page
-            .waitForResponse((r) => FALABELLA.responses.cmrMovements.test(r.url()), {
-              timeout: T.element,
-            })
-            .catch(() => null),
-          page
-            .locator(`${FALABELLA.cmr.hostTag} ${FALABELLA.cmr.selectCss}`)
-            .nth(billingSelectIndex)
-            .selectOption({ label: billing }),
-        ]);
-      }
-      await page.waitForTimeout(T.afterResponse);
-      const first = await rewindCmrToFirstPage(pager, pagerOpts);
-      if (!first.ok) return failPagination(first, billing, "rewind");
-      if (first.clicks > 0) {
-        ctx.log.debug(
-          `Banco Falabella: la CMR no volvió sola a la página 1 al cambiar a ${billing}; se volvió con «atrás» (${first.clicks} clic(s)).`,
-        );
-      }
-      const r = await readAllCmrPages(pager, pagerOpts);
-      if (!r.ok) return failPagination(r, billing, "read");
-      return { pages: r.pages, pagerFound: r.pagerFound };
     },
 
     async htmlSnapshot(kind) {

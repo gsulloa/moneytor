@@ -25,6 +25,7 @@ import {
   pickCcPeriods,
 } from "./parse.ts";
 import type { CcRowRaw, CmrRow, CmrTableRaw, ProductLink } from "./parse.ts";
+import { cmrPageSizeWarnings } from "./cmr-pager.ts";
 import { FALABELLA } from "./selectors.ts";
 import { createPlaywrightSite } from "./site.ts";
 import type { FalabellaSite } from "./site.ts";
@@ -198,6 +199,19 @@ export function createFalabellaProvider(deps: FalabellaProviderDeps = {}): BankP
           const read = await s.cmrBillingPages(b);
           const tables = merge(read.pages.flat(), `facturación ${b}`);
           const rows = classifyCmrTables(tables).posted;
+          if (rows.length === 0) {
+            if (read.emptyReason) {
+              ctx.log.info(`CMR ${b} (${account.name}): estado de cuenta sin movimientos (${read.emptyReason}).`);
+            } else {
+              throw new BankSyncError(
+                "provider",
+                `${account.name}: el estado de cuenta ${b} se leyó con 0 filas y no hay señal de que esté vacío (monto facturado $0 o aviso «sin movimientos»). No se importa nada de Falabella en esta corrida para no perder sus compras. Corre con --headful --capture.`,
+              );
+            }
+          }
+          for (const w of cmrPageSizeWarnings(read.pages, FALABELLA.cmr.pageSize)) {
+            ctx.log.warn(`${account.name}: estado de cuenta ${b}: ${w}; revisa con --headful --capture.`);
+          }
           ctx.log.info(`CMR ${b} (${account.name}): ${read.pages.length} página(s), ${rows.length} fila(s).`);
           if (!read.pagerFound && rows.length >= FALABELLA.cmr.pageSize) {
             const msg = `${account.name}: el estado de cuenta ${b} muestra ${rows.length} filas pero no se encontró el paginador; podrían faltar filas. Corre con --headful --capture.`;
