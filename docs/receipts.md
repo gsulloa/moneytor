@@ -1,9 +1,6 @@
 # Tickets de compra (Mercadona desde Gmail)
 
-> **Estado:** diseño cerrado. Implementado: R1 schema (#77), R2 parser (#78), R3 CLI en dry-run
-> (#80), R4 emparejamiento y `--commit` (#74) y #83 (catalán, cuota de Gmail, remitente
-> verificado y enlace por tipo de cambio) y #125 (enlace manual desde `/tickets/[id]`). Pendiente: R5–R6. Origen: issue #68. Lo marcado **POR VERIFICAR** depende de pasos del
-> usuario ([sección 10](#10-por-verificar-requiere-al-usuario)).
+> **Estado:** implementados schema, parser, CLI en dry-run, emparejamiento y `--commit`, soporte de catalán, cuota de Gmail, verificación del remitente, enlace por tipo de cambio y enlace manual desde `/tickets/[id]`. Pendiente: R5–R6. Lo marcado **POR VERIFICAR** depende de pasos del usuario ([sección 10](#10-por-verificar-requiere-al-usuario)).
 
 ## 1. Objetivo y flujo
 
@@ -42,7 +39,7 @@ muestra no está en el repo.
 - Nombre del adjunto: `YYYYMMDD Mercadona <total> €.pdf`, p. ej. `20260102 Mercadona 45,67 €.pdf`.
   Es un **prefiltro**, no la fuente de verdad. Regex del prefiltro (tras normalizar NFC):
   `^\d{8} Mercadona \d{1,4}(?:\.\d{3})*,\d{2} ?€\.pdf$` (sin distinguir mayúsculas).
-- Remitente: `ticket_digital@mail.mercadona.com` (verificado en #83). Los pedidos online
+- Remitente: `ticket_digital@mail.mercadona.com` (verificado por el parser). Los pedidos online
   (`no-reply-online@mercadona.es`, adjunto `ticket-NNNNNN.pdf`) son otro formato y quedan fuera.
 - Si el cuerpo del correo trae también el ticket en HTML: **POR VERIFICAR**. v1 usa solo el PDF.
 
@@ -73,12 +70,12 @@ SE ADMITEN DEVOLUCIONES CON TICKET
 
 - Con `Cnt. = 1` la columna `P. Unit` va vacía.
 - Hay una variante de la plantilla sin `Cnt.` en la cabecera (`Descripción P. Unit Importe`); la cantidad
-  sigue en la primera columna de cada línea (#85).
+  sigue en la primera columna de cada línea.
 - En esa misma variante la tabla de IVA no trae la columna `TOTAL (€)`: cabecera
   `IVA BASE IMPONIBLE (€) CUOTA (€)`, filas `4% 8,45 0,34` y `TOTAL 14,52 1,17`. El total por tipo es
   `base + cuota`. El comprobante puede decir `TARJ BANCARIA:` sin punto, y el AID puede quedar en la fila
-  siguiente (#87).
-- Estacionamiento gratuito (#125): fila de producto `1 PARKING 0,00` seguida de una fila
+  siguiente.
+- Estacionamiento gratuito: fila de producto `1 PARKING 0,00` seguida de una fila
   informativa `ENTRADA 15:33 SALIDA 15:44`. Ninguna se guarda (ver «Decisiones provisionales»).
 - **POR VERIFICAR** (faltan muestras): varias unidades (se espera `P. Unit` relleno), productos a
   granel (se espera una sublínea `0,532 kg   2,99 €/kg   1,59`), descuentos, devoluciones, bolsas,
@@ -175,7 +172,7 @@ Se revisan con las muestras de [§10.3](#10-por-verificar-requiere-al-usuario).
 - Un importe negativo solo cuenta como token propio: `PACK 2-0,50` es descripción, no descuento.
 - En el respaldo por texto con `Cnt. = 1`, un número distinto del importe es parte de la descripción
   (`1 FANTA 0,33 1,20`).
-- Estacionamiento gratuito (#125): una fila cuya clave de producto es exactamente `PARKING` o
+- Estacionamiento gratuito: una fila cuya clave de producto es exactamente `PARKING` o
   `APARCAMENT`, con cantidad 1, importe `0,00` y sin `P. Unit` (o `0,00`), se omite: no se guarda
   porque `receipt_items.total_minor` exige `> 0` y no aporta a precios. La fila
   `ENTRADA hh:mm SALIDA|SORTIDA hh:mm` se omite solo justo después de esa fila y una sola vez. Un
@@ -386,7 +383,7 @@ Códigos de salida: los de `BankSyncError` (`scripts/bank-sync/core/errors.ts`).
 - DB: `connectScriptDb` de `scripts/bank-sync/core/db.ts` (postgres.js, transacción real).
 - Usuario: `findUserIdByEmail` de `scripts/bank-sync/core/repo.ts`.
 - Los secretos se ocultan en logs y tablas con `createSecretScrubber()`
-  (`scripts/bank-sync/core/secrets.ts`); el resto se muestra tal cual (#102).
+  (`scripts/bank-sync/core/secrets.ts`); el resto se muestra tal cual.
 - Lock: `acquireLock` de `scripts/bank-sync/core/lock.ts` con ruta `.bank-sync/receipts-sync.lock`.
 - La regla de ESLint de `scripts/**/*.ts` ya impide importar `src/server/*`, `server-only`, `@/*` y
   `getDb()`.
@@ -546,7 +543,7 @@ EUR), se enlaza por la tasa implícita. Solo se buscan candidatos en otra moneda
 Si el usuario editó la glosa del movimiento y ya no dice MERCADONA, el ticket queda `pendiente`
 (aceptado en v1; el enlace manual desde la web exige la glosa; ampliarlo es seguimiento).
 
-### Enlace manual desde la web (#125)
+### Enlace manual desde la web
 
 En `/tickets/[id]`, un ticket sin enlace (y no pagado en efectivo) ofrece los movimientos
 candidatos y el usuario elige uno. Reglas (las mismas que el CLI, para no enlazar nada que el CLI no
@@ -681,7 +678,7 @@ Muestra cabecera (fecha, hora, tienda, total, medio de pago), estado del enlace 
 <cuenta> el <fecha>» con link a `/movimientos?from=<fecha>&to=<fecha>`, o «Sin movimiento
 enlazado»; en otra moneda, la fila «Tipo de cambio: 1 € = 1.120 CLP el DD-MM-YYYY»), el botón
 «Desenlazar» cuando hay enlace, la card «Elegir movimiento» cuando no lo hay (ver
-[enlace manual](#enlace-manual-desde-la-web-125)), y la tabla de líneas; cada descripción enlaza a `/tickets/productos/<productKey
+[enlace manual](#enlace-manual-desde-la-web)), y la tabla de líneas; cada descripción enlaza a `/tickets/productos/<productKey
 codificado>`.
 
 ### 7.4 `/tickets/productos` — top de productos (1 consulta)
@@ -759,7 +756,7 @@ Sin polling, sin cron, sin `next/image` remoto, sin fetch del cliente.
   HTML. El tipo `ParsedReceipt` no tiene campos para ellos.
 - **Se ocultan en logs**: el refresh token, el access token y el `client_secret`
   (`addSecret`). El resto de la salida (email, tablas, motivos de `review`) se muestra sin
-  enmascarar (herramienta personal, #102).
+  enmascarar (herramienta personal).
 - Los PDF se bajan **en memoria** y no se escriben en disco.
 - **Nunca se commitean muestras reales** (PDF, texto extraído, capturas). Los fixtures de tests se
   escriben a mano con valores inventados. Los hallazgos en issues van enmascarados.
@@ -782,9 +779,9 @@ Sin polling, sin cron, sin `next/image` remoto, sin fetch del cliente.
 ## 10. POR VERIFICAR (requiere al usuario)
 
 Bloquean partes concretas del plan de implementación (indicado en cada punto). Los resultados se
-anotan **enmascarados** en la issue #68 o en la issue hija correspondiente.
+anotan **enmascarados** en un registro local; nunca se publican muestras personales.
 
-1. **Remitente y asunto** — **verificado** en #83: `ticket_digital@mail.mercadona.com`; el filtro excluye los pedidos online (`no-reply-online@mercadona.es`).
+1. **Remitente y asunto** — **verificado** en `ticket_digital@mail.mercadona.com`; el filtro excluye los pedidos online (`no-reply-online@mercadona.es`).
    1. En Gmail, abre un correo con un ticket de Mercadona.
    2. Anota el remitente exacto (solo la dirección) y el asunto, reemplazando números variables por
       `N`.
@@ -817,7 +814,7 @@ anotan **enmascarados** en la issue #68 o en la issue hija correspondiente.
    7. Corre `pnpm receipts-sync mercadona --email <email> ` (dry-run) ese día y **de nuevo pasados 8
       días**; anota si la segunda corrida funcionó sin volver a autorizar.
    8. Anota si la consola exigió algo más para publicar (dominio, política de privacidad).
-   - **Resuelto (#125):** la fila era el estacionamiento gratuito (`1 PARKING 0,00` +
+   - **Resuelto:** la fila era el estacionamiento gratuito (`1 PARKING 0,00` +
      `ENTRADA hh:mm SALIDA hh:mm`); el parser ahora las omite. Pendiente confirmar con una muestra
      catalana si usa `SORTIDA`/`APARCAMENT`.
 5. **Primera corrida real**: dry-run y luego `--commit` con `--email <email de moneytor>`, solo el

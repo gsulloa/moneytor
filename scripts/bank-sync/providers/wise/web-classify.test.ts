@@ -434,9 +434,9 @@ test("de punta a punta con el motor: puente y carga al jar", () => {
     items: [
       { account: link(REC, "santander", "Santander EUR", "EUR"), movement: rec.movement },
       { account: link(JAR, "wise-bote", "Wise EUR Bote", "EUR"), movement: jar.movement },
-      bchMv("cc-5", "2026-11-02", 1200000),
-      bchMv("cc-7", "2026-11-04", 550000),
-      bchMv("cc-6", "2026-11-02", 1400000, "TRASPASO A:TITULAR EJEMPLO"),
+      bchMv("cc-5", "2025-09-02", 1200000),
+      bchMv("cc-7", "2025-09-04", 550000),
+      bchMv("cc-6", "2025-09-02", 1400000, "TRASPASO A:TITULAR EJEMPLO"),
     ],
     existingExternalKeys: new Set(),
     windowTxs: [],
@@ -454,7 +454,7 @@ test("de punta a punta con el motor: puente y carga al jar", () => {
 
 // --- BS-11 (#54) ---
 
-const R11: DateRange = { from: "2026-09-01", to: "2026-11-08" };
+const R11: DateRange = { from: "2025-07-01", to: "2025-09-08" };
 const acts11 = parseActivities(fx("activities-bs11.json"));
 const combined = (): DetailBundle => fx("detail-combined-bs11.json") as DetailBundle;
 const detailsBs11 = () => new Map([["7000001", combined()]]);

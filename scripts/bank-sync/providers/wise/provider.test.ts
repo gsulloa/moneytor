@@ -15,6 +15,7 @@ import { createWiseProvider } from "./index.ts";
 
 const RANGE = { from: "2026-10-01", to: "2026-10-31" };
 const NOW = new Date("2026-11-07T12:00:00.000Z");
+// Synthetic marker used only by the injected mock fetch implementation.
 const TOKEN = "test-token";
 const fx = (name: string): unknown =>
   JSON.parse(readFileSync(`scripts/bank-sync/providers/wise/fixtures/${name}`, "utf8"));

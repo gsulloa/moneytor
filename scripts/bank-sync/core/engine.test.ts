@@ -355,7 +355,7 @@ test("D9: si el lote trae ambas patas gana transfer", () => {
   assert.deepEqual(kinds(p), ["transfer"]);
 });
 
-// --- Pares sintéticos de regresión (#42) ---
+// --- Pares sintéticos de regresión ---
 // El motor ya los empareja; estos tests fijan ese comportamiento. El bug real fue de enlace
 // (tarjeta y cuenta corriente en la misma cuenta de moneytor), no del motor.
 function accOfKind(id: string, kind: "checking" | "credit_card", name: string): LinkedAccount {
@@ -480,8 +480,8 @@ test("real: solo la CMR en el lote y la CC ya creada por bank-sync → convert:t
   assert.deepEqual(kinds(p), ["convert:transfer"]);
 });
 
-// --- Corrida real 2025-09-07 (#45): desambiguación de transferencias ---
-function realAcc(
+// --- Synthetic regression scenarios: desambiguación de transferencias ---
+function exampleAcc(
   id: string,
   name: string,
   kind: "checking" | "credit_card",
@@ -495,11 +495,11 @@ function realAcc(
     external: { ref: `ref-${id}`, name, kind, currency },
   };
 }
-const BCH = realAcc("bch-cc", "Banco Chile", "checking", "CLP");
-const VI_CLP = realAcc("bch-vi-clp", "Visa Infinite CLP", "credit_card", "CLP");
-const VI_USD = realAcc("bch-vi-usd", "Visa Infinite USD", "credit_card", "USD");
-const VP_CLP = realAcc("bch-vp-clp", "Visa Platinum CLP", "credit_card", "CLP");
-const real = (
+const BCH = exampleAcc("bch-cc", "Banco Chile", "checking", "CLP");
+const VI_CLP = exampleAcc("bch-vi-clp", "Visa Infinite CLP", "credit_card", "CLP");
+const VI_USD = exampleAcc("bch-vi-usd", "Visa Infinite USD", "credit_card", "USD");
+const VP_CLP = exampleAcc("bch-vp-clp", "Visa Platinum CLP", "credit_card", "CLP");
+const example = (
   account: LinkedAccount,
   externalId: string,
   date: string,
@@ -507,22 +507,22 @@ const real = (
   amount: number,
   description: string,
 ) => ({ account, movement: mv({ externalId, date, direction, amountMinor: BigInt(amount), description }) });
-const REAL_ITEMS = [
-  real(BCH, "cc-1", "2025-09-02", "out", 300000, "CARGO POR PAGO TC"),
-  real(BCH, "cc-2", "2025-09-02", "out", 45000, "CARGO POR PAGO TC"),
-  real(BCH, "cc-3", "2025-09-02", "out", 400000, "PAGO TARJETA DE CREDITO"),
-  real(BCH, "cc-4", "2025-09-02", "out", 1000, "TRASPASO A:COMERCIO DEMOSTRACION"),
-  real(BCH, "cc-5", "2025-09-02", "out", 1200000, "TRASPASO A:WISE CHILE SPA"),
-  real(BCH, "cc-6", "2025-09-02", "out", 1400000, "TRASPASO A:TITULAR EJEMPLO"),
-  real(VI_CLP, "vi-clp-1", "2025-08-30", "in", 300000, "PAGO PESOS TEF PAGO NORMAL"),
-  real(VP_CLP, "vp-clp-1", "2025-08-30", "in", 45000, "PAGO PESOS TEF PAGO NORMAL"),
-  real(VI_USD, "vi-usd-1", "2025-08-30", "in", 40000, "PAGO DOLAR TEF PAGOS INT.VISA"),
+const EXAMPLE_ITEMS = [
+  example(BCH, "cc-1", "2025-09-02", "out", 300000, "CARGO POR PAGO TC"),
+  example(BCH, "cc-2", "2025-09-02", "out", 45000, "CARGO POR PAGO TC"),
+  example(BCH, "cc-3", "2025-09-02", "out", 400000, "PAGO TARJETA DE CREDITO"),
+  example(BCH, "cc-4", "2025-09-02", "out", 1000, "TRASPASO A:COMERCIO DEMOSTRACION"),
+  example(BCH, "cc-5", "2025-09-02", "out", 1200000, "TRASPASO A:WISE CHILE SPA"),
+  example(BCH, "cc-6", "2025-09-02", "out", 1400000, "TRASPASO A:TITULAR EJEMPLO"),
+  example(VI_CLP, "vi-clp-1", "2025-08-30", "in", 300000, "PAGO PESOS TEF PAGO NORMAL"),
+  example(VP_CLP, "vp-clp-1", "2025-08-30", "in", 45000, "PAGO PESOS TEF PAGO NORMAL"),
+  example(VI_USD, "vi-usd-1", "2025-08-30", "in", 40000, "PAGO DOLAR TEF PAGOS INT.VISA"),
 ];
 const pick = (...ids: string[]) =>
-  REAL_ITEMS.filter((i) => ids.includes(i.movement.externalId));
+  EXAMPLE_ITEMS.filter((i) => ids.includes(i.movement.externalId));
 
-test("regresión sintética: 9 movimientos → 3 transferencias, 3 create, 0 review", () => {
-  const p = plan(REAL_ITEMS);
+test("synthetic regression: 9 movimientos → 3 transferencias, 3 create, 0 review", () => {
+  const p = plan(EXAMPLE_ITEMS);
   assert.deepEqual(p.counts, {
     create: 3,
     link: 0,
@@ -547,19 +547,19 @@ test("regresión sintética: 9 movimientos → 3 transferencias, 3 create, 0 rev
   assert.ok(reasonOf("cc-1").includes("monto exacto"));
   assert.deepEqual(p.creates.map((c) => c.externalId).sort(), ["cc-4", "cc-5", "cc-6"]);
   assert.ok(p.creates.every((c) => c.type === "expense"));
-  const rev = plan([...REAL_ITEMS].reverse());
+  const rev = plan([...EXAMPLE_ITEMS].reverse());
   assert.deepEqual(
     rev.actions.map((a) => [a.kind, a.reason]),
     p.actions.map((a) => [a.kind, a.reason]),
   );
 });
 
-test("regresión sintética: sin los pares exactos, dos débiles del mismo nivel → review", () => {
+test("synthetic regression: sin los pares exactos, dos débiles del mismo nivel → review", () => {
   const p = plan(pick("cc-1", "cc-3", "vi-usd-1"));
   assert.deepEqual(kinds(p).sort(), ["review", "review", "review"]);
 });
 
-test("regresión sintética: fuerte único gana sobre débil", () => {
+test("synthetic regression: fuerte único gana sobre débil", () => {
   const p = plan(pick("cc-1", "vi-clp-1", "vi-usd-1"));
   assert.equal(p.counts.review, 0);
   assert.equal(p.counts.transfer, 1);
@@ -570,8 +570,8 @@ test("regresión sintética: fuerte único gana sobre débil", () => {
   assert.equal(p.creates[0].externalId, "vi-usd-1");
 });
 
-test("regresión sintética: par no listado → create, no review", () => {
-  const gb = realAcc("gb", "GBP", "credit_card", "GBP");
+test("synthetic regression: par no listado → create, no review", () => {
+  const gb = exampleAcc("gb", "GBP", "credit_card", "GBP");
   const items = [
     { account: A, movement: mv({ description: "PAGO TARJETA X", direction: "out", amountMinor: BigInt(100000) }) },
     { account: gb, movement: mv({ description: "PAGO TEF", direction: "in", amountMinor: BigInt(10000) }) },
@@ -630,8 +630,8 @@ test("D9 #45: exacto único gana sobre débil; dos débiles → review", () => {
 });
 
 // --- Wise ronda 2 (#47): envío puente Banco de Chile → Wise → Santander ---
-const SANT = realAcc("sant-eur", "Santander EUR", "checking", "EUR");
-const SANT_IN = real(
+const SANT = exampleAcc("sant-eur", "Santander EUR", "checking", "EUR");
+const SANT_IN = example(
   SANT,
   "TRANSFER:7000001:target",
   "2025-08-30",
@@ -646,20 +646,20 @@ const santIn = (counterAmount?: ExternalMovement["counterAmount"]) => ({
 });
 const SANT_IN_CA = santIn(CLP_1200000);
 
-test("puente sintético: TRASPASO A:WISE CHILE SPA -1.200.000 CLP + Santander +1.000 EUR → transfer entre monedas", () => {
+test("synthetic bridge: TRASPASO A:WISE CHILE SPA -1.200.000 CLP + Santander +1.000 EUR → transfer entre monedas", () => {
   const p = plan([...pick("cc-5"), SANT_IN]);
   assert.deepEqual(kinds(p), ["transfer"]);
   assert.ok(p.actions[0].reason.includes("entre monedas, tasa 1.200 CLP/EUR"));
 });
 
-test("puente sintético: entre corridas, la pata CLP creada por bank-sync se convierte", () => {
+test("synthetic bridge: entre corridas, la pata CLP creada por bank-sync se convierte", () => {
   const p = plan([SANT_IN], {
     windowTxs: [bchExpense(1200000, { note: "TRASPASO A:WISE CHILE SPA" })],
   });
   assert.deepEqual(kinds(p), ["convert:transfer"]);
 });
 
-test("puente sintético: sin counterAmount, TRASPASO A:TITULAR EJEMPLO (1.400 CLP/EUR) da ambigüedad; la banda acotada la resuelve", () => {
+test("synthetic bridge: sin counterAmount, TRASPASO A:TITULAR EJEMPLO (1.400 CLP/EUR) da ambigüedad; la banda acotada la resuelve", () => {
   const items = [...pick("cc-5", "cc-6"), SANT_IN];
   const p = plan(items);
   assert.ok(kinds(p).every((k) => k === "review"));
@@ -730,13 +730,13 @@ test("BS-8: counterAmount inválido se ignora sin romper", () => {
 });
 
 test("BS-8: dos salidas con el mismo monto exacto → review (1 a 1)", () => {
-  const cc9 = real(BCH, "cc-9", "2025-09-01", "out", 1200000, "TRASPASO A:WISE CHILE SPA");
+  const cc9 = example(BCH, "cc-9", "2025-09-01", "out", 1200000, "TRASPASO A:WISE CHILE SPA");
   const p = plan([...pick("cc-5"), cc9, SANT_IN_CA]);
   assert.deepEqual(kinds(p), ["review", "review", "review"]);
 });
 
 test("BS-8: sin glosa de transferencia en la contraparte no se empareja", () => {
-  const ccx = real(BCH, "cc-x", "2025-09-02", "out", 1200000, "COMPRA SUPERMERCADO");
+  const ccx = example(BCH, "cc-x", "2025-09-02", "out", 1200000, "COMPRA SUPERMERCADO");
   const p = plan([ccx, SANT_IN_CA]);
   assert.deepEqual(kinds(p), ["create", "create"]);
 });

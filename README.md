@@ -32,10 +32,14 @@ Deploy y configuración de producción (OAuth de Google, migraciones, smoke test
 | `pnpm dev` | Servidor de desarrollo |
 | `pnpm build` / `pnpm start` | Build y servidor de producción |
 | `pnpm lint` | ESLint |
-| `pnpm typecheck` | `tsc --noEmit` |
+| `pnpm typecheck` | `next typegen` + `tsc --noEmit` |
 | `pnpm test` | Tests unitarios (`node --test`) |
 | `pnpm check` | lint + typecheck + test + build |
 | `pnpm db:generate` | Genera migraciones SQL con drizzle-kit |
 | `pnpm db:migrate` | Aplica las migraciones (usa `DATABASE_URL_UNPOOLED`) |
 | `pnpm db:studio` | Drizzle Studio |
 | `pnpm bank-sync` | Sincroniza movimientos bancarios desde tu máquina ([guía](docs/bank-sync.md)) |
+
+## License and sample data
+
+[MIT](LICENSE). Financial fixtures are synthetic. Publication targets the existing `gsulloa/moneytor` repository with rewritten development history that preserves its evolution while excluding sensitive versions. The original private repository’s GitHub conversations, pull-request refs and prior revisions are not imported; see [publication notes](docs/publication.md).

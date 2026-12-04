@@ -112,7 +112,7 @@ Para cada movimiento decide la primera regla que aplica:
 | 6 | Glosa de transferencia y la contraparte ya existe suelta (ingreso o gasto) en otra cuenta, ±3 días: misma moneda y mismo monto, o `counterAmount` exacto contra la pata guardada (`amount_minor` en la moneda de su cuenta), o, si no hay ningún candidato con monto exacto, monedas distintas con glosa también en la nota existente y tasa dentro de la banda `fx` | `convert:transfer` si la creó bank-sync; `review` si es manual, de Excel o ambigua |
 | 7 | Nada de lo anterior | `create` (`out` → gasto, `in` → ingreso) |
 
-**Adopción (4b) y por qué no se guarda otro id.** Un movimiento de moneytor tiene un solo `external_id`. Reemplazar el de Wise por el del banco rompería la siguiente corrida de Wise (no encontraría `<id>:target` y duplicaría), y guardar ambos exigiría una columna nueva. Por eso la adopción no escribe: se recalcula igual en cada corrida (determinista) y la transferencia Banco de Chile → Santander sigue siendo una sola. Costo aceptado: si hay dos envíos del mismo monto a ±3 días, el par queda en `review` en cada corrida (seguro: nunca duplica). Desde #113 también se adopta la llegada importada desde el `.xls` de Santander. Si esa llegada ya está pareada como transferencia (p. ej. Banco de Chile → Santander), Wise da `skip:existing`. Re-correr Wise dentro de la ventana de 30 días no recrea el ingreso. Costo aceptado: un abono no relacionado del mismo monto a ±3 días se toma como la llegada; es seguro, porque no duplica.
+**Adopción (4b) y por qué no se guarda otro id.** Un movimiento de moneytor tiene un solo `external_id`. Reemplazar el de Wise por el del banco rompería la siguiente corrida de Wise (no encontraría `<id>:target` y duplicaría), y guardar ambos exigiría una columna nueva. Por eso la adopción no escribe: se recalcula igual en cada corrida (determinista) y la transferencia Banco de Chile → Santander sigue siendo una sola. Costo aceptado: si hay dos envíos del mismo monto a ±3 días, el par queda en `review` en cada corrida (seguro: nunca duplica). También se adopta la llegada importada desde el `.xls` de Santander. Si esa llegada ya está pareada como transferencia (p. ej. Banco de Chile → Santander), Wise da `skip:existing`. Re-correr Wise dentro de la ventana de 30 días no recrea el ingreso. Costo aceptado: un abono no relacionado del mismo monto a ±3 días se toma como la llegada; es seguro, porque no duplica.
 
 **Mismo tipo** en el enlace: una salida calza con un gasto o con una pata `out` de transferencia; una entrada, con un ingreso o una pata `in`. Así también se enlazan transferencias registradas a mano.
 
@@ -198,9 +198,9 @@ Solo estas tres listas, nada más (datos inventados):
 - `examples`: hasta 150 glosas del historial.
 - `items`: hasta 200 pendientes.
 
-**Las glosas se envían completas, sin enmascarar**, por decisión del usuario (uso personal): pueden incluir nombres, RUT u otros datos que la glosa traiga. Los logs, avisos, errores y la tabla del dry-run también las muestran completas (#102). El `reason` que devuelve Codex se sanea antes de guardarse (una línea, sin caracteres de control, máx. 120).
+**Las glosas se envían completas, sin enmascarar**, en el modo local de la herramienta: pueden incluir nombres, RUT u otros datos que la glosa traiga. Los logs, avisos, errores y la tabla del dry-run también las muestran completas. El `reason` que devuelve Codex se sanea antes de guardarse (una línea, sin caracteres de control, máx. 120).
 
-**No se envía:** email, `userId`, UUIDs, `external_id`, `source`, nombres de cuenta, tipo de cuenta, saldos, montos, monedas ni fechas. Esto es más restrictivo que la propuesta original de #94 (que enviaba monto, moneda, fecha y tipo de cuenta).
+**No se envía:** email, `userId`, UUIDs, `external_id`, `source`, nombres de cuenta, tipo de cuenta, saldos, montos, monedas ni fechas. Esto es más restrictivo que la propuesta original de implementación previa (que enviaba monto, moneda, fecha y tipo de cuenta).
 
 Protecciones del proceso: `--ephemeral`, `--sandbox read-only`, directorio de trabajo temporal vacío, prompt por stdin (no por argv) y entorno por lista blanca (sin `DATABASE_URL*`, claves de bancos ni tokens de Gmail).
 
@@ -232,7 +232,7 @@ pnpm bank-sync fake --email tu@email.com --file fixtures/fake-d9-run2.json --fro
 
 ## Bandeja «Por revisar» (app)
 
-Con `--commit` (también en las corridas programadas), los movimientos que el motor deja en `review` se guardan en la tabla `sync_reviews` y se resuelven en `/movimientos/por-revisar` (#115). Con dry-run no se escribe nada.
+Con `--commit` (también en las corridas programadas), los movimientos que el motor deja en `review` se guardan en la tabla `sync_reviews` y se resuelven en `/movimientos/por-revisar`. Con dry-run no se escribe nada.
 
 - **Qué se guarda:** los `review` que el usuario puede resolver (`link_*`, `adopt_*`, `transfer_ambiguous`, `counterpart_*`, `provider_flag`). Los de validación (monto inválido, fuera del rango, sin identificador, dirección o estado inválidos, repetido en el lote) son errores del proveedor y quedan solo en la salida.
 - **Upsert idempotente** por `(cuenta, external_id)`: cada corrida refresca el motivo y los candidatos y conserva «en revisión desde».
@@ -295,7 +295,7 @@ Nunca empareses el monto de A directo con B: la tasa implícita sale mal aunque 
 
 - `--save-session` guarda el estado del navegador en `.bank-sync/sessions/` (carpeta 0700, archivo 0600). `.bank-sync/` está en `.gitignore`. La sesión se guarda **apenas termina el login** y otra vez al terminar bien: si la corrida falla después, no hay que volver a iniciar sesión. Si el error ocurre con el navegador abierto, el mensaje aparece **antes** de «Cerrando el navegador…» (un cierre por error no es un deslogueo).
 - `--capture <carpeta>` debe estar **dentro de `.bank-sync/`** (por ejemplo `.bank-sync/captures`) o **fuera del repo**; cualquier otra ruta dentro del repo es un error de uso. Cada archivo queda 0600.
-- Logs, tablas, avisos, errores, capturas y diagnósticos se muestran **sin enmascarar** (herramienta personal, #102): glosas, nombres, RUT, números de cuenta y tarjeta, emails y montos aparecen completos. Solo se ocultan los secretos (`***`), mediante el scrubber `createSecretScrubber()` de `scripts/bank-sync/core/secrets.ts`:
+- Logs, tablas, avisos, errores, capturas y diagnósticos se muestran **sin enmascarar** (herramienta personal): glosas, nombres, RUT, números de cuenta y tarjeta, emails y montos aparecen completos. Solo se ocultan los secretos (`***`), mediante el scrubber `createSecretScrubber()` de `scripts/bank-sync/core/secrets.ts`:
   - las claves de `params` con `secret: true` (se registran solas);
   - los secretos que el proveedor registre con `ctx.secret(...)` (tokens, firmas SCA);
   - en JSON, cualquier clave tipo `password`, `clave`, `token`, `secret`, `authorization`, `cookie`, `session` o `storage`.
@@ -594,7 +594,7 @@ Tras cargar el home, el proveedor espera hasta 15 s a que aparezca «Mi Cuenta»
   campo RUT, «Clave internet» o «Ingresar» no aparecen (timeout) **antes** de enviar la clave.
 
 En todos los casos **no se envió la clave**. Un texto suelto con «mantención» en una página normal ya
-no se reporta como mantención (#90). `antibot` no pausa la agenda y se reintenta en la próxima corrida
+no se reporta como mantención. `antibot` no pausa la agenda y se reintenta en la próxima corrida
 (`blocked` queda reservado a «clave bloqueada»). No se reintenta el envío de la clave (máximo un login
 por corrida); los timeouts posteriores al envío conservan su clasificación.
 
@@ -637,7 +637,7 @@ Los selectores y tiempos están en `providers/falabella/selectors.ts` (`overlay`
   diagnóstico `sesion-no-reconocida` (texto, sin captura; su meta incluye `clientAreaMarkers` y `viaMiCuenta`).
   Si la verificación termina en una página de error de Chrome (`chromewebdata/`) o en un error
   de red, se reintenta **solo la navegación** una vez (pausa de 3–6 s). Si sigue fallando, termina con
-  `network` (16) sin ingresar la clave (#96).
+  `network` (16) sin ingresar la clave.
   Con la agenda (09:30 y 21:00) la sesión guardada tiene ~12 h y lo esperable es que el banco ya la
   haya caducado y no sirva; el log indica la antigüedad del archivo y la ruta donde quedó la
   verificación. La reutilización sigue por confirmar.
@@ -665,7 +665,7 @@ Texto del home leído en la misma visita que los productos: «Saldo contable» d
 - Los pendientes de confirmación solo entran con `--include-pending` (con la fecha de hoy; pueden
   duplicarse cuando el banco los confirme).
 
-#### Paginación de la CMR (#137, #141)
+#### Paginación de la CMR
 
 - Solo **clics de UI** sobre «avanzar»; el estado (número de página, botones habilitados), las tablas y la cabecera
   se leen del DOM renderizado en una sola lectura. No se usan APIs internas, cookies ni storage.
@@ -710,19 +710,19 @@ El banco no entrega ids: se usa un hash estable. Cuenta: fecha y hora, monto, gl
 fecha, glosa, monto total, número de cuotas, persona e índice entre iguales del día.
 
 Las tablas o páginas **idénticas** (mismos encabezados y filas, en orden) dentro de una misma lectura se
-descartan (`mergeCmrPages`, #118) y se avisa en el log: releer una página daría índices de repetición nuevos y,
+descartan (`mergeCmrPages`) y se avisa en el log: releer una página daría índices de repetición nuevos y,
 con ellos, `external_id` nuevos (duplicados). Nunca se descartan filas sueltas: dos compras iguales el mismo día
 son reales. Las páginas de un estado de cuenta se concatenan en orden y el índice entre iguales se cuenta sobre el
 estado de cuenta completo: dos compras idénticas en páginas distintas tienen ids distintos, iguales a los que daría
 una sola tabla. Las filas de la página 1, que antes era lo único que se leía, conservan su id.
 
-Las filas que la app marcó como duplicado (`duplicate_of`, #118) cuentan como «ya existe» por `external_id` y no
+Las filas que la app marcó como duplicado (`duplicate_of`) cuentan como «ya existe» por `external_id` y no
 son candidatas para enlazar ni convertir.
 
 ### Privacidad
 
 La glosa, el RUT, el número de cuenta y los nombres se muestran completos en logs, tabla y capturas
-(herramienta personal, #102); la base guarda la glosa completa. Las capturas no se commitean.
+(herramienta personal); la base guarda la glosa completa. Las capturas no se commitean.
 
 ### Si el banco cambia la página
 
@@ -948,7 +948,7 @@ falta, se compara su nombre con el del titular (leído de la respuesta de perfil
 crean cuenta destinatario: pagados con saldo son un gasto del balance; como puente no se importan
 desde Wise (el gasto ya está en tu banco).
 
-#### Envío a una cuenta propia que ya sincroniza su banco (#113)
+#### Envío a una cuenta propia que ya sincroniza su banco
 
 El destinatario puede tener dos enlaces: `wise:recipient:…` y el del banco o import
 (`santander-es:cc:…`). Antes de crear, la pata `:target` busca la llegada en esa cuenta (monto exacto
@@ -1001,12 +1001,12 @@ ingreso.
 - las capturas enmascaran `title` y `shortTitle` (salvo los nombres de tus jars), nombres de
   destinatarios y titulares, emails, IBAN, números de cuenta y BIC;
 - no guardan `note`, adjuntos ni direcciones;
-- logs y tabla muestran nombres e IBAN sin enmascarar (#102); el token y la firma SCA sí se ocultan;
+- logs y tabla muestran nombres e IBAN sin enmascarar; el token y la firma SCA sí se ocultan;
 - `gateway-paths.json` lista las rutas `/gateway/*` vistas y, por fase, las llamadas `xhr`/`fetch` a
   wise.com, con los ids reemplazados;
 - la sesión queda en un archivo con permisos 0600 dentro de `.bank-sync/`.
 
-**Primera corrida tras #47:**
+**Primera corrida con el modo puente:**
 
 ```bash
 pnpm bank-sync wise --email tu@email.com --headful --save-session --link --capture .bank-sync/captures
@@ -1120,10 +1120,10 @@ con `providers/wise/mock-server.ts`; ver `providers/wise/fixtures/SOURCE.md`.
 > El token de la API vive en el `sessionStorage` de la pestaña del login. Al controlar esa pestaña con
 > CDP, el antibots (tipo Akamai) deja de servir los datos. No se intenta evadirlo. **La forma
 > recomendada es exportar «Movimientos» (.xls) desde la web de Santander y subirla en
-> `/movimientos/importar`** (BS-12, #58; ver «Importar la exportación desde la web»). El proveedor CLI se
+> `/movimientos/importar`** (BS-12; ver «Importar la exportación desde la web»). El proveedor CLI se
 > conserva, pero no se recomienda.
 
-Proveedor `santander-es` (BS-10, #53) para la banca online de particulares
+Proveedor `santander-es` (BS-10) para la banca online de particulares
 (`particulares.bancosantander.es/oneweb`). Solo funciona con `--connect`: el login está en web
 components con shadow DOM y exige SCA (PSD2), así que lo haces tú en tu Chrome.
 
@@ -1184,7 +1184,7 @@ ambos órdenes (paso 4b):
 ### Privacidad
 
 En `--capture` se guarda `****4242` y `[redactado]` en `holder`, `destName`, `sourceIBAN` y `destIBAN`
-(scrub de la captura). Los logs y la tabla muestran IBAN y nombres completos (#102).
+(scrub de la captura). Los logs y la tabla muestran IBAN y nombres completos.
 
 ### Importar la exportación desde la web (recomendado)
 

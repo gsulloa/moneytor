@@ -44,3 +44,6 @@ next-env.d.ts
 # bank-sync (scripts locales; ver docs/bank-sync.md)
 /.bank-sync/
 /scripts/bank-sync/rules.json
+
+# Local agent plans and private development artifacts are not publication inputs.
+/.claude/

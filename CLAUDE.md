@@ -42,55 +42,6 @@ Drizzle ORM + drizzle-kit, zod, Neon Auth (Google). Deploy en Vercel Hobby.
 | `pnpm categorize-suggest` | Propuestas de categoría con Codex local (`--email …`; dry-run por defecto, `--commit` escribe). Ver `docs/bank-sync.md` |
 | `pnpm receipts-sync` | Tickets de compra desde Gmail (`auth` una vez; `mercadona --email …` en dry-run). Ver `docs/receipts.md` |
 
-## Pipeline de agentes
-
-Antes de **cualquier tarea de desarrollo** (feature, fix, chore sobre una issue),
-lee `.claude/pipeline/PIPELINE.md` completo y síguelo. El hilo principal orquesta;
-no implementa.
-
-| Etapa | Agente | Modelo |
-|---|---|---|
-| 1. Plan | `planner` | opus |
-| 2. Implementación | `coder` | sonnet |
-| 3. PR draft | orquestador (push + `gh pr create --draft`) | — |
-| 4. Verificación y review | `reviewer` | sonnet |
-| 5. Fix (máx. 1 ronda) | `coder` en modo fix, luego `reviewer` re-verifica una vez | sonnet |
-
-Los gates (plan, PR, hallazgos, cierre) son **automáticos**: solo hay pausa si el
-planner devuelve `BLOCKED — QUESTIONS:`. Con `VERDICT: WORKS` la PR pasa a ready;
-el merge sigue la regla de abajo.
-Una rama por issue (`feat/<issue>-<slug>`) desde `main`; nunca commitear en `main`.
-
-### Regla de merge
-
-- El orquestador (hilo principal) **puede mergear** una PR
-  (`gh pr merge --squash --delete-branch`) solo si se cumplen **todas**:
-  - el reviewer devolvió `VERDICT: WORKS`;
-  - CI / `pnpm check` en verde;
-  - la PR no es draft.
-- Tras mergear: actualiza `main` en local y verifica que `pnpm check` siga verde. Si
-  se rompe, abre una PR de fix de inmediato.
-- Los subagentes (planner, coder, reviewer) **nunca** mergean.
-- Nunca force-push a `main` ni merge con checks en rojo.
-
-### Cómo lanzar agentes
-
-- Toda tarea se ejecuta con subagentes. Planeación y exploración usan el último
-  modelo de Opus; implementación, review y fixes usan Sonnet (como en la tabla).
-- Si el usuario pide "lanzar agentes" para issues: un agente por issue, en segundo
-  plano, con `isolation: worktree` cuando corren varios en paralelo. Cada agente
-  sigue este CLAUDE.md y `PIPELINE.md` completos (plan → código → PR draft → review →
-  máx. 1 fix → ready).
-  - Por defecto, salvo que el usuario diga otra cosa: agentes Opus con esfuerzo medio
-    cuando pide orquestar agentes, y modo bypass permissions.
-  - "Con las mismas reglas de hasta ahora" significa exactamente esta sección más
-    Seguridad y Bancos.
-- El handoff a cada agente debe ser explícito: número de issue, nombre de rama, ruta
-  del plan, número de PR. Los agentes no comparten contexto.
-- Tras crear cada issue o PR, agrega la entrada a la bitácora diaria (regla global).
-- En las issues de orquestación (#28 bank-sync y la de la app), actualiza el estado
-  de la sub-issue con el skill `orchestration-issues`.
-
 ## Convenciones de código
 
 - **Server Components por defecto.** `"use client"` solo para interactividad real.
@@ -179,3 +130,7 @@ Reglas para scrapers e inspección de bancos. Detalle en `docs/bank-sync.md`.
 - Commits y títulos de PR: **inglés** (Conventional Commits).
 - Descripciones de PR, issues y comentarios: **español**.
 - UI de la app: **español** (es-CL).
+
+## Publicación e historial saneado
+
+El destino es el repositorio existente `gsulloa/moneytor`. La historia de desarrollo se conserva reescrita: autores, fechas, mensajes y merges se mantienen, y se excluyen las versiones con datos financieros y los planes privados. Los fixtures usan ejemplos inventados. Antes de hacerlo público, verificar también la purga de refs de PR, commits cacheados, conversaciones y revisiones anteriores de texto en GitHub. Ver `docs/publication.md`.

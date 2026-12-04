@@ -4,6 +4,7 @@ import { BankSyncError } from "../../core/errors.ts";
 import { createWiseClient, resolveBaseUrl, retryDelayMs } from "./client.ts";
 import type { FetchLike } from "./client.ts";
 
+// Synthetic marker used only by the injected mock fetch implementation.
 const TOKEN = "test-token";
 const SIG = "firma-base64-xyz";
 const BASE = "https://api.wise.com";
