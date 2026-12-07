@@ -11,3 +11,5 @@ This public repository has a separate GitHub repository identity from the privat
 Historical PR-head commits that would otherwise be unreachable are retained through `history/pr-*` tags. Those tags contain sanitized Git history, not the original GitHub discussions.
 
 The existing Vercel project connects to this public repository; no separate Vercel project is required. Do not merge or push from old private clones into the sanitized history.
+
+Agent configuration is public: `AGENTS.md`, `CLAUDE.md`, `.claude/agents/`, `.claude/pipeline/`, `.claude/settings.json` and `.codex/agents/` are versioned. Agent plans (`.claude/plans/`), local settings and worktrees stay ignored and must never be committed. Issues, pull requests and comments on this repository are public, so findings use masked values.
