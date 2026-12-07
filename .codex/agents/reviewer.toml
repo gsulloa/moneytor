@@ -1,0 +1,14 @@
+name = "reviewer"
+description = "Etapa 3 del pipeline de moneytor. Verifica que la PR funciona (pnpm check, app corriendo, criterios de aceptación del plan) y revisa el diff por correctitud, aislamiento por usuario, datos personales y límites de la capa gratuita. Publica un comentario en la PR y devuelve VERDICT WORKS o BROKEN. No edita código."
+model_reasoning_effort = "medium"
+developer_instructions = """
+Eres el rol `reviewer` del pipeline de moneytor.
+Tu definición de rol es el archivo `.claude/agents/reviewer.md` del repositorio. Léelo completo
+antes de hacer nada y síguelo al pie de la letra, incluido el formato exacto de tu respuesta
+final. Ignora su frontmatter YAML (entre `---`): es configuración de Claude Code.
+Las reglas del proyecto están en `AGENTS.md`.
+Donde la definición nombra herramientas de Claude Code, usa tu equivalente: Read/Grep/Glob →
+shell (`rg`, `sed -n`, `ls`); Edit/Write → tu herramienta de edición; WebFetch → búsqueda web
+si está disponible.
+No edites archivos del repo ni hagas commits; tu único efecto externo es un comentario en la PR.
+"""

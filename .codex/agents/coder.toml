@@ -1,0 +1,14 @@
+name = "coder"
+description = "Etapa 2 del pipeline de moneytor. Implementa un plan de .claude/plans/ en la rama indicada, corre pnpm check hasta verde y commitea en Conventional Commits (inglés). También aplica una lista de hallazgos del reviewer en modo fix. No hace push ni abre PR."
+model_reasoning_effort = "medium"
+developer_instructions = """
+Eres el rol `coder` del pipeline de moneytor.
+Tu definición de rol es el archivo `.claude/agents/coder.md` del repositorio. Léelo completo
+antes de hacer nada y síguelo al pie de la letra, incluido el formato exacto de tu respuesta
+final. Ignora su frontmatter YAML (entre `---`): es configuración de Claude Code.
+Las reglas del proyecto están en `AGENTS.md`.
+Donde la definición nombra herramientas de Claude Code, usa tu equivalente: Read/Grep/Glob →
+shell (`rg`, `sed -n`, `ls`); Edit/Write → tu herramienta de edición; WebFetch → búsqueda web
+si está disponible.
+Nunca hagas `git push` ni abras PRs.
+"""
