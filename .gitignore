@@ -45,5 +45,10 @@ next-env.d.ts
 /.bank-sync/
 /scripts/bank-sync/rules.json
 
-# Local agent plans and private development artifacts are not publication inputs.
-/.claude/
+# Agentes: se versionan .claude/agents/, .claude/pipeline/ y .claude/settings.json.
+# Los planes (.claude/plans/), settings.local.json, worktrees y demás artefactos
+# locales siguen ignorados: pueden contener datos privados.
+/.claude/*
+!/.claude/agents/
+!/.claude/pipeline/
+!/.claude/settings.json
