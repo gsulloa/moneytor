@@ -123,6 +123,7 @@ function setup(
     goto: async (url: string) => {
       assert.equal(url, SAN_HOME_URL);
       gotos++;
+      events.push("goto");
       current =
         opts.loggedIn === false ? SAN_HOME_URL : `${SAN_ORIGIN}/oneweb/global-position`;
       return null;
@@ -326,7 +327,7 @@ test("la ruta antigua de gp sigue funcionando", async () => {
 test("modal: handler antes de navegar, un cierre y se quita al final", async () => {
   const s = setup({ promo: "closable" });
   await run(s, { from: "2026-10-27", to: "2026-10-31" });
-  assert.deepEqual(s.events.slice(0, 4), ["install", "promoClose", "topTrigger", "topOption"]);
+  assert.deepEqual(s.events.slice(0, 5), ["goto", "install", "promoClose", "topTrigger", "topOption"]);
   assert.equal(s.events[s.events.length - 1], "remove");
   assert.equal(s.events.filter((e) => e === "promoClose").length, 1);
 });

@@ -159,8 +159,9 @@ export function createSantanderEsProvider(deps: SantanderEsDeps = {}): BankProvi
       page = (await ctx.browser()).page;
       page.on("response", onResponse);
       ui = (deps.ui ?? createSanUi)(page);
-      await ui.installPromoHandler();
       await verifySantanderSession(ctx, page);
+      // solo con la sesión ya iniciada: durante login/SCA el handler podría cerrar un diálogo de espera
+      await ui.installPromoHandler();
       const pause = deps.pause ?? ((c: ProviderContext) => c.humanPause(SAN_PAUSE.min, SAN_PAUSE.max));
       await pause(ctx);
       promo = await dismissPromoWith(ui, { log: ctx.log });

@@ -88,7 +88,7 @@ export function createDiagnostics(opts: {
         );
         if (html !== null) await write("section.html", opts.scrubber.text(html));
         if (hasAria) {
-          const aria = input.aria as string;
+          const aria = stripAriaUrlQueries(input.aria as string);
           await write(
             "aria.yml",
             opts.scrubber.text(aria.slice(0, MAX_DIAG_ARIA)) +
@@ -121,6 +121,11 @@ export function sanitizeDiagHtml(html: string, max: number): string {
     .replace(/>\s+</g, "><");
   if (clean.length <= max) return clean;
   return clean.slice(0, max) + `\n<!-- … HTML truncado a ${max} caracteres -->`;
+}
+
+/** Recorta query y fragmento de las líneas `/url:` del snapshot ARIA (pueden traer tokens o ids de sesión). */
+export function stripAriaUrlQueries(aria: string): string {
+  return aria.replace(/^(\s*-?\s*\/url:\s*)(\S*?)[?#]\S*$/gm, "$1$2");
 }
 
 /** host + pathname sin query, hash ni ids de sesión. */

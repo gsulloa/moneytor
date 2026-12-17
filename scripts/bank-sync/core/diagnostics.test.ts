@@ -187,6 +187,21 @@ test("save con aria escribe aria.yml 0600 con secretos ocultos", async () => {
   assert.equal(meta.ariaTruncated, false);
 });
 
+test("aria.yml recorta query y fragmento de las líneas /url:", async () => {
+  const root = tmp();
+  const shown = (await make(root, logger(), createSecretScrubber()).save({
+    name: "aria-url",
+    meta: {},
+    text: "x",
+    aria: '- link "Cuentas":\n  - /url: /oneweb/accounts?sid=inventado-999#frag\n  - /url: https://example.test/a',
+  })) as string;
+  const body = readFileSync(join(root, shown, "aria.yml"), "utf8");
+  assert.ok(!body.includes("inventado-999"));
+  assert.ok(!body.includes("frag"));
+  assert.ok(body.includes("/url: /oneweb/accounts\n"));
+  assert.ok(body.includes("/url: https://example.test/a"));
+});
+
 test("aria largo se trunca y marca ariaTruncated", async () => {
   const root = tmp();
   const shown = (await make(root).save({
