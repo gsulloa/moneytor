@@ -2,14 +2,16 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BankSyncError } from "../../core/errors.ts";
 import type { ProviderContext } from "../../core/provider.ts";
-import { SAN_MENU_ACCOUNTS_BUTTON, SAN_MENU_ACCOUNTS_ITEM, SAN_MSG } from "./config.ts";
+import { SAN_MSG } from "./config.ts";
 import {
   classifySantanderUrl,
+  dismissPromoWith,
   isGlobalPosition,
-  navigateToAccounts,
+  navigateToAccountsWith,
+  SanNavFailure,
   verifySantanderSession,
 } from "./session.ts";
-import type { SanNavPage, SanSessionPage } from "./session.ts";
+import type { SanSessionPage, SanTarget, SanUi } from "./session.ts";
 
 const O = "https://particulares.bancosantander.es";
 
@@ -103,35 +105,139 @@ test("verifySantanderSession launch: la espera vencida se propaga sin reintento"
   assert.equal(f.gotos(), 1);
 });
 
-function navFake(itemVisible: boolean) {
-  const clicks: string[] = [];
-  const page = {
-    getByRole: (role: string, o: { name: string }) => ({
-      isVisible: async () => role === "menuitem" && itemVisible,
-      click: async () => {
-        clicks.push(`${role}:${o.name}`);
-      },
-    }),
-    waitForURL: async () => {},
-  } as unknown as SanNavPage;
-  return { page, clicks };
+type FakeUiOpts = {
+  visible?: SanTarget[];
+  clickable?: SanTarget[];
+  navigatesOn?: SanTarget | null;
+  promo?: "none" | "closable" | "stuck";
+  promoThrows?: boolean;
+};
+
+function fakeUi(opts: FakeUiOpts = {}) {
+  const visible = new Set<SanTarget>(opts.visible ?? []);
+  const clickable = new Set<SanTarget>(opts.clickable ?? []);
+  const clicks: SanTarget[] = [];
+  let promoClicks = 0;
+  let atAccounts = false;
+  const ui: SanUi = {
+    url: () => "",
+    click: async (t) => {
+      clicks.push(t);
+      if (!clickable.has(t)) return false;
+      if (opts.navigatesOn === t) atAccounts = true;
+      return true;
+    },
+    isVisible: async (t) => visible.has(t),
+    waitForAccounts: async () => atAccounts,
+    promoVisible: async () => (opts.promo ?? "none") !== "none",
+    waitPromoVisible: async () => (opts.promo ?? "none") !== "none",
+    waitPromoHidden: async () => opts.promo === "closable",
+    clickPromoClose: async () => {
+      promoClicks++;
+      if (opts.promoThrows) throw new Error("boom");
+      return true;
+    },
+    installPromoHandler: async () => {},
+    removePromoHandler: async () => {},
+    ariaSnapshot: async () => "",
+  };
+  return { ui, clicks, promoClicks: () => promoClicks };
 }
 
-test("navigateToAccounts: submenú cerrado, clic en botón y luego en menuitem", async () => {
-  const { page, clicks } = navFake(false);
-  let pauses = 0;
-  await navigateToAccounts(page, async () => {
-    pauses++;
-  });
-  assert.deepEqual(clicks, [
-    `button:${SAN_MENU_ACCOUNTS_BUTTON}`,
-    `menuitem:${SAN_MENU_ACCOUNTS_ITEM}`,
-  ]);
-  assert.equal(pauses, 1);
+function pauses() {
+  let n = 0;
+  return {
+    pause: async () => {
+      n++;
+    },
+    count: () => n,
+  };
+}
+
+test("navigateToAccountsWith: barra superior completa", async () => {
+  const f = fakeUi({ clickable: ["topTrigger", "topOption"], navigatesOn: "topOption" });
+  const p = pauses();
+  const r = await navigateToAccountsWith(f.ui, p.pause);
+  assert.deepEqual(f.clicks, ["topTrigger", "topOption"]);
+  assert.equal(r.route, "top");
+  assert.equal(p.count(), 1);
 });
 
-test("navigateToAccounts: submenú abierto, solo menuitem", async () => {
-  const { page, clicks } = navFake(true);
-  await navigateToAccounts(page, async () => {});
-  assert.deepEqual(clicks, [`menuitem:${SAN_MENU_ACCOUNTS_ITEM}`]);
+test("navigateToAccountsWith: el disparador navega directo", async () => {
+  const f = fakeUi({ clickable: ["topTrigger"], navigatesOn: "topTrigger" });
+  const p = pauses();
+  const r = await navigateToAccountsWith(f.ui, p.pause);
+  assert.deepEqual(f.clicks, ["topTrigger"]);
+  assert.equal(r.route, "top");
+  assert.equal(p.count(), 0);
+});
+
+test("navigateToAccountsWith: falla el disparador y sigue por el menú lateral", async () => {
+  const f = fakeUi({ clickable: ["sideMenu", "sideSection", "sideItem"], navigatesOn: "sideItem" });
+  const r = await navigateToAccountsWith(f.ui, async () => {});
+  assert.deepEqual(f.clicks, ["topTrigger", "sideMenu", "sideSection", "sideItem"]);
+  assert.equal(r.route, "side");
+});
+
+test("navigateToAccountsWith: falla la opción y el item lateral ya está visible", async () => {
+  const f = fakeUi({
+    clickable: ["topTrigger", "sideItem"],
+    visible: ["sideItem"],
+    navigatesOn: "sideItem",
+  });
+  const r = await navigateToAccountsWith(f.ui, async () => {});
+  assert.deepEqual(f.clicks, ["topTrigger", "topOption", "sideItem"]);
+  assert.equal(r.route, "side");
+});
+
+test("navigateToAccountsWith: todo falla con SanNavFailure y sin repetir targets", async () => {
+  const f = fakeUi();
+  await assert.rejects(
+    navigateToAccountsWith(f.ui, async () => {}),
+    (e) =>
+      e instanceof SanNavFailure &&
+      e.trace.includes("top:topTrigger:fail") &&
+      e.trace.includes("side:sideMenu:fail"),
+  );
+  assert.equal(new Set(f.clicks).size, f.clicks.length);
+});
+
+function logs() {
+  const infos: string[] = [];
+  const warns: string[] = [];
+  const noop = () => {};
+  return {
+    infos,
+    warns,
+    log: { info: (m: string) => infos.push(m), warn: (m: string) => warns.push(m), error: noop, debug: noop },
+  };
+}
+
+test("dismissPromoWith: sin modal no clica", async () => {
+  const f = fakeUi({ promo: "none" });
+  const l = logs();
+  assert.equal(await dismissPromoWith(f.ui, { log: l.log }), "none");
+  assert.equal(f.promoClicks(), 0);
+});
+
+test("dismissPromoWith: modal cerrable, un clic", async () => {
+  const f = fakeUi({ promo: "closable" });
+  const l = logs();
+  assert.equal(await dismissPromoWith(f.ui, { log: l.log }), "closed");
+  assert.equal(f.promoClicks(), 1);
+  assert.equal(l.infos.length, 1);
+});
+
+test("dismissPromoWith: modal que no se cierra avisa una vez", async () => {
+  const f = fakeUi({ promo: "stuck" });
+  const l = logs();
+  assert.equal(await dismissPromoWith(f.ui, { log: l.log }), "still_visible");
+  assert.equal(f.promoClicks(), 1);
+  assert.deepEqual(l.warns, [SAN_MSG.promoStillVisible]);
+});
+
+test("dismissPromoWith: nunca lanza", async () => {
+  const f = fakeUi({ promo: "closable", promoThrows: true });
+  const l = logs();
+  assert.equal(await dismissPromoWith(f.ui, { log: l.log }), "still_visible");
 });

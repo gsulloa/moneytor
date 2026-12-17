@@ -1,7 +1,7 @@
 // Diagnóstico de fallos previos al login (siempre activo). El texto visible se guarda tal cual
 // (herramienta personal); HTML solo acotado y saneado de secciones sin formularios (opt-in por
 // diagnóstico, #141); nunca URL con query, cookies, storage, headers ni tokens, y los
-// secretos registrados se ocultan. Carpeta 0700 y archivos 0600 en `.bank-sync/diagnostics/`.
+// secretos registrados se ocultan; volcado ARIA opcional (`aria.yml`, truncado y con scrubber). Carpeta 0700 y archivos 0600 en `.bank-sync/diagnostics/`.
 import { existsSync, lstatSync, readdirSync, rmSync } from "node:fs";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -13,6 +13,7 @@ import type { SecretScrubber } from "./secrets.ts";
 
 export const MAX_DIAG_TEXT = 20_000;
 export const MAX_DIAG_HTML = 50_000;
+export const MAX_DIAG_ARIA = 100_000;
 
 export type DiagnosticMeta = Record<string, string | number | boolean | null | readonly string[]>;
 export type DiagnosticInput = {
@@ -23,6 +24,8 @@ export type DiagnosticInput = {
   /** HTML acotado de una sección SIN formularios de login (p. ej. la tabla de la CMR, #141); se sanea con
    *  `sanitizeDiagHtml` y pasa por el scrubber. */
   html?: string;
+  /** Volcado ARIA (`ariaSnapshot`) de la página; se trunca y pasa por el scrubber; nunca storage/cookies/headers. */
+  aria?: string;
   /** PNG; solo si el llamador garantiza que no hay datos tipeados. */
   screenshot?: Uint8Array | null;
 };
@@ -62,6 +65,8 @@ export function createDiagnostics(opts: {
             : null;
         const htmlMeta =
           html !== null ? { htmlTruncated: html.length > MAX_DIAG_HTML } : {};
+        const hasAria = typeof input.aria === "string" && input.aria !== "";
+        const ariaMeta = hasAria ? { ariaTruncated: (input.aria as string).length > MAX_DIAG_ARIA } : {};
         await write(
           "meta.json",
           JSON.stringify(
@@ -70,6 +75,7 @@ export function createDiagnostics(opts: {
               savedAt: when.toISOString(),
               textTruncated: truncated,
               ...htmlMeta,
+              ...ariaMeta,
             }),
             null,
             2,
@@ -81,6 +87,14 @@ export function createDiagnostics(opts: {
             (truncated ? `\n[… texto truncado a ${MAX_DIAG_TEXT} caracteres]` : ""),
         );
         if (html !== null) await write("section.html", opts.scrubber.text(html));
+        if (hasAria) {
+          const aria = stripAriaUrlQueries(input.aria as string);
+          await write(
+            "aria.yml",
+            opts.scrubber.text(aria.slice(0, MAX_DIAG_ARIA)) +
+              (aria.length > MAX_DIAG_ARIA ? `\n# … truncado a ${MAX_DIAG_ARIA} caracteres` : ""),
+          );
+        }
         if (input.screenshot && input.screenshot.length > 0) {
           await write("screenshot.png", input.screenshot);
         }
@@ -107,6 +121,11 @@ export function sanitizeDiagHtml(html: string, max: number): string {
     .replace(/>\s+</g, "><");
   if (clean.length <= max) return clean;
   return clean.slice(0, max) + `\n<!-- … HTML truncado a ${max} caracteres -->`;
+}
+
+/** Recorta query y fragmento de las líneas `/url:` del snapshot ARIA (pueden traer tokens o ids de sesión). */
+export function stripAriaUrlQueries(aria: string): string {
+  return aria.replace(/^(\s*-?\s*\/url:\s*)(\S*?)[?#]\S*$/gm, "$1$2");
 }
 
 /** host + pathname sin query, hash ni ids de sesión. */

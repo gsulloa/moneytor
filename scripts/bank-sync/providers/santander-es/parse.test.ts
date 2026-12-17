@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { SAN_NAV, SAN_NEVER_CLICK, SAN_ORIGIN, SAN_PROMO } from "./config.ts";
 import {
+  accountFromTransactions,
   accountingDateToIso,
+  createApiLog,
+  isAccountsUrl,
+  isForbiddenClick,
+  matchSanApi,
+  topLevelKeys,
   amountToMinor,
   counterpartyOf,
   filterRange,
@@ -172,4 +179,84 @@ test("pathTemplate oculta el IBAN y la query", () => {
     pathTemplate(`https://particulares.bancosantander.es/oneweb/api/v1/retail_accounts/${IBAN}/transactions?_offset=abc`),
     "/oneweb/api/v1/retail_accounts/{IBAN}/transactions",
   );
+});
+
+const API = `${SAN_ORIGIN}/oneweb/api`;
+
+test("matchSanApi", () => {
+  assert.deepEqual(matchSanApi(`${API}/v1/gp`), { kind: "gp" });
+  assert.deepEqual(matchSanApi(`${API}/syst/v1/gp/`), { kind: "gp" });
+  assert.deepEqual(matchSanApi(`${API}/syst/v1/gp`), { kind: "gp" });
+  assert.equal(matchSanApi(`${API}/syst/v1/oneweb_gp/debts/timeline/gp`), null);
+  assert.equal(matchSanApi(`${API}/v1/gpx`), null);
+  assert.equal(matchSanApi(`https://evil.com/oneweb/api/v1/gp`), null);
+  assert.deepEqual(matchSanApi(`${API}/v1/retail_accounts/${IBAN}`), { kind: "account" });
+  assert.deepEqual(matchSanApi(`${API}/v1/retail_accounts/${IBAN}/transactions?_offset=abc`), {
+    kind: "transactions",
+    offset: "abc",
+  });
+  assert.deepEqual(matchSanApi(`${API}/v1/retail_accounts/${IBAN}/transactions`), {
+    kind: "transactions",
+    offset: null,
+  });
+  assert.deepEqual(matchSanApi(`${API}/syst/v1/retail_accounts/${IBAN}/transactions/`), {
+    kind: "transactions",
+    offset: null,
+  });
+  assert.equal(matchSanApi("nope"), null);
+});
+
+test("isAccountsUrl", () => {
+  for (const p of ["/oneweb/accounts", "/oneweb/accounts/", "/oneweb/accounts/detail"]) {
+    assert.equal(isAccountsUrl(`${SAN_ORIGIN}${p}`), true, p);
+  }
+  for (const p of ["/oneweb/accountsx", "/oneweb/global-position"]) {
+    assert.equal(isAccountsUrl(`${SAN_ORIGIN}${p}`), false, p);
+  }
+  assert.equal(isAccountsUrl("https://evil.com/oneweb/accounts"), false);
+  assert.equal(isAccountsUrl("nope"), false);
+});
+
+test("accountFromTransactions", () => {
+  const page = parseTransactionsPage(fx("transactions-p1.json"));
+  const acc = accountFromTransactions(page);
+  assert.equal(acc?.ref, "santander-es:cc:4242");
+  assert.equal(acc?.currency, "EUR");
+  assert.equal(accountFromTransactions(null), null);
+  assert.equal(accountFromTransactions({ iban: null, rows: [], next: null, scaRequired: false }), null);
+  assert.equal(accountFromTransactions({ iban: "xx", rows: [], next: null, scaRequired: false }), null);
+});
+
+test("topLevelKeys", () => {
+  assert.deepEqual(topLevelKeys({ a: 1, b: 2 }), ["a", "b"]);
+  assert.deepEqual(topLevelKeys([1]), ["[array]"]);
+  assert.deepEqual(topLevelKeys(null), []);
+  assert.deepEqual(topLevelKeys({ a: 1, b: 2, c: 3 }, 2), ["a", "b"]);
+});
+
+test("createApiLog: dos tramos y descartadas", () => {
+  const log = createApiLog({ before: 2, after: 3 });
+  for (const e of ["a", "b", "c"]) log.push(e);
+  log.markNav();
+  for (const e of ["1", "2", "3", "4", "5"]) log.push(e);
+  assert.deepEqual(log.snapshot(), { before: ["a", "b"], after: ["3", "4", "5"], dropped: 3 });
+});
+
+test("isForbiddenClick", () => {
+  for (const n of ["Lo quiero", "Cerrar sesión", "Transferir"]) assert.equal(isForbiddenClick(n), true, n);
+  for (const n of ["Cerrar", "Close"]) assert.equal(isForbiddenClick(n), false, n);
+});
+
+test("SAN_PROMO.closeName", () => {
+  for (const n of ["Cerrar", "close", "Cerrar ventana"]) assert.ok(SAN_PROMO.closeName.test(n), n);
+  for (const n of ["Cerrar sesión", "Lo quiero"]) assert.ok(!SAN_PROMO.closeName.test(n), n);
+});
+
+test("SAN_NAV.accountsOption", () => {
+  for (const n of ["Cuentas", "Mis cuentas", "Ver todas las cuentas", "Cuenta corriente", "Cuentas, enlace de navegación"]) {
+    assert.ok(SAN_NAV.accountsOption.test(n), n);
+  }
+  for (const n of ["Certificados de cuenta", "Cuenta Nómina", ...SAN_NEVER_CLICK]) {
+    assert.ok(!SAN_NAV.accountsOption.test(n), n);
+  }
 });
