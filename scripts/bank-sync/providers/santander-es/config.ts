@@ -17,24 +17,30 @@ export const SAN_API = {
 
 /** Nombre accesible exacto del link de paginación (getByRole("link", { name, exact: true })). */
 export const SAN_MORE_LINK_NAME = "Ver más movimientos";
-/** Menú lateral: botón que expande «Cuentas» y menuitem que lleva a /oneweb/accounts (ir directo a la URL redirige sin cargar datos). */
-export const SAN_MENU_ACCOUNTS_BUTTON = "Cuentas";
-export const SAN_MENU_ACCOUNTS_ITEM = "Cuentas, enlace de navegación";
-
-/** Barra superior y menú lateral. Nombres accesibles (getByRole). */
+/** Barra superior y «Tus productos». Nombres accesibles (getByRole). */
 export const SAN_NAV = {
-  /** Disparador del desplegable «Cuentas ▾» (button, link o menuitem; exacto). */
+  /** Nombre accesible de la barra superior (navigation, exacto). */
+  mainNav: "mainMenuContainer",
+  /** Disparador del desplegable «Cuentas ▾» (button; exacto). */
   topTrigger: "Cuentas",
   /** Opción del desplegable / item que lleva a la lista o detalle de cuentas. */
   accountsOption:
-    /^(?:mis |ver (?:mis |todas (?:las|mis) )?)?cuentas?(?: corrientes?)?(?:, enlace de navegación)?$/i,
-  /** Hamburguesa del menú lateral. */
-  menuButton: /^(?:abrir )?men[uú](?: principal)?$/i,
+    /^(?:mis |ver (?:mis |todas (?:las|mis) )?|todas (?:las|mis) )?cuentas?(?: corrientes?)?(?:, enlace de navegación)?$/i,
+  /** Botón del grupo de cuentas en «Tus productos» («1 Cuenta», «2 Cuentas»). */
+  productsGroup: /^\s*\d+\s+cuentas?\s*$/i,
 } as const;
 
 /** Modal de publicidad: solo se cierra con su botón «X», nunca se acepta la oferta. */
 export const SAN_PROMO = {
-  dialogCss: '[role="dialog"], [role="alertdialog"], [aria-modal="true"]',
+  dialogCss:
+    '[role="dialog"]:not([aria-label^="men" i]), [role="alertdialog"]:not([aria-label^="men" i]), [aria-modal="true"]:not([aria-label^="men" i])',
+  /** Contenedores de navegación: nunca son un aviso. */
+  navExclude: 'nav, [role="navigation"], [role="menu"], [role="menubar"]',
+  /** Etiqueta del panel lateral «Menú» (no es un aviso). */
+  menuLabel: /^\s*men[uú](?!\p{L})/iu,
+  /** Atributos (class/id/data-testid) que delatan un botón de cerrar sin nombre accesible. */
+  closeAttr: /(?:^|[\s_-])(?:close|cerrar|dismiss)(?:$|[\s_-])|ico(?:n)?-?close|close-?ico(?:n)?/i,
+  geometry: { minRootW: 240, minRootH: 160, maxCloseSide: 64, maxCandidates: 60 },
   /** Diálogos que NO son publicidad (seguridad/SCA): nunca se cierran. */
   skipText: /clave|c[oó]digo|sms|santander key|firma|confirma/i,
   closeName:
@@ -58,13 +64,15 @@ export const SAN_TIMEOUTS = {
   promoAppear: 4_000,
   promoHide: 5_000,
   aria: 5_000,
+  promoHuman: 90_000,
+  promoPoll: 500,
 } as const;
 export const SAN_MAX_PAGES = 40;
 /** Respuestas de la API para el diagnóstico: primeras 50 antes de navegar a Cuentas, últimas 150 después. */
 export const SAN_API_LOG = { before: 50, after: 150 } as const;
 /** Pausa entre clics («ritmo humano»). */
 export const SAN_PAUSE = { min: 1500, max: 3500 } as const;
-/** Nunca se hace clic en estos (documentación + test: los únicos clics permitidos son los targets de SAN_NAV/menú lateral, el cerrar del modal y SAN_MORE_LINK_NAME). */
+/** Nunca se hace clic en estos (documentación + test: los únicos clics permitidos son los targets de SAN_NAV/«Tus productos», el cerrar del modal y SAN_MORE_LINK_NAME). */
 export const SAN_NEVER_CLICK = [
   "Transferir",
   "Bizum",
@@ -100,6 +108,9 @@ export const SAN_MSG = {
     "No se pudo llegar a «Cuentas» en el Chrome que abrió el script: la página de Santander cambió o un aviso la tapa. Este es el resultado del intento: no se reintenta. Revisa el diagnóstico local y usa el import del .xls en /movimientos/importar.",
   gpUnknownFormat:
     "Santander devolvió la posición global en un formato desconocido y la página de Cuentas no trajo la cuenta; corre con --capture y revisa.",
-  promoStillVisible:
-    "Santander: un aviso publicitario sigue abierto después de intentar cerrarlo con su botón «X»; se sigue igual.",
+  promoStillVisible: "Santander: el aviso publicitario sigue abierto; no se intenta llegar a «Cuentas».",
+  promoWaitHuman:
+    "Santander: hay un aviso publicitario que el script no pudo cerrar. Ciérralo con su «X» en la ventana de Chrome (no pulses el botón de la oferta).",
+  promoBlocked:
+    "Un aviso publicitario de Santander sigue tapando la página y no se cerró a tiempo. Ciérralo en Chrome y vuelve a correr.",
 } as const;

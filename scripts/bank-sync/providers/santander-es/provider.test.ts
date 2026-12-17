@@ -47,8 +47,8 @@ function setup(
     gp?: unknown;
     gpPath?: string;
     noTx?: boolean;
-    layout?: "top" | "side" | "broken";
-    promo?: "none" | "closable" | "stuck";
+    layout?: "top" | "products" | "broken";
+    promo?: "none" | "closable" | "stuck" | "user" | "late";
     realDir?: string;
   } = {},
 ) {
@@ -56,8 +56,14 @@ function setup(
   const uiClicks: SanTarget[] = [];
   const events: string[] = [];
   const typed: string[] = [];
-  const diags: { meta: Record<string, unknown> }[] = [];
+  const diags: {
+    meta: Record<string, unknown>;
+    extraAria?: Record<string, string>;
+    html?: string;
+  }[] = [];
   const humans: { timeoutMs?: number }[] = [];
+  let userClosed = false;
+  let navFailed = false;
   let gotos = 0;
   const handlers: Handler[] = [];
   const waiters: Waiter[] = [];
@@ -83,28 +89,39 @@ function setup(
     emit(`/oneweb/api/v1/retail_accounts/${IBAN}`, fx("account.json"));
     if (!opts.noTx) emit(txPath, opts.p1 ?? fx("transactions-p1.json"));
   };
-  const navTarget: SanTarget = layout === "top" ? "topOption" : "sideItem";
+  const navTarget: SanTarget = layout === "top" ? "topOption" : "productItem";
   const fakeUi: SanUi = {
     url: () => current,
     click: async (t) => {
       uiClicks.push(t);
       events.push(t);
-      if (layout === "broken") return false;
+      if (layout === "broken") {
+        navFailed = true;
+        return false;
+      }
       const allowed: SanTarget[] =
-        layout === "top" ? ["topTrigger", "topOption"] : ["sideMenu", "sideSection", "sideItem"];
+        layout === "top" ? ["topTrigger", "topOption"] : ["productsGroup", "productItem"];
       if (!allowed.includes(t)) return false;
       if (t === navTarget) navigate();
       return true;
     },
     isVisible: async () => false,
     waitForAccounts: async () => current.includes("/oneweb/accounts"),
-    promoVisible: async () => promo === "stuck",
-    waitPromoVisible: async () => promo !== "none",
+    promoVisible: async () =>
+      promo === "stuck" || (promo === "user" && !userClosed) || (promo === "late" && navFailed),
+    waitPromoVisible: async () => promo !== "none" && promo !== "late",
     waitPromoHidden: async () => promo === "closable",
     clickPromoClose: async () => {
       events.push("promoClose");
-      return true;
+      return "clicked_corner" as const;
     },
+    snapshot: async () => {},
+    diagSnapshots: () => ({
+      promoAria: "- dialog",
+      promoHtml: "<div>x</div>",
+      navAria: "- menu",
+      promoClose: "clicked_corner" as const,
+    }),
     installPromoHandler: async () => {
       events.push("install");
     },
@@ -164,12 +181,18 @@ function setup(
   const ctx = {
     connected: mode === "connect",
     launchedChrome: mode === "launch",
-    waitForHuman: async (o: { timeoutMs?: number }) => {
+    waitForHuman: async (o: { timeoutMs?: number; done?: () => Promise<boolean> }) => {
       humans.push({ timeoutMs: o.timeoutMs });
-      current = `${SAN_ORIGIN}/oneweb/global-position`;
+      if (o.done && promo === "user") userClosed = true;
+      else current = `${SAN_ORIGIN}/oneweb/global-position`;
+      if (o.done && !(await o.done())) throw new BankSyncError("second_factor", "vencida");
     },
     diagnostics: {
-      save: async (i: { meta: Record<string, unknown> }) => {
+      save: async (i: {
+        meta: Record<string, unknown>;
+        extraAria?: Record<string, string>;
+        html?: string;
+      }) => {
         diags.push(i);
         return ".bank-sync/diagnostics/x";
       },
@@ -312,10 +335,44 @@ test("llega a Cuentas por la barra superior", async () => {
   assert.equal(s.gotos(), 1);
 });
 
-test("llega a Cuentas por el menú lateral", async () => {
-  const s = setup({ layout: "side" });
+test("llega desde «Tus productos»", async () => {
+  const s = setup({ layout: "products" });
   await s.provider.login(s.ctx, {});
-  assert.deepEqual(s.uiClicks, ["topTrigger", "sideMenu", "sideSection", "sideItem"]);
+  assert.deepEqual(s.uiClicks, ["topTrigger", "productsGroup", "productItem"]);
+});
+
+test("launch: aviso que no se cierra ni a mano: paso modal sin navegar", async () => {
+  const s = setup({ mode: "launch", promo: "stuck" });
+  await assert.rejects(
+    s.provider.login(s.ctx, {}),
+    (e) =>
+      e instanceof BankSyncError && e.code === "provider" && e.message.endsWith("Paso: modal."),
+  );
+  assert.deepEqual(s.uiClicks, []);
+  assert.equal(s.humans.length, 1);
+  assert.equal(s.humans[0].timeoutMs, 90000);
+  assert.equal(s.diags[0].meta.step, "modal");
+  assert.equal(s.diags[0].meta.promo, "still_visible");
+  assert.equal(s.diags[0].meta.promoClose, "clicked_corner");
+  assert.equal(s.diags[0].extraAria?.promo, "- dialog");
+  assert.equal(s.diags[0].html, "<div>x</div>");
+});
+
+test("connect: aviso que no se cierra: provider/promoBlocked y sin diagnóstico", async () => {
+  const s = setup({ mode: "connect", promo: "stuck" });
+  await assert.rejects(
+    s.provider.login(s.ctx, {}),
+    (e) => e instanceof BankSyncError && e.code === "provider" && e.message === SAN_MSG.promoBlocked,
+  );
+  assert.equal(s.diags.length, 0);
+  assert.deepEqual(s.uiClicks, []);
+});
+
+test("el usuario cierra el aviso y sigue", async () => {
+  const s = setup({ mode: "launch", promo: "user" });
+  const { movements } = await run(s, RANGE);
+  assert.equal(movements.length, 7);
+  assert.equal(s.humans.length, 1);
 });
 
 test("la ruta antigua de gp sigue funcionando", async () => {
@@ -370,8 +427,8 @@ test("launch: sin datos tras el login: antibot, diagnóstico y sin reintentos", 
   assert.equal(s.uiClicks.filter((t) => t === "topOption").length, 1);
 });
 
-test("launch: nav rota con modal visible: paso modal", async () => {
-  const s = setup({ mode: "launch", layout: "broken", promo: "stuck" });
+test("launch: nav rota y aviso tardío: paso modal", async () => {
+  const s = setup({ mode: "launch", layout: "broken", promo: "late" });
   await assert.rejects(
     s.provider.login(s.ctx, {}),
     (e) =>
@@ -460,7 +517,7 @@ test("nunca tipea", async () => {
 test("solo se clica lo permitido", async () => {
   const s = setup({ mode: "launch" });
   await run(s, RANGE);
-  const targets: SanTarget[] = ["topTrigger", "topOption", "sideMenu", "sideSection", "sideItem"];
+  const targets: SanTarget[] = ["topTrigger", "topOption", "topClose", "productsGroup", "productItem"];
   assert.ok(s.uiClicks.length >= 2);
   assert.ok(s.uiClicks.every((t) => targets.includes(t)));
   assert.deepEqual(s.clicked, [SAN_MORE_LINK_NAME]);
@@ -468,9 +525,13 @@ test("solo se clica lo permitido", async () => {
 });
 
 test("el código no usa teclado ni «Lo quiero»", () => {
-  for (const f of ["ui.ts", "session.ts", "index.ts"]) {
+  for (const f of ["ui.ts", "session.ts", "index.ts", "promo.ts"]) {
     const src = readFileSync(`scripts/bank-sync/providers/santander-es/${f}`, "utf8");
-    for (const bad of ["keyboard", ".press(", ".fill(", ".type(", "Lo quiero"]) {
+    const bads = ["keyboard", ".press(", ".fill(", ".type(", "Lo quiero"];
+    if (f === "ui.ts") {
+      bads.push("localStorage", "sessionStorage", "document.cookie", "fetch(", "dispatchEvent", ".mouse.");
+    }
+    for (const bad of bads) {
       assert.ok(!src.includes(bad), `${f}: ${bad}`);
     }
   }

@@ -1,6 +1,6 @@
 // Proveedor Santander España (BS-10, #53). Con --connect o --launch-chrome: el usuario inicia sesión (y
 // confirma la SCA) a mano y el script solo lee. Cierra el modal de publicidad con su «X» y llega a Cuentas
-// por la barra superior (menú lateral de respaldo). Los datos llegan por la API REST de la SPA con un token
+// por la barra superior («Tus productos» de respaldo; si el aviso no se cierra, espera a que lo cierres). Los datos llegan por la API REST de la SPA con un token
 // en memoria que NUNCA se lee: se capturan las respuestas con page.on("response") mientras la página carga y pagina.
 // No hay page.goto a la API, ni fetch desde la página, ni lectura de storage/cookies/headers.
 import type { Page, Response } from "playwright";
@@ -66,7 +66,7 @@ export function createSantanderEsProvider(deps: SantanderEsDeps = {}): BankProvi
   const apiLog = createApiLog(SAN_API_LOG);
   let ui: SanUi | null = null;
   let promo: PromoResult = "none";
-  let navRoute: "top" | "side" | null = null;
+  let navRoute: "top" | "products" | null = null;
   let navTrace: string[] = [];
   let accounts: SanAccount[] = [];
   let activeIban: string | null = null;
@@ -115,6 +115,7 @@ export function createSantanderEsProvider(deps: SantanderEsDeps = {}): BankProvi
       .catch(() => "");
     const shot = await p.screenshot({ type: "png", fullPage: false, timeout: 5_000 }).catch(() => null);
     const aria = ui ? await ui.ariaSnapshot() : "";
+    const snaps = ui?.diagSnapshots();
     const log = apiLog.snapshot();
     const path =
       (await ctx.diagnostics?.save({
@@ -122,11 +123,14 @@ export function createSantanderEsProvider(deps: SantanderEsDeps = {}): BankProvi
         text,
         screenshot: shot,
         aria,
+        html: snaps?.promoHtml || undefined,
+        extraAria: { promo: snaps?.promoAria ?? "", nav: snaps?.navAria ?? "" },
         meta: {
           step,
           path: safeUrlPath(p.url()),
           launchedChrome: true,
           promo,
+          promoClose: snaps?.promoClose ?? null,
           navRoute,
           navTrace,
           gotGp: gpRaw !== null,
@@ -164,7 +168,15 @@ export function createSantanderEsProvider(deps: SantanderEsDeps = {}): BankProvi
       await ui.installPromoHandler();
       const pause = deps.pause ?? ((c: ProviderContext) => c.humanPause(SAN_PAUSE.min, SAN_PAUSE.max));
       await pause(ctx);
-      promo = await dismissPromoWith(ui, { log: ctx.log });
+      promo = await dismissPromoWith(ui, {
+        log: ctx.log,
+        waitHuman: (message, done, timeoutMs) =>
+          ctx.waitForHuman({ message, done, timeoutMs, kind: "manual" }),
+      });
+      if (promo === "still_visible") {
+        if (ctx.launchedChrome === true) await failLaunchNoData(ctx, page, "modal");
+        throw new BankSyncError("provider", SAN_MSG.promoBlocked);
+      }
       apiLog.markNav();
       try {
         const nav = await navigateToAccountsWith(ui, () => pause(ctx));
@@ -177,7 +189,7 @@ export function createSantanderEsProvider(deps: SantanderEsDeps = {}): BankProvi
         throw new BankSyncError("provider", SAN_MSG.navFailed);
       }
       ctx.log.info(
-        `Santander: «Cuentas» abierta por ${navRoute === "top" ? "la barra superior" : "el menú lateral"}.`,
+        `Santander: «Cuentas» abierta por ${navRoute === "top" ? "la barra superior" : "«Tus productos»"}.`,
       );
     },
 

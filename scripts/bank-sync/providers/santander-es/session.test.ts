@@ -11,7 +11,7 @@ import {
   SanNavFailure,
   verifySantanderSession,
 } from "./session.ts";
-import type { SanSessionPage, SanTarget, SanUi } from "./session.ts";
+import type { PromoCloseResult, SanSessionPage, SanTarget, SanUi } from "./session.ts";
 
 const O = "https://particulares.bancosantander.es";
 
@@ -109,7 +109,7 @@ type FakeUiOpts = {
   visible?: SanTarget[];
   clickable?: SanTarget[];
   navigatesOn?: SanTarget | null;
-  promo?: "none" | "closable" | "stuck";
+  promo?: "none" | "closable" | "stuck" | "user";
   promoThrows?: boolean;
 };
 
@@ -117,31 +117,48 @@ function fakeUi(opts: FakeUiOpts = {}) {
   const visible = new Set<SanTarget>(opts.visible ?? []);
   const clickable = new Set<SanTarget>(opts.clickable ?? []);
   const clicks: SanTarget[] = [];
+  const events: string[] = [];
   let promoClicks = 0;
   let atAccounts = false;
+  let userClosed = false;
+  const promo = opts.promo ?? "none";
   const ui: SanUi = {
     url: () => "",
     click: async (t) => {
       clicks.push(t);
+      events.push(t);
       if (!clickable.has(t)) return false;
       if (opts.navigatesOn === t) atAccounts = true;
       return true;
     },
     isVisible: async (t) => visible.has(t),
     waitForAccounts: async () => atAccounts,
-    promoVisible: async () => (opts.promo ?? "none") !== "none",
-    waitPromoVisible: async () => (opts.promo ?? "none") !== "none",
-    waitPromoHidden: async () => opts.promo === "closable",
-    clickPromoClose: async () => {
+    promoVisible: async () => promo !== "none" && !userClosed,
+    waitPromoVisible: async () => promo !== "none",
+    waitPromoHidden: async () => promo === "closable",
+    clickPromoClose: async (): Promise<PromoCloseResult> => {
       promoClicks++;
+      events.push("promoClose");
       if (opts.promoThrows) throw new Error("boom");
-      return true;
+      return "clicked_name";
     },
+    snapshot: async (k) => {
+      events.push(`snapshot:${k}`);
+    },
+    diagSnapshots: () => ({ promoAria: "", promoHtml: "", navAria: "", promoClose: null }),
     installPromoHandler: async () => {},
     removePromoHandler: async () => {},
     ariaSnapshot: async () => "",
   };
-  return { ui, clicks, promoClicks: () => promoClicks };
+  return {
+    ui,
+    clicks,
+    events,
+    promoClicks: () => promoClicks,
+    closeByUser: () => {
+      userClosed = true;
+    },
+  };
 }
 
 function pauses() {
@@ -161,6 +178,8 @@ test("navigateToAccountsWith: barra superior completa", async () => {
   assert.deepEqual(f.clicks, ["topTrigger", "topOption"]);
   assert.equal(r.route, "top");
   assert.equal(p.count(), 1);
+  assert.ok(f.events.indexOf("snapshot:nav") < f.events.indexOf("topOption"));
+  assert.ok(f.events.indexOf("snapshot:nav") > f.events.indexOf("topTrigger"));
 });
 
 test("navigateToAccountsWith: el disparador navega directo", async () => {
@@ -170,24 +189,27 @@ test("navigateToAccountsWith: el disparador navega directo", async () => {
   assert.deepEqual(f.clicks, ["topTrigger"]);
   assert.equal(r.route, "top");
   assert.equal(p.count(), 0);
+  assert.ok(!f.events.includes("snapshot:nav"));
 });
 
-test("navigateToAccountsWith: falla el disparador y sigue por el menú lateral", async () => {
-  const f = fakeUi({ clickable: ["sideMenu", "sideSection", "sideItem"], navigatesOn: "sideItem" });
+test("navigateToAccountsWith: falla el disparador y sigue por «Tus productos»", async () => {
+  const f = fakeUi({ clickable: ["productsGroup", "productItem"], navigatesOn: "productItem" });
   const r = await navigateToAccountsWith(f.ui, async () => {});
-  assert.deepEqual(f.clicks, ["topTrigger", "sideMenu", "sideSection", "sideItem"]);
-  assert.equal(r.route, "side");
+  assert.deepEqual(f.clicks, ["topTrigger", "productsGroup", "productItem"]);
+  assert.equal(r.route, "products");
+  assert.ok(!r.trace.some((t) => t.includes("topClose")));
 });
 
-test("navigateToAccountsWith: falla la opción y el item lateral ya está visible", async () => {
+test("navigateToAccountsWith: falla la opción, cierra el desplegable y el producto ya está visible", async () => {
   const f = fakeUi({
-    clickable: ["topTrigger", "sideItem"],
-    visible: ["sideItem"],
-    navigatesOn: "sideItem",
+    clickable: ["topTrigger", "topClose", "productItem"],
+    visible: ["topClose", "productItem"],
+    navigatesOn: "productItem",
   });
   const r = await navigateToAccountsWith(f.ui, async () => {});
-  assert.deepEqual(f.clicks, ["topTrigger", "topOption", "sideItem"]);
-  assert.equal(r.route, "side");
+  assert.deepEqual(f.clicks, ["topTrigger", "topOption", "topClose", "productItem"]);
+  assert.equal(r.route, "products");
+  assert.ok(r.trace.includes("products:productsGroup:skip"));
 });
 
 test("navigateToAccountsWith: todo falla con SanNavFailure y sin repetir targets", async () => {
@@ -197,7 +219,7 @@ test("navigateToAccountsWith: todo falla con SanNavFailure y sin repetir targets
     (e) =>
       e instanceof SanNavFailure &&
       e.trace.includes("top:topTrigger:fail") &&
-      e.trace.includes("side:sideMenu:fail"),
+      e.trace.includes("products:productsGroup:fail"),
   );
   assert.equal(new Set(f.clicks).size, f.clicks.length);
 });
@@ -213,27 +235,57 @@ function logs() {
   };
 }
 
-test("dismissPromoWith: sin modal no clica", async () => {
+test("dismissPromoWith: sin modal no clica ni toma snapshot", async () => {
   const f = fakeUi({ promo: "none" });
   const l = logs();
   assert.equal(await dismissPromoWith(f.ui, { log: l.log }), "none");
   assert.equal(f.promoClicks(), 0);
+  assert.ok(!f.events.includes("snapshot:promo"));
 });
 
-test("dismissPromoWith: modal cerrable, un clic", async () => {
+test("dismissPromoWith: modal cerrable, snapshot antes del clic", async () => {
   const f = fakeUi({ promo: "closable" });
   const l = logs();
   assert.equal(await dismissPromoWith(f.ui, { log: l.log }), "closed");
   assert.equal(f.promoClicks(), 1);
   assert.equal(l.infos.length, 1);
+  assert.ok(f.events.indexOf("snapshot:promo") < f.events.indexOf("promoClose"));
 });
 
-test("dismissPromoWith: modal que no se cierra avisa una vez", async () => {
+test("dismissPromoWith: atascado sin waitHuman avisa una vez", async () => {
   const f = fakeUi({ promo: "stuck" });
   const l = logs();
   assert.equal(await dismissPromoWith(f.ui, { log: l.log }), "still_visible");
   assert.equal(f.promoClicks(), 1);
   assert.deepEqual(l.warns, [SAN_MSG.promoStillVisible]);
+});
+
+test("dismissPromoWith: atascado, el usuario lo cierra", async () => {
+  const f = fakeUi({ promo: "user" });
+  const l = logs();
+  const calls: { message: string; timeoutMs: number }[] = [];
+  const r = await dismissPromoWith(f.ui, {
+    log: l.log,
+    waitHuman: async (message, done, timeoutMs) => {
+      calls.push({ message, timeoutMs });
+      f.closeByUser();
+      assert.equal(await done(), true);
+    },
+  });
+  assert.equal(r, "closed_by_user");
+  assert.deepEqual(calls, [{ message: SAN_MSG.promoWaitHuman, timeoutMs: 90000 }]);
+});
+
+test("dismissPromoWith: la espera vence", async () => {
+  const f = fakeUi({ promo: "user" });
+  const l = logs();
+  const r = await dismissPromoWith(f.ui, {
+    log: l.log,
+    waitHuman: async () => {
+      throw new BankSyncError("second_factor", "vencida");
+    },
+  });
+  assert.equal(r, "still_visible");
 });
 
 test("dismissPromoWith: nunca lanza", async () => {

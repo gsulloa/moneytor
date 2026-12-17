@@ -253,10 +253,17 @@ test("SAN_PROMO.closeName", () => {
 });
 
 test("SAN_NAV.accountsOption", () => {
-  for (const n of ["Cuentas", "Mis cuentas", "Ver todas las cuentas", "Cuenta corriente", "Cuentas, enlace de navegación"]) {
+  for (const n of ["Cuentas", "Mis cuentas", "Ver todas las cuentas", "Cuenta corriente", "Cuentas, enlace de navegación", "Todas mis cuentas"]) {
     assert.ok(SAN_NAV.accountsOption.test(n), n);
   }
-  for (const n of ["Certificados de cuenta", "Cuenta Nómina", ...SAN_NEVER_CLICK]) {
+  for (const n of ["Certificados de cuenta", "Cuenta Nómina", "Abrir cuenta", "Contratar cuenta", "Hazte cliente", ...SAN_NEVER_CLICK]) {
     assert.ok(!SAN_NAV.accountsOption.test(n), n);
+  }
+});
+
+test("SAN_NAV.productsGroup", () => {
+  for (const n of ["1 Cuenta", "2 Cuentas", " 3 Cuentas "]) assert.ok(SAN_NAV.productsGroup.test(n), n);
+  for (const n of ["1 Tarjeta", "Cuentas", "Tu dinero", "Produto"]) {
+    assert.ok(!SAN_NAV.productsGroup.test(n), n);
   }
 });
