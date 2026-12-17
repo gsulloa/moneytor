@@ -10,7 +10,7 @@ import { choosePromoClose, isPromoOverlay } from "./promo.ts";
 import type { PromoDom } from "./promo.ts";
 import type { PromoCloseResult, SanSnapshots, SanTarget, SanUi } from "./session.ts";
 
-type CollectArgs = { child: boolean; max: number; navSel: string };
+type CollectArgs = { child: boolean; max: number; navSel: string; skipSrc: string; skipFlags: string };
 
 /**
  * Autocontenida: se serializa y corre en la página. Solo lee layout y marca atributos. Sin funciones con
@@ -39,6 +39,7 @@ function collectPromoDom(args: CollectArgs): PromoDom | null {
     root = document.body;
   }
   const found: Element[] = [];
+  const strongSet = new Set<Element>();
   root
     .querySelectorAll('button, a, [role="button"], [onclick], [tabindex], svg, img, span, i, div')
     .forEach((el) => {
@@ -49,17 +50,21 @@ function collectPromoDom(args: CollectArgs): PromoDom | null {
       const tag = el.tagName.toLowerCase();
       const role = el.getAttribute("role");
       const ti = el.getAttribute("tabindex");
-      const isClickable =
+      const strong =
         tag === "button" ||
         tag === "a" ||
         role === "button" ||
         el.hasAttribute("onclick") ||
-        (ti !== null && ti !== "-1") ||
-        cs.cursor === "pointer";
-      if (!isClickable) return;
+        (ti !== null && ti !== "-1");
+      // `cursor` se hereda: solo cuenta si el padre no lo tiene (si no, todo hijo de una tarjeta clicable lo sería)
+      const parent = el.parentElement;
+      const weak = cs.cursor === "pointer" && !(parent && getComputedStyle(parent).cursor === "pointer");
+      if (!strong && !weak) return;
+      strongSet.add(el);
       found.push(el);
     });
-  const outer = found.filter((el) => !found.some((o) => o !== el && o.contains(el)));
+  // los que tienen señal propia se conservan aunque su contenedor sea clicable
+  const outer = found.filter((el) => strongSet.has(el) || !found.some((o) => o !== el && o.contains(el)));
   const candidates = outer.slice(0, args.max).map((el, i) => {
     el.setAttribute("data-bs-promo-c", String(i));
     const r = el.getBoundingClientRect();
@@ -89,6 +94,7 @@ function collectPromoDom(args: CollectArgs): PromoDom | null {
       label: root.getAttribute("aria-label") ?? "",
       role: root.getAttribute("role") ?? "",
       text: (rootEl.innerText ?? "").slice(0, 500),
+      skip: new RegExp(args.skipSrc, args.skipFlags).test(rootEl.innerText ?? ""),
       // el body de un iframe ocupa todo su viewport aunque su contenido sea más bajo
       box:
         root === document.body
@@ -146,6 +152,8 @@ export function createSanUi(page: Page): SanUi {
         child,
         max: SAN_PROMO.geometry.maxCandidates,
         navSel: SAN_PROMO.navExclude,
+        skipSrc: SAN_PROMO.skipText.source,
+        skipFlags: SAN_PROMO.skipText.flags,
       })
       .catch(() => null);
   }

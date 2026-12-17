@@ -25,6 +25,8 @@ export type PromoDom = {
     label: string;
     role: string;
     text: string;
+    /** `skipText` evaluado sobre el texto completo (antes de truncar). */
+    skip?: boolean;
     box: PromoBox;
     fixed: boolean;
     ariaModal: boolean;
@@ -39,7 +41,7 @@ export function isPromoOverlay(dom: PromoDom): boolean {
   const g = SAN_PROMO.geometry;
   if (root.hasNav) return false;
   if (SAN_PROMO.menuLabel.test(root.label)) return false;
-  if (SAN_PROMO.skipText.test(root.text)) return false;
+  if (root.skip || SAN_PROMO.skipText.test(root.text)) return false;
   if (root.box.w < g.minRootW || root.box.h < g.minRootH) return false;
   const modalLike =
     dom.frame === "child" ||

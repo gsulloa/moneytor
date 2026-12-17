@@ -98,3 +98,7 @@ test("choosePromoClose: descarta «Cerrar sesión»", () => {
   const d = dom({ candidates: [cand({ i: 1, tag: "button", name: "Cerrar sesión" })] });
   assert.equal(choosePromoClose(d), null);
 });
+
+test("isPromoOverlay: skipText se evalúa con el flag de la página aunque el texto truncado no lo contenga", () => {
+  assert.equal(isPromoOverlay(dom({}, { text: "Seguro inventado", skip: true })), false);
+});

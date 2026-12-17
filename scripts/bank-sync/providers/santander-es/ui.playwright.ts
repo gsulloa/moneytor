@@ -169,6 +169,18 @@ async function main(): Promise<void> {
       await ui.removePromoHandler();
       assert.equal(r.route, "top");
     });
+    await run("9) tarjeta clicable (cursor heredado): conserva la oferta y la X sin nombre", async (page) => {
+      await open(
+        page,
+        home(`<div id="promo" style="position:fixed;inset:0;z-index:10"><div style="position:absolute;top:25%;left:25%;width:50%;height:50%;background:#fff;cursor:pointer" onclick="window.cardClicked=true">
+          Seguro inventado <button onclick="window.accepted=true">Lo quiero</button>
+          <button style="position:absolute;top:8px;right:8px;width:24px;height:24px" onclick="event.stopPropagation();document.getElementById('promo').remove()"><svg width="24" height="24"><path d="M0 0L24 24"/></svg></button></div></div>`),
+      );
+      const r = await dismissPromoWith(createSanUi(page), { log });
+      assert.equal(r, "closed");
+      assert.equal(await page.evaluate("window.accepted"), undefined);
+      assert.equal(await page.evaluate("window.cardClicked"), undefined);
+    });
   } finally {
     await browser.close();
   }
