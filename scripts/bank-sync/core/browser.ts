@@ -1,10 +1,18 @@
 // Playwright con import dinámico: los proveedores sin navegador no lo necesitan.
 import { existsSync } from "node:fs";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { classifyConnectError, notListeningMessage } from "./connect.ts";
 import { BankSyncError } from "./errors.ts";
-import type { BrowserSession, Logger } from "./provider.ts";
+import {
+  LAUNCH_PROFILE_SUBDIR,
+  isProfileInUseError,
+  launchChromeExecutable,
+  launchChromeOptions,
+  launchChromeProfileDir,
+} from "./launch-chrome.ts";
+import type { BrowserSession, Logger, ProviderId } from "./provider.ts";
 
 export type BrowserHandle = {
   session: BrowserSession;
@@ -114,6 +122,55 @@ export async function launchBrowser(opts: {
       } finally {
         await browser.close();
       }
+    },
+  };
+}
+
+/** Abre el Google Chrome instalado con un perfil persistente dedicado y ventana visible. Sin evasión. */
+export async function launchInstalledChrome(opts: {
+  providerId: ProviderId;
+  log: Logger;
+  home?: string;
+  platform?: NodeJS.Platform;
+}): Promise<BrowserHandle> {
+  const home = opts.home ?? homedir();
+  const executablePath = launchChromeExecutable(opts.platform ?? process.platform);
+  if (!existsSync(executablePath)) {
+    throw new BankSyncError(
+      "config",
+      "No se encontró Google Chrome en /Applications. Instálalo o usa --connect.",
+    );
+  }
+  const profileDir = launchChromeProfileDir(home, opts.providerId);
+  await mkdir(join(home, ".bank-sync"), { recursive: true, mode: 0o700 });
+  await mkdir(profileDir, { recursive: true, mode: 0o700 });
+  await chmod(profileDir, 0o700);
+  const pw = await loadPlaywright();
+  let context;
+  try {
+    context = await pw.chromium.launchPersistentContext(
+      profileDir,
+      launchChromeOptions(executablePath),
+    );
+  } catch (e) {
+    const msg = (e instanceof Error ? e.message : String(e)).split("\n")[0] ?? "";
+    if (isProfileInUseError(msg)) {
+      throw new BankSyncError(
+        "config",
+        `El perfil ~/${LAUNCH_PROFILE_SUBDIR}/${opts.providerId} ya está abierto en otra ventana de Chrome. Ciérrala y vuelve a correr.`,
+      );
+    }
+    throw new BankSyncError("config", `No se pudo abrir Google Chrome: ${msg}`);
+  }
+  const page = context.pages()[0] ?? (await context.newPage());
+  opts.log.info(
+    `Chrome abierto por el script con el perfil ~/${LAUNCH_PROFILE_SUBDIR}/${opts.providerId}. Inicia sesión a mano en esa ventana si te lo pide.`,
+  );
+  return {
+    session: { context, page },
+    saveSession: async () => {},
+    async close() {
+      await context.close().catch(() => undefined);
     },
   };
 }

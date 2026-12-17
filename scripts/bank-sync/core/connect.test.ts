@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { BankSyncError } from "./errors.ts";
 import {
@@ -12,6 +13,7 @@ import {
   parseChromeArgs,
   resolveConnectUrl,
 } from "./connect.ts";
+import { launchChromeOptions } from "./launch-chrome.ts";
 
 const isUsage = (e: unknown) => e instanceof BankSyncError && e.code === "usage";
 
@@ -125,4 +127,36 @@ test("parseChromeArgs", () => {
   assert.deepEqual(parseChromeArgs(["--help"]), { kind: "help" });
   assert.throws(() => parseChromeArgs(["--port", "80"]), isUsage);
   assert.throws(() => parseChromeArgs(["--nope"]), isUsage);
+});
+
+test("sin flags de evasión en ningún modo", () => {
+  const opts = JSON.stringify(launchChromeOptions("/x"));
+  for (const bad of [
+    "AutomationControlled",
+    "disable-blink-features",
+    "ignoreDefaultArgs",
+    "args",
+    "userAgent",
+    "viewport",
+    "locale",
+  ]) {
+    assert.ok(!opts.includes(bad), bad);
+  }
+  for (const file of [
+    "scripts/bank-sync/core/browser.ts",
+    "scripts/bank-sync/core/launch-chrome.ts",
+    "scripts/bank-sync/providers/santander-es/index.ts",
+    "scripts/bank-sync/providers/santander-es/session.ts",
+  ]) {
+    const src = readFileSync(file, "utf8");
+    for (const bad of [
+      "AutomationControlled",
+      "disable-blink-features",
+      "ignoreDefaultArgs",
+      "addInitScript",
+      "userAgent",
+    ]) {
+      assert.ok(!src.includes(bad), `${file}: ${bad}`);
+    }
+  }
 });

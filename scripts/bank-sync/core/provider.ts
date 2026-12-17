@@ -46,10 +46,12 @@ export type BrowserSession = { context: BrowserContext; page: Page };
 export type ProviderContext = {
   readonly providerId: ProviderId;
   readonly range: DateRange;
-  /** true si el usuario ve el navegador (--headful o --connect): se puede esperar un paso manual. */
+  /** true si el usuario ve el navegador (--headful, --connect o --launch-chrome): se puede esperar un paso manual. */
   readonly headful: boolean;
   /** true con --connect: el navegador es el Chrome del usuario (sesiones y desafíos los maneja él). */
   readonly connected: boolean;
+  /** true con --launch-chrome: el script abrió el Google Chrome instalado (perfil dedicado, ventana visible) y el usuario inicia sesión a mano ahí. */
+  readonly launchedChrome?: boolean;
   readonly includePending: boolean;
   /** true si se cargó una sesión guardada (--save-session con archivo existente; no con --connect) */
   readonly restoredSession?: boolean;
