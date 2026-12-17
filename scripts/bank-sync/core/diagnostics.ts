@@ -1,7 +1,7 @@
 // Diagnóstico de fallos previos al login (siempre activo). El texto visible se guarda tal cual
 // (herramienta personal); HTML solo acotado y saneado de secciones sin formularios (opt-in por
 // diagnóstico, #141); nunca URL con query, cookies, storage, headers ni tokens, y los
-// secretos registrados se ocultan; volcado ARIA opcional (`aria.yml`, truncado y con scrubber). Carpeta 0700 y archivos 0600 en `.bank-sync/diagnostics/`.
+// secretos registrados se ocultan; volcado ARIA opcional (`aria.yml` y `aria-<clave>.yml`, truncados y con scrubber). Carpeta 0700 y archivos 0600 en `.bank-sync/diagnostics/`.
 import { existsSync, lstatSync, readdirSync, rmSync } from "node:fs";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -26,6 +26,9 @@ export type DiagnosticInput = {
   html?: string;
   /** Volcado ARIA (`ariaSnapshot`) de la página; se trunca y pasa por el scrubber; nunca storage/cookies/headers. */
   aria?: string;
+  /** Volcados ARIA adicionales: cada clave (`/^[a-z0-9-]{1,20}$/`) con valor no vacío se escribe como
+   *  `aria-<clave>.yml`, con el mismo tratamiento que `aria`. Claves inválidas se ignoran. */
+  extraAria?: Record<string, string>;
   /** PNG; solo si el llamador garantiza que no hay datos tipeados. */
   screenshot?: Uint8Array | null;
 };
@@ -67,6 +70,19 @@ export function createDiagnostics(opts: {
           html !== null ? { htmlTruncated: html.length > MAX_DIAG_HTML } : {};
         const hasAria = typeof input.aria === "string" && input.aria !== "";
         const ariaMeta = hasAria ? { ariaTruncated: (input.aria as string).length > MAX_DIAG_ARIA } : {};
+        const extra = input.extraAria ?? {};
+        const ariaKeys = Object.keys(extra).filter(
+          (k) => /^[a-z0-9-]{1,20}$/.test(k) && typeof extra[k] === "string" && extra[k] !== "",
+        );
+        const ariaExtraMeta = ariaKeys.length > 0 ? { ariaExtra: ariaKeys } : {};
+        const writeAria = async (file: string, raw: string) => {
+          const aria = stripAriaUrlQueries(raw);
+          await write(
+            file,
+            opts.scrubber.text(aria.slice(0, MAX_DIAG_ARIA)) +
+              (aria.length > MAX_DIAG_ARIA ? `\n# … truncado a ${MAX_DIAG_ARIA} caracteres` : ""),
+          );
+        };
         await write(
           "meta.json",
           JSON.stringify(
@@ -76,6 +92,7 @@ export function createDiagnostics(opts: {
               textTruncated: truncated,
               ...htmlMeta,
               ...ariaMeta,
+              ...ariaExtraMeta,
             }),
             null,
             2,
@@ -87,14 +104,8 @@ export function createDiagnostics(opts: {
             (truncated ? `\n[… texto truncado a ${MAX_DIAG_TEXT} caracteres]` : ""),
         );
         if (html !== null) await write("section.html", opts.scrubber.text(html));
-        if (hasAria) {
-          const aria = stripAriaUrlQueries(input.aria as string);
-          await write(
-            "aria.yml",
-            opts.scrubber.text(aria.slice(0, MAX_DIAG_ARIA)) +
-              (aria.length > MAX_DIAG_ARIA ? `\n# … truncado a ${MAX_DIAG_ARIA} caracteres` : ""),
-          );
-        }
+        if (hasAria) await writeAria("aria.yml", input.aria as string);
+        for (const key of ariaKeys) await writeAria(`aria-${key}.yml`, extra[key] as string);
         if (input.screenshot && input.screenshot.length > 0) {
           await write("screenshot.png", input.screenshot);
         }

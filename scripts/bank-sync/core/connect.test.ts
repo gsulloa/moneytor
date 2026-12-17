@@ -146,6 +146,7 @@ test("sin flags de evasión en ningún modo", () => {
     "scripts/bank-sync/core/browser.ts",
     "scripts/bank-sync/core/launch-chrome.ts",
     "scripts/bank-sync/providers/santander-es/index.ts",
+    "scripts/bank-sync/providers/santander-es/promo.ts",
     "scripts/bank-sync/providers/santander-es/session.ts",
     "scripts/bank-sync/providers/santander-es/ui.ts",
   ]) {

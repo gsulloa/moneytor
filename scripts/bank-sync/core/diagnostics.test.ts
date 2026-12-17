@@ -239,3 +239,39 @@ test("sanitizeDiagHtml quita ruido, enmascara values y trunca", () => {
   const cut = sanitizeDiagHtml("<p>" + "a".repeat(100) + "</p>", 10);
   assert.ok(cut.includes("HTML truncado a 10 caracteres"));
 });
+
+test("extraAria escribe aria-promo.yml y aria-nav.yml 0600 con secretos ocultos y sin query en /url:", async () => {
+  const root = tmp();
+  const scrubber = createSecretScrubber();
+  scrubber.addSecret("sekreto-123");
+  const shown = (await make(root, logger(), scrubber).save({
+    name: "extra-aria",
+    meta: {},
+    text: "x",
+    extraAria: {
+      promo: '- dialog "Aviso" sekreto-123',
+      nav: '- link "Cuentas":\n  - /url: /oneweb/accounts?sid=inventado-999',
+    },
+  })) as string;
+  for (const f of ["aria-promo.yml", "aria-nav.yml"]) {
+    assert.equal(mode(join(root, shown, f)), 0o600);
+  }
+  assert.ok(!readFileSync(join(root, shown, "aria-promo.yml"), "utf8").includes("sekreto-123"));
+  assert.ok(!readFileSync(join(root, shown, "aria-nav.yml"), "utf8").includes("inventado-999"));
+  const meta = JSON.parse(readFileSync(join(root, shown, "meta.json"), "utf8"));
+  assert.deepEqual(meta.ariaExtra, ["promo", "nav"]);
+});
+
+test("extraAria: claves inválidas o vacías se ignoran", async () => {
+  const root = tmp();
+  const shown = (await make(root, logger(), createSecretScrubber()).save({
+    name: "extra-aria-mal",
+    meta: {},
+    text: "x",
+    extraAria: { "../x": "a", nav: "" },
+  })) as string;
+  assert.ok(!existsSync(join(root, shown, "aria-nav.yml")));
+  assert.ok(!existsSync(join(root, "x.yml")));
+  const meta = JSON.parse(readFileSync(join(root, shown, "meta.json"), "utf8"));
+  assert.equal(meta.ariaExtra, undefined);
+});
