@@ -32,6 +32,7 @@ pnpm bank-sync <proveedor> --help   # incluye los parámetros del proveedor
 | `--headful` | Navegador visible (segundo factor, captcha). |
 | `--save-session` | Guarda la sesión del navegador en `.bank-sync/sessions/<proveedor>.json` (permisos 0600). |
 | `--connect [url]` | Usa tu propio Chrome abierto con `pnpm bank-sync chrome` (por defecto `http://127.0.0.1:9222`; acepta un puerto o una URL local). Abre una pestaña propia y la cierra al terminar. No se combina con `--headful` ni `--save-session`. Ver «Conectarse a tu Chrome». |
+| `--launch-chrome` | Solo `santander-es`. El script abre tu Google Chrome instalado (macOS) con ventana y el perfil dedicado `~/.bank-sync/chrome-launch/<proveedor>`; inicias sesión a mano en esa ventana. No se combina con `--connect`, `--headful` ni `--save-session`. Ver «Santander España → Modo `--launch-chrome`». |
 | `--capture <carpeta>` | Guarda respuestas crudas, sin secretos. Contienen datos personales: no las compartas tal cual. |
 | `--json-events` | Emite líneas `BANK_SYNC_EVENT {json}` por **stderr** (`waiting_human`, `result`, `error`; sin glosas ni mensajes libres). Lo usa `pnpm bank-sync:schedule`; la salida normal por stdout no cambia. |
 
@@ -51,7 +52,7 @@ pnpm bank-sync <proveedor> --help   # incluye los parámetros del proveedor
 | 12 | `second_factor` | No se completó el segundo factor a tiempo (o falta `--headful`). |
 | 13 | `captcha` | El banco pidió captcha. |
 | 14 | `maintenance` | Sitio del banco en mantención (aviso principal o HTTP 5xx). |
-| 15 | `antibot` | El sitio bloqueó el navegador (anti-bot, p. ej. Banco Falabella con 403 sin ventana, o Incapsula en Banco de Chile). No es un bloqueo de clave: la agenda no pausa. |
+| 15 | `antibot` | El sitio bloqueó el navegador (anti-bot, p. ej. Banco Falabella con 403 sin ventana, o Incapsula en Banco de Chile). No es un bloqueo de clave: la agenda no pausa. También Santander España con `--launch-chrome` cuando tras el login no llegan los datos de cuentas (no se reintenta). |
 | 16 | `network` | No se pudo cargar el sitio del banco (falla de red, `net::ERR_ABORTED`, timeouts, HTTP 5xx) ni tras 1 reintento, o, en Banco de Chile, una consulta de datos con 502/503/504 tras 2 reintentos. La agenda notifica pero no pausa. |
 | 20 | `provider` | Error del proveedor (la página cambió, datos inválidos). |
 | 21 | `conflict` | Conflicto al escribir. |
@@ -338,7 +339,7 @@ aplican (error de uso si se combinan).
   la web» y otro marcador: «Hola», «MIS PRODUCTOS», «Transferir»). Si la verificación termina en la home
   pública, se hace **un** clic en «Mi Cuenta» (sin tipear nada) y se vuelve a esperar; si aparece el
   formulario de login, se hace el login normal (1 intento).
-- Santander España: obligatorio. No espera el login; si no hay sesión, falla con «Inicia sesión en Santander (y confirma la SCA)…».
+- Santander España: obligatorio (o `--launch-chrome`). Abre el inicio y llega a Cuentas por el menú lateral; no espera el login: si no hay sesión, falla con «Inicia sesión en Santander (y confirma la SCA)…».
 - Captcha o segundo factor: el script espera a que los completes en esa pestaña.
 - RUT y clave se piden igual, por si la sesión no está abierta.
 
@@ -1122,9 +1123,11 @@ con `providers/wise/mock-server.ts`; ver `providers/wise/fixtures/SOURCE.md`.
 > recomendada es exportar «Movimientos» (.xls) desde la web de Santander y subirla en
 > `/movimientos/importar`** (BS-12; ver «Importar la exportación desde la web»). El proveedor CLI se
 > conserva, pero no se recomienda.
+>
+> Prueba en curso (#5): modo `--launch-chrome`. El banner sigue vigente hasta que se documente el resultado del intento.
 
 Proveedor `santander-es` (BS-10) para la banca online de particulares
-(`particulares.bancosantander.es/oneweb`). Solo funciona con `--connect`: el login está en web
+(`particulares.bancosantander.es/oneweb`). Funciona con `--connect` o `--launch-chrome`: el login está en web
 components con shadow DOM y exige SCA (PSD2), así que lo haces tú en tu Chrome.
 
 ### Primera corrida
@@ -1134,6 +1137,27 @@ components con shadow DOM y exige SCA (PSD2), así que lo haces tú en tu Chrome
    Enlaza `santander-es:cc:4242` a «Santander EUR» (la misma cuenta que enlazaste al destinatario de
    Wise).
 3. Revisa el dry-run y repite con `--commit`.
+
+Alternativa: `pnpm bank-sync santander-es --email tu@email.com --launch-chrome` (ver el modo más abajo).
+
+### Modo `--launch-chrome` (prueba, un solo intento)
+
+- **Qué hace.** Lanza el Google Chrome de `/Applications` con Playwright (`launchPersistentContext`,
+  `headless: false`, `executablePath`) y el perfil `~/.bank-sync/chrome-launch/santander-es` (0700,
+  distinto de `~/.bank-sync/chrome-profile` para no chocar con un Chrome abierto en el puerto 9222).
+  Sin opciones que oculten la automatización (sin flags de Blink, init scripts ni cambio de UA,
+  viewport o idioma). Solo macOS.
+- **Cómo correrlo.** `pnpm bank-sync santander-es --email tu@email.com --launch-chrome` (dry-run; sin
+  `--commit`). Si pide login, inicias sesión y confirmas Santander Key en esa ventana (hasta 3 min).
+  El script no escribe tu clave. Luego abre Cuentas por el menú y lee las respuestas.
+- **Resultado.** Si llegan los datos, verás el plan del dry-run. Si no llegan en 45 s, termina con
+  `antibot` (salida 15), deja un diagnóstico en `.bank-sync/diagnostics/santander-es-…-launch-no-data/`
+  (local, con datos personales: no lo compartas) y **no reintenta**. Si vence la espera del login,
+  `second_factor` (salida 12).
+- **Reglas.** Un solo intento manual; no se agenda (SCA obligatoria); no relances contra el banco si
+  bloquea.
+- **Siguiente paso si falla.** Opción B (a decidir por el usuario): permitir el flag de Blink de
+  automatización solo para Santander España, en un intento. Si también falla, queda el import `.xls`.
 
 ### SCA y sesión
 
@@ -1152,9 +1176,9 @@ El `.xls` guarda el saldo de la fila más reciente del archivo con la regla de [
 
 ### Cómo se leen los datos
 
-El token de la API vive en memoria y **no se lee**. El script navega a «Cuentas» y captura las
-respuestas `gp`, `retail_accounts/{IBAN}` y `…/transactions` con `page.on("response")`. Para paginar
-hace clic en «Ver más movimientos» (con ritmo humano) hasta pasar `--from`, hasta que no haya
+El token de la API vive en memoria y **no se lee**. El script abre el inicio y navega a «Cuentas» por el menú lateral (la URL directa redirige sin cargar datos) y captura las
+respuestas `gp`, `retail_accounts/{IBAN}` y `…/transactions` con `page.on("response")`. Los únicos clics son el botón y el menuitem «Cuentas» del menú y «Ver más movimientos»: para paginar
+se hace clic en este último (con ritmo humano) hasta pasar `--from`, hasta que no haya
 siguiente página o hasta 40 páginas. No hay `fetch` desde la página, ni lectura de storage, cookies o
 headers. Nunca se hace clic en: Transferir, Bizum, Pagar, «Financia tu recibo», Apagar, Bloquear,
 Cancelar, «Modificar límites» ni cerrar sesión.
@@ -1221,7 +1245,11 @@ Detalles:
 
 ### Errores frecuentes
 
-- «Santander España requiere --connect»: falta `--connect` (no se abre ningún navegador).
+- «Santander España requiere --connect o --launch-chrome»: falta uno de los dos (no se abre ningún navegador).
 - «Inicia sesión en Santander (y confirma la SCA)…»: no hay sesión en tu Chrome.
 - «Santander pide una confirmación adicional (SCA)…»: confírmala en la app o por SMS y repite.
 - «Santander no devolvió las cuentas a tiempo»: abre «Cuentas» en tu Chrome, comprueba que carga y repite.
+- «Santander no entregó los datos de cuentas después del inicio de sesión…» (`--launch-chrome`): es el
+  resultado del intento y no se reintenta; usa el import `.xls`.
+- «El perfil ~/.bank-sync/chrome-launch/santander-es ya está abierto en otra ventana de Chrome»: cierra esa ventana y repite.
+- «No se encontró Google Chrome en /Applications»: instálalo o usa `--connect`.

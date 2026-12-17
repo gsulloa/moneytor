@@ -1,8 +1,9 @@
-// Proveedor Santander España (BS-10, #53). Solo con --connect: el usuario inicia sesión (y confirma la SCA)
-// en su Chrome y el script solo lee. Los datos llegan por la API REST de la SPA con un token en memoria que
+// Proveedor Santander España (BS-10, #53). Con --connect o --launch-chrome: el usuario inicia sesión (y
+// confirma la SCA) a mano y el script solo lee. Llega a Cuentas por el menú lateral. Los datos llegan por la API REST de la SPA con un token en memoria que
 // NUNCA se lee: se capturan las respuestas con page.on("response") mientras la página carga y pagina.
 // No hay page.goto a la API, ni fetch desde la página, ni lectura de storage/cookies/headers.
 import type { Page, Response } from "playwright";
+import { safeUrlPath } from "../../core/diagnostics.ts";
 import { BankSyncError } from "../../core/errors.ts";
 import type {
   BankProvider,
@@ -14,6 +15,7 @@ import type {
 import {
   SAN_API,
   SAN_HOST,
+  SAN_MAX_API_LOG,
   SAN_MAX_PAGES,
   SAN_MORE_LINK_NAME,
   SAN_MSG,
@@ -32,7 +34,7 @@ import {
   toExternalAccount,
 } from "./parse.ts";
 import type { SanAccount, SanRow } from "./parse.ts";
-import { verifySantanderSession } from "./session.ts";
+import { navigateToAccounts, verifySantanderSession } from "./session.ts";
 
 export type SantanderEsDeps = { pause?: (ctx: ProviderContext) => Promise<void> };
 
@@ -58,14 +60,18 @@ export function createSantanderEsProvider(deps: SantanderEsDeps = {}): BankProvi
   let accountRaw: unknown = null;
   const pages = new Map<string, unknown>();
   const reads: Promise<void>[] = [];
+  const apiLog: string[] = [];
   let accounts: SanAccount[] = [];
   let activeIban: string | null = null;
 
   function onResponse(r: Response): void {
     try {
-      if (r.request().method() !== "GET" || !r.ok()) return;
       const u = new URL(r.url());
       if (u.hostname !== SAN_HOST) return;
+      if (u.pathname.startsWith("/oneweb/api/") && apiLog.length < SAN_MAX_API_LOG) {
+        apiLog.push(`${r.status()} ${safeUrlPath(r.url())}`);
+      }
+      if (r.request().method() !== "GET" || !r.ok()) return;
       let store: ((j: unknown) => void) | null = null;
       if (SAN_API.gp.test(u.pathname)) store = (j) => (gpRaw = j);
       else if (SAN_API.account.test(u.pathname)) store = (j) => (accountRaw = j);
@@ -91,6 +97,35 @@ export function createSantanderEsProvider(deps: SantanderEsDeps = {}): BankProvi
     return page;
   }
 
+  /** Modo --launch-chrome sin datos: diagnóstico local y antibot. Sin reintentos. */
+  async function failLaunchNoData(
+    ctx: ProviderContext,
+    p: Page,
+    step: "menu" | "data",
+  ): Promise<never> {
+    const text = await p
+      .locator("body")
+      .innerText({ timeout: 5_000 })
+      .catch(() => "");
+    const shot = await p.screenshot({ type: "png", fullPage: false, timeout: 5_000 }).catch(() => null);
+    const path =
+      (await ctx.diagnostics?.save({
+        name: "launch-no-data",
+        text,
+        screenshot: shot,
+        meta: {
+          step,
+          path: safeUrlPath(p.url()),
+          launchedChrome: true,
+          gotGp: gpRaw !== null,
+          gotFirstTransactions: pages.has(FIRST),
+          apiResponses: [...apiLog],
+        },
+      })) ?? null;
+    if (path) ctx.log.info(`Diagnóstico guardado en ${path}`);
+    throw new BankSyncError("antibot", SAN_MSG.antibotLaunch);
+  }
+
   return {
     id: "santander-es",
     label: "Santander España",
@@ -98,15 +133,26 @@ export function createSantanderEsProvider(deps: SantanderEsDeps = {}): BankProvi
     params: [],
 
     async login(ctx) {
-      if (!ctx.connected) throw new BankSyncError("config", SAN_MSG.needsConnect);
+      if (!ctx.connected && ctx.launchedChrome !== true) {
+        throw new BankSyncError("config", SAN_MSG.needsConnect);
+      }
       page = (await ctx.browser()).page;
       page.on("response", onResponse);
       await verifySantanderSession(ctx, page);
+      const pause = deps.pause ?? ((c: ProviderContext) => c.humanPause(SAN_PAUSE.min, SAN_PAUSE.max));
+      await pause(ctx);
+      try {
+        await navigateToAccounts(page, () => pause(ctx));
+      } catch {
+        if (ctx.launchedChrome === true) await failLaunchNoData(ctx, page, "menu");
+        throw new BankSyncError("provider", SAN_MSG.noData);
+      }
     },
 
     async listAccounts(ctx): Promise<ExternalAccount[]> {
       const p = thePage();
       const waits: Promise<unknown>[] = [];
+      await Promise.allSettled(reads); // respuestas que ya llegaron durante la navegación por el menú
       if (gpRaw === null) {
         waits.push(
           p
@@ -135,6 +181,9 @@ export function createSantanderEsProvider(deps: SantanderEsDeps = {}): BankProvi
       }
       await Promise.all(waits);
       await Promise.allSettled(reads);
+      if (ctx.launchedChrome === true && (gpRaw === null || !pages.has(FIRST))) {
+        await failLaunchNoData(ctx, p, "data");
+      }
       if (gpRaw === null) throw new BankSyncError("provider", SAN_MSG.noData);
 
       const gp = parseGp(gpRaw);

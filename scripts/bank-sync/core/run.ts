@@ -169,6 +169,7 @@ export async function runSync(
       range,
       headful: common.headful,
       connect: common.connect,
+      launchChrome: common.launchChrome,
       includePending: common.includePending,
       saveSession: common.saveSession,
       repoRoot: opts.repoRoot,
@@ -466,7 +467,9 @@ export async function runSync(
       log.info(
         common.connect
           ? "Cerrando la pestaña del script (tu Chrome sigue abierto)…"
-          : "Cerrando el navegador…",
+          : common.launchChrome
+            ? "Cerrando el Chrome que abrió el script…"
+            : "Cerrando el navegador…",
       );
       markReported(e);
     }

@@ -1,11 +1,12 @@
 // Contexto que el core entrega a los proveedores (helpers de navegador, pausas, 2FA, capturas).
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { connectBrowser, launchBrowser } from "./browser.ts";
+import { connectBrowser, launchBrowser, launchInstalledChrome } from "./browser.ts";
 import type { BrowserHandle } from "./browser.ts";
 import type { Diagnostics } from "./diagnostics.ts";
 import { BankSyncError } from "./errors.ts";
 import type { BankSyncEvent } from "./events.ts";
+import { resolveBrowserMode } from "./launch-chrome.ts";
 import type { Capture, DateRange, Logger, ProviderContext, ProviderId } from "./provider.ts";
 import type { SecretScrubber } from "./secrets.ts";
 
@@ -26,6 +27,7 @@ export function createProviderContext(opts: {
   range: DateRange;
   headful: boolean;
   connect: string | null;
+  launchChrome: boolean;
   includePending: boolean;
   saveSession: boolean;
   repoRoot: string;
@@ -40,21 +42,22 @@ export function createProviderContext(opts: {
   persistSession(): Promise<void>;
   isBrowserOpen(): boolean;
 } {
+  const mode = resolveBrowserMode({ connect: opts.connect, launchChrome: opts.launchChrome });
   let handle: Promise<BrowserHandle> | null = null;
   let disposed = false;
-  const sessionFile = opts.saveSession
+  const sessionFile = opts.saveSession && mode === "playwright"
     ? join(opts.repoRoot, ".bank-sync/sessions", `${opts.providerId}.json`)
     : null;
-  const restoredSession =
-    opts.connect === null && sessionFile !== null && existsSync(sessionFile);
+  const restoredSession = mode === "playwright" && sessionFile !== null && existsSync(sessionFile);
 
   const restoredSessionSavedAt = restoredSession && sessionFile ? safeMtime(sessionFile) : null;
 
   const ctx: ProviderContext = {
     providerId: opts.providerId,
     range: opts.range,
-    headful: opts.headful || opts.connect !== null,
-    connected: opts.connect !== null,
+    headful: opts.headful || mode !== "playwright",
+    connected: mode === "connect",
+    launchedChrome: mode === "launch-chrome",
     includePending: opts.includePending,
     restoredSession,
     restoredSessionSavedAt,
@@ -64,10 +67,16 @@ export function createProviderContext(opts: {
     secret: (...values) => opts.scrubber.addSecret(...values),
     async browser() {
       if (!handle) {
-        if (opts.connect !== null) {
-          handle = connectBrowser({ url: opts.connect, log: opts.log });
-        } else {
-          handle = launchBrowser({ headful: opts.headful, sessionFile, log: opts.log });
+        switch (mode) {
+          case "connect":
+            handle = connectBrowser({ url: opts.connect as string, log: opts.log });
+            break;
+          case "launch-chrome":
+            handle = launchInstalledChrome({ providerId: opts.providerId, log: opts.log });
+            break;
+          case "playwright":
+            handle = launchBrowser({ headful: opts.headful, sessionFile, log: opts.log });
+            break;
         }
       }
       return (await handle).session;
@@ -93,9 +102,11 @@ export function createProviderContext(opts: {
       if (await done()) return;
       throw new BankSyncError(
         "second_factor",
-        opts.connect !== null
+        mode === "connect"
           ? `Se agotó la espera (${seconds} s) del paso manual. Complétalo en tu Chrome y vuelve a correr.`
-          : `Se agotó la espera (${seconds} s) del paso manual. Vuelve a intentar con --headful y complétalo en el navegador.`,
+          : mode === "launch-chrome"
+            ? `Se agotó la espera (${seconds} s) del inicio de sesión en la ventana de Chrome que abrió el script. No se reintenta: vuelve a correr cuando quieras intentarlo otra vez.`
+            : `Se agotó la espera (${seconds} s) del paso manual. Vuelve a intentar con --headful y complétalo en el navegador.`,
       );
     },
   };

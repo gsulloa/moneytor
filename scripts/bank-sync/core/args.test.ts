@@ -107,3 +107,19 @@ test("parseCli: --connect", () => {
     providerId: "fake",
   });
 });
+
+test("parseCli: --launch-chrome", () => {
+  const base = ["santander-es", "--email", "a@b.cl"];
+  const on = parseCli([...base, "--launch-chrome"], [], TODAY);
+  assert.equal(on.kind === "run" && on.common.launchChrome, true);
+  assert.equal(on.kind === "run" && on.common.connect, null);
+  const off = parseCli(base, [], TODAY);
+  assert.equal(off.kind === "run" && off.common.launchChrome, false);
+  const usage = (e: unknown) => e instanceof BankSyncError && e.code === "usage";
+  assert.throws(() => parseCli(["fake", "--email", "a@b.cl", "--launch-chrome"], [], TODAY), usage);
+  for (const extra of [["--connect"], ["--headful"], ["--save-session"]]) {
+    assert.throws(() => parseCli([...base, "--launch-chrome", ...extra], [], TODAY), usage);
+  }
+  const spec = (flag: string) => ({ name: flag, flag, secret: false, required: false, description: "" });
+  assert.deepEqual(findParamCollisions([spec("--launch-chrome")]), ["--launch-chrome"]);
+});

@@ -10,6 +10,7 @@ import {
 import { isValidIsoDate } from "../../../src/lib/transactions.ts";
 import { connectConflict, extractConnectFlag, resolveConnectUrl } from "./connect.ts";
 import { BankSyncError } from "./errors.ts";
+import { launchChromeConflict } from "./launch-chrome.ts";
 import type { DateRange, ProviderId, ProviderParamSpec } from "./provider.ts";
 
 export const COMMON_OPTIONS = {
@@ -23,6 +24,7 @@ export const COMMON_OPTIONS = {
   relink: { type: "boolean" },
   "include-pending": { type: "boolean" },
   "save-session": { type: "boolean" },
+  "launch-chrome": { type: "boolean" },
   "json-events": { type: "boolean" },
   "no-suggest": { type: "boolean" },
   help: { type: "boolean", short: "h" },
@@ -43,6 +45,7 @@ export type CommonArgs = {
   jsonEvents: boolean;
   noSuggest: boolean;
   connect: string | null; // URL CDP normalizada (loopback) o null
+  launchChrome: boolean; // --launch-chrome (solo santander-es)
 };
 export type ParsedCli =
   | { kind: "help"; providerId: ProviderId | null }
@@ -166,6 +169,15 @@ export function parseCli(
     saveSession: values["save-session"] === true,
   });
   if (conflict) throw usageError(conflict);
+  const launchChrome = values["launch-chrome"] === true;
+  const launchConflict = launchChromeConflict({
+    providerId,
+    launchChrome,
+    connect,
+    headful: values.headful === true,
+    saveSession: values["save-session"] === true,
+  });
+  if (launchConflict) throw usageError(launchConflict);
 
   const providerValues: Record<string, string | undefined> = {};
   for (const p of specs) {
@@ -189,6 +201,7 @@ export function parseCli(
       jsonEvents: values["json-events"] === true,
       noSuggest: values["no-suggest"] === true,
       connect,
+      launchChrome,
     },
     providerValues,
   };
@@ -221,6 +234,8 @@ export function buildHelp(
     "  --save-session         Guarda la sesión del navegador en .bank-sync/sessions/ (permisos 0600).",
     "  --connect [url]        Usa TU Chrome abierto con pnpm bank-sync chrome (por defecto http://127.0.0.1:9222; solo direcciones locales).",
     "                         Pestaña propia que se cierra al terminar. No se combina con --headful ni --save-session.",
+    "  --launch-chrome        Solo santander-es: el script abre tu Google Chrome (perfil ~/.bank-sync/chrome-launch/<proveedor>)",
+    "                         e inicias sesión a mano en esa ventana. No se combina con --connect, --headful ni --save-session.",
     "  --capture <carpeta>    Guarda respuestas crudas (sin secretos; con datos personales, no las compartas). Debe estar dentro de .bank-sync/ o fuera del repo.",
     "  --json-events          Emite eventos JSON por stderr (lo usa pnpm bank-sync:schedule).",
     "  --no-suggest           No pide propuestas de categoría a Codex (también MONEYTOR_SUGGEST=0).",
