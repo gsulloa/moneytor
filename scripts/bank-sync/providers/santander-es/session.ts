@@ -1,8 +1,19 @@
-// Santander España con --connect: el Chrome del usuario ya tiene (o no) la sesión; aquí solo se verifica.
+// Santander España (--connect o --launch-chrome): el usuario inicia sesión a mano; aquí solo se verifica
+// y se navega a «Cuentas» por el menú lateral. Nunca se escriben credenciales.
 import type { Page } from "playwright";
 import { BankSyncError } from "../../core/errors.ts";
 import type { ProviderContext } from "../../core/provider.ts";
-import { SAN_ACCOUNTS_URL, SAN_HOST, SAN_LOGGED_IN_PATHS, SAN_MSG, SAN_TIMEOUTS } from "./config.ts";
+import {
+  SAN_ACCOUNTS_PATH,
+  SAN_GLOBAL_POSITION_PATH,
+  SAN_HOME_URL,
+  SAN_HOST,
+  SAN_LOGGED_IN_PATHS,
+  SAN_MENU_ACCOUNTS_BUTTON,
+  SAN_MENU_ACCOUNTS_ITEM,
+  SAN_MSG,
+  SAN_TIMEOUTS,
+} from "./config.ts";
 
 export function classifySantanderUrl(url: string): "logged_in" | "login" | "other" {
   try {
@@ -17,30 +28,70 @@ export function classifySantanderUrl(url: string): "logged_in" | "login" | "othe
 }
 
 export type SanSessionPage = Pick<Page, "goto" | "waitForURL" | "url">;
+export type SanNavPage = Pick<Page, "waitForURL" | "getByRole">;
+
+function pathIs(url: URL, path: string): boolean {
+  return url.hostname === SAN_HOST && url.pathname.replace(/\/$/, "") === path;
+}
+
+export function isGlobalPosition(url: string): boolean {
+  try {
+    return pathIs(new URL(url), SAN_GLOBAL_POSITION_PATH);
+  } catch {
+    return false;
+  }
+}
 
 /**
- * Navega a «Cuentas» y comprueba que no redirige al login. Esa navegación es también la primera carga
- * de datos: el listener de respuestas debe estar registrado antes. Nunca se loguea la URL.
+ * Abre el inicio y comprueba que hay sesión (posición global). Con --launch-chrome, si no la hay espera
+ * al usuario en esa ventana. Nunca se loguea la URL.
  */
 export async function verifySantanderSession(
   ctx: ProviderContext,
   page?: SanSessionPage,
 ): Promise<void> {
   const p = page ?? (await ctx.browser()).page;
+  const opened = () =>
+    ctx.log.info(
+      ctx.launchedChrome === true
+        ? "Santander: sesión abierta en el Chrome que abrió el script."
+        : "Santander: sesión abierta en tu Chrome.",
+    );
   await p
-    .goto(SAN_ACCOUNTS_URL, { waitUntil: "domcontentloaded", timeout: SAN_TIMEOUTS.nav })
+    .goto(SAN_HOME_URL, { waitUntil: "domcontentloaded", timeout: SAN_TIMEOUTS.nav })
     .catch(() => null);
   await p
-    .waitForURL(
-      (u) => {
-        const c = classifySantanderUrl(u.toString());
-        return c !== "other" && c !== "login";
-      },
-      { timeout: SAN_TIMEOUTS.urlCheck },
-    )
+    .waitForURL((u) => pathIs(u, SAN_GLOBAL_POSITION_PATH), { timeout: SAN_TIMEOUTS.urlCheck })
     .catch(() => null);
-  if (classifySantanderUrl(p.url()) !== "logged_in") {
-    throw new BankSyncError("auth", SAN_MSG.login);
+  if (isGlobalPosition(p.url())) {
+    opened();
+    return;
   }
-  ctx.log.info("Santander: sesión abierta en tu Chrome.");
+  if (ctx.launchedChrome === true) {
+    await ctx.waitForHuman({
+      message: SAN_MSG.loginLaunch,
+      done: async () => isGlobalPosition(p.url()),
+      timeoutMs: SAN_TIMEOUTS.login,
+      kind: "manual",
+    });
+    opened();
+    return;
+  }
+  throw new BankSyncError("auth", SAN_MSG.login);
+}
+
+/**
+ * Llega a «Cuentas» por el menú lateral (la URL directa redirige sin cargar datos). Esa navegación es la
+ * primera carga de datos: el listener de respuestas debe estar registrado antes.
+ */
+export async function navigateToAccounts(page: SanNavPage, pause: () => Promise<void>): Promise<void> {
+  const item = page.getByRole("menuitem", { name: SAN_MENU_ACCOUNTS_ITEM, exact: true });
+  if (!(await item.isVisible().catch(() => false))) {
+    await page
+      .getByRole("button", { name: SAN_MENU_ACCOUNTS_BUTTON, exact: true })
+      .click({ timeout: SAN_TIMEOUTS.urlCheck });
+    await pause();
+  }
+  await item.click({ timeout: SAN_TIMEOUTS.urlCheck });
+  await page.waitForURL((u) => pathIs(u, SAN_ACCOUNTS_PATH), { timeout: SAN_TIMEOUTS.nav });
 }
