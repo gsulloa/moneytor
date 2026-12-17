@@ -1,16 +1,14 @@
-// Santander España (--connect o --launch-chrome): el usuario inicia sesión a mano; aquí solo se verifica
-// y se navega a «Cuentas» por el menú lateral. Nunca se escriben credenciales.
+// Santander España (--connect o --launch-chrome): el usuario inicia sesión a mano; aquí solo se verifica,
+// se cierra el modal de publicidad (solo con su «X») y se navega a «Cuentas» por la barra superior (con el
+// menú lateral de respaldo). Nunca se escriben credenciales. La lógica es pura sobre el puerto `SanUi`.
 import type { Page } from "playwright";
 import { BankSyncError } from "../../core/errors.ts";
-import type { ProviderContext } from "../../core/provider.ts";
+import type { Logger, ProviderContext } from "../../core/provider.ts";
 import {
-  SAN_ACCOUNTS_PATH,
   SAN_GLOBAL_POSITION_PATH,
   SAN_HOME_URL,
   SAN_HOST,
   SAN_LOGGED_IN_PATHS,
-  SAN_MENU_ACCOUNTS_BUTTON,
-  SAN_MENU_ACCOUNTS_ITEM,
   SAN_MSG,
   SAN_TIMEOUTS,
 } from "./config.ts";
@@ -28,7 +26,6 @@ export function classifySantanderUrl(url: string): "logged_in" | "login" | "othe
 }
 
 export type SanSessionPage = Pick<Page, "goto" | "waitForURL" | "url">;
-export type SanNavPage = Pick<Page, "waitForURL" | "getByRole">;
 
 function pathIs(url: URL, path: string): boolean {
   return url.hostname === SAN_HOST && url.pathname.replace(/\/$/, "") === path;
@@ -80,18 +77,121 @@ export async function verifySantanderSession(
   throw new BankSyncError("auth", SAN_MSG.login);
 }
 
-/**
- * Llega a «Cuentas» por el menú lateral (la URL directa redirige sin cargar datos). Esa navegación es la
- * primera carga de datos: el listener de respuestas debe estar registrado antes.
- */
-export async function navigateToAccounts(page: SanNavPage, pause: () => Promise<void>): Promise<void> {
-  const item = page.getByRole("menuitem", { name: SAN_MENU_ACCOUNTS_ITEM, exact: true });
-  if (!(await item.isVisible().catch(() => false))) {
-    await page
-      .getByRole("button", { name: SAN_MENU_ACCOUNTS_BUTTON, exact: true })
-      .click({ timeout: SAN_TIMEOUTS.urlCheck });
-    await pause();
+export type SanTarget = "topTrigger" | "topOption" | "sideMenu" | "sideSection" | "sideItem";
+
+/** Puerto de la UI de Santander (adaptador Playwright en `ui.ts`). */
+export interface SanUi {
+  url(): string;
+  /** Nunca lanzan: devuelven false ante error/timeout. */
+  click(target: SanTarget, timeoutMs: number): Promise<boolean>;
+  isVisible(target: SanTarget): Promise<boolean>;
+  waitForAccounts(timeoutMs: number): Promise<boolean>;
+  promoVisible(): Promise<boolean>;
+  waitPromoVisible(timeoutMs: number): Promise<boolean>;
+  waitPromoHidden(timeoutMs: number): Promise<boolean>;
+  /** Clica solo el botón de cerrar del diálogo de promo; false si no hay o su nombre es prohibido. */
+  clickPromoClose(): Promise<boolean>;
+  installPromoHandler(): Promise<void>;
+  removePromoHandler(): Promise<void>;
+  ariaSnapshot(): Promise<string>;
+}
+
+export class SanNavFailure extends Error {
+  readonly trace: string[];
+  constructor(trace: string[]) {
+    super("santander-es: no se llegó a Cuentas");
+    this.trace = trace;
   }
-  await item.click({ timeout: SAN_TIMEOUTS.urlCheck });
-  await page.waitForURL((u) => pathIs(u, SAN_ACCOUNTS_PATH), { timeout: SAN_TIMEOUTS.nav });
+}
+
+export type PromoResult = "none" | "closed" | "still_visible";
+
+/**
+ * Cierra el modal de publicidad con su «X» (un solo intento; nunca teclado ni aceptar la oferta). Nunca lanza.
+ */
+export async function dismissPromoWith(
+  ui: SanUi,
+  opts: { log: Logger; appearMs?: number; hideMs?: number },
+): Promise<PromoResult> {
+  let seen = false;
+  try {
+    if (!(await ui.waitPromoVisible(opts.appearMs ?? SAN_TIMEOUTS.promoAppear))) return "none";
+    seen = true;
+    const clicked = await ui.clickPromoClose();
+    if (clicked && (await ui.waitPromoHidden(opts.hideMs ?? SAN_TIMEOUTS.promoHide))) {
+      opts.log.info("Santander: se cerró un aviso publicitario.");
+      return "closed";
+    }
+    opts.log.warn(SAN_MSG.promoStillVisible);
+    return "still_visible";
+  } catch {
+    return seen ? "still_visible" : "none";
+  }
+}
+
+/**
+ * Llega a «Cuentas» (la URL directa redirige sin cargar datos): barra superior y, si falla, menú lateral.
+ * Cada paso se intenta una sola vez. Esa navegación es la primera carga de datos: el listener de
+ * respuestas debe estar registrado antes.
+ */
+export async function navigateToAccountsWith(
+  ui: SanUi,
+  pause: () => Promise<void>,
+): Promise<{ route: "top" | "side"; trace: string[] }> {
+  const T = SAN_TIMEOUTS;
+  const trace: string[] = [];
+  // Ruta 1: barra superior
+  if (await ui.click("topTrigger", T.navStep)) {
+    trace.push("top:topTrigger:ok");
+    if (await ui.waitForAccounts(T.quickUrl)) {
+      trace.push("top:url:ok");
+      return { route: "top", trace };
+    }
+    await pause();
+    if (await ui.click("topOption", T.navStep)) {
+      trace.push("top:topOption:ok");
+      if (await ui.waitForAccounts(T.accountsUrl)) {
+        trace.push("top:url:ok");
+        return { route: "top", trace };
+      }
+      trace.push("top:url:fail");
+    } else {
+      trace.push("top:topOption:fail");
+    }
+  } else {
+    trace.push("top:topTrigger:fail");
+  }
+  // Ruta 2: menú lateral
+  await pause();
+  if (await ui.isVisible("sideItem")) {
+    trace.push("side:sideMenu:skip", "side:sideSection:skip");
+  } else {
+    if (!(await ui.click("sideMenu", T.navStep))) {
+      trace.push("side:sideMenu:fail");
+      throw new SanNavFailure(trace);
+    }
+    trace.push("side:sideMenu:ok");
+    await pause();
+    if (await ui.isVisible("sideItem")) {
+      trace.push("side:sideSection:skip");
+    } else {
+      if (!(await ui.click("sideSection", T.navStep))) {
+        trace.push("side:sideSection:fail");
+        throw new SanNavFailure(trace);
+      }
+      trace.push("side:sideSection:ok");
+      await pause();
+    }
+  }
+  if (!(await ui.click("sideItem", T.navStep))) {
+    trace.push("side:sideItem:fail");
+    throw new SanNavFailure(trace);
+  }
+  trace.push("side:sideItem:ok");
+  if (await ui.waitForAccounts(T.accountsUrl)) {
+    trace.push("side:url:ok");
+    return { route: "side", trace };
+  }
+  trace.push("side:url:fail");
+  throw new SanNavFailure(trace);
 }
