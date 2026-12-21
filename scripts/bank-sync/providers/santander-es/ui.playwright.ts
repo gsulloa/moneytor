@@ -181,6 +181,34 @@ async function main(): Promise<void> {
       assert.equal(await page.evaluate("window.accepted"), undefined);
       assert.equal(await page.evaluate("window.cardClicked"), undefined);
     });
+    const REAL_ALERT = (hide: string) => `<main><div id="w" role="alertdialog" aria-label="Ventana modal" style="position:fixed;top:20%;left:20%;width:60%;height:60%;background:#fff;z-index:10">
+      <button onclick="${hide}" style="position:absolute;top:8px;right:8px"><img alt="Cerrar" width="24" height="24" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></button>
+      <a href="#" style="position:absolute;top:8px;left:8px">Lectura Voice over</a>
+      <p>Oferta inventada</p><button onclick="window.accepted=true">Quiero la oferta</button></div></main>`;
+    const HIDE_KEEP = `var w=document.getElementById('w');w.setAttribute('aria-hidden','true')`;
+    await run("10) alertdialog «Ventana modal»: se cierra por rol y el contenedor aria-hidden no cuenta", async (page) => {
+      await open(page, home(REAL_ALERT(HIDE_KEEP)));
+      const ui = createSanUi(page);
+      assert.equal(await ui.promoVisible(), true);
+      assert.equal(await ui.clickPromoClose(), "clicked_role");
+      assert.equal(await page.evaluate("window.accepted"), undefined);
+      assert.equal(await page.evaluate("document.getElementById('w').offsetHeight > 0"), true);
+      assert.equal(await ui.promoVisible(), false);
+      assert.equal(await dismissPromoWith(createSanUi(page), { log, appearMs: 500 }), "none");
+    });
+    await run("11) alertdialog cerrado por el usuario: closed_by_user", async (page) => {
+      await open(page, home(REAL_ALERT("window.noop=true")));
+      const r = await dismissPromoWith(createSanUi(page), {
+        log,
+        hideMs: 500,
+        waitHuman: async (_m, done) => {
+          await page.evaluate(`document.getElementById('w').setAttribute('aria-hidden','true')`);
+          assert.equal(await done(), true);
+        },
+      });
+      assert.equal(r, "closed_by_user");
+      assert.equal(await page.evaluate("window.accepted"), undefined);
+    });
   } finally {
     await browser.close();
   }

@@ -31,6 +31,8 @@ export type PromoDom = {
     fixed: boolean;
     ariaModal: boolean;
     hasNav: boolean;
+    /** El root o un ancestro tiene `aria-hidden="true"`: oculto para accesibilidad, no es un aviso vivo. */
+    ariaHidden?: boolean;
   };
   candidates: PromoCandidate[];
 };
@@ -39,7 +41,7 @@ export type PromoCloseHow = "name" | "attr" | "corner";
 export function isPromoOverlay(dom: PromoDom): boolean {
   const { root } = dom;
   const g = SAN_PROMO.geometry;
-  if (root.hasNav) return false;
+  if (root.hasNav || root.ariaHidden) return false;
   if (SAN_PROMO.menuLabel.test(root.label)) return false;
   if (root.skip || SAN_PROMO.skipText.test(root.text)) return false;
   if (root.box.w < g.minRootW || root.box.h < g.minRootH) return false;

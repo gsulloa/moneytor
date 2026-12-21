@@ -102,6 +102,7 @@ function collectPromoDom(args: CollectArgs): PromoDom | null {
           : { x: rr.x, y: rr.y, w: rr.width, h: rr.height },
       fixed: getComputedStyle(root).position === "fixed",
       ariaModal: root.getAttribute("aria-modal") === "true",
+      ariaHidden: !!root.closest('[aria-hidden="true"]'),
       hasNav:
         root.matches(args.navSel) || !!root.querySelector(args.navSel) || !!root.closest(args.navSel),
     },
@@ -110,9 +111,13 @@ function collectPromoDom(args: CollectArgs): PromoDom | null {
 }
 
 export function createSanUi(page: Page): SanUi {
-  // Capa locator: solo para addLocatorHandler (exige un Locator); excluye navegación y el panel «Menú».
+  // Capa accesible: getByRole excluye lo oculto para accesibilidad (aria-hidden), así un contenedor que
+  // queda en el DOM tras cerrar el aviso no cuenta. Excluye el panel «Menú», diálogos de seguridad y
+  // navegación. También es el Locator que exige addLocatorHandler.
+  const notMenu = new RegExp(`^(?!${SAN_PROMO.menuLabel.source})`, SAN_PROMO.menuLabel.flags);
   const promoDialog = page
-    .locator(SAN_PROMO.dialogCss)
+    .getByRole("alertdialog", { name: notMenu })
+    .or(page.getByRole("dialog", { name: notMenu }))
     .filter({ hasNotText: SAN_PROMO.skipText })
     .filter({ hasNot: page.locator(SAN_PROMO.navExclude) })
     .filter({ visible: true })
@@ -185,9 +190,27 @@ export function createSanUi(page: Page): SanUi {
     return null;
   }
 
+  // Visible: capa accesible, o capa geométrica (que ignora lo marcado aria-hidden y cubre iframes hijos).
   async function promoVisible(): Promise<boolean> {
-    if ((await scan()) !== null) return true;
-    return promoDialog.isVisible().catch(() => false);
+    if (await promoDialog.isVisible().catch(() => false)) return true;
+    return (await scan()) !== null;
+  }
+
+  /** Capa accesible: el botón «Cerrar» (nombre exacto) dentro del diálogo. */
+  async function clickCloseByRole(): Promise<"clicked_role" | null> {
+    const btn = promoDialog.getByRole("button", { name: SAN_PROMO.closeName }).first();
+    if (!(await btn.isVisible().catch(() => false))) return null;
+    const parts = await Promise.all([
+      btn.getAttribute("aria-label", { timeout: 2_000 }).catch(() => ""),
+      btn.getAttribute("title", { timeout: 2_000 }).catch(() => ""),
+      btn.innerText({ timeout: 2_000 }).catch(() => ""),
+    ]);
+    const label = parts.filter((p) => p).join(" ");
+    if (isForbiddenClick(label)) return null;
+    return btn.click({ timeout: 3_000 }).then(
+      () => "clicked_role" as const,
+      () => null,
+    );
   }
 
   async function poll(ms: number, until: boolean): Promise<boolean> {
@@ -206,6 +229,8 @@ export function createSanUi(page: Page): SanUi {
 
   async function clickPromoClose(): Promise<PromoCloseResult> {
     const result = await (async (): Promise<PromoCloseResult> => {
+      const byRole = await clickCloseByRole();
+      if (byRole === "clicked_role") return byRole;
       const s = await scan();
       if (!s) return "no_overlay";
       const pick = choosePromoClose(s.dom);

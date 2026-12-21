@@ -80,6 +80,7 @@ export async function verifySantanderSession(
 export type SanTarget = "topTrigger" | "topOption" | "topClose" | "productsGroup" | "productItem";
 
 export type PromoCloseResult =
+  | "clicked_role"
   | "clicked_name"
   | "clicked_attr"
   | "clicked_corner"
