@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { createDiagnostics, describeAge, diagnosticsToDelete, rotateDiagnostics, safeUrlPath, sanitizeDiagHtml } from "./diagnostics.ts";
+import { MAX_DIAG_ARIA, createDiagnostics, describeAge, diagnosticsToDelete, rotateDiagnostics, safeUrlPath, sanitizeDiagHtml } from "./diagnostics.ts";
 import type { Logger } from "./provider.ts";
 import { createSecretScrubber } from "./secrets.ts";
 
@@ -168,6 +168,61 @@ test("save con html escribe section.html 0600, sin style y con secretos ocultos"
   assert.ok(body.includes("hola"));
 });
 
+test("save con aria escribe aria.yml 0600 con secretos ocultos", async () => {
+  const root = tmp();
+  const scrubber = createSecretScrubber();
+  scrubber.addSecret("sekreto-123");
+  const shown = (await make(root, logger(), scrubber).save({
+    name: "con-aria",
+    meta: {},
+    text: "x",
+    aria: "- button \"Cuentas\" sekreto-123",
+  })) as string;
+  const f = join(root, shown, "aria.yml");
+  assert.equal(mode(f), 0o600);
+  const body = readFileSync(f, "utf8");
+  assert.ok(!body.includes("sekreto-123"));
+  assert.ok(body.includes("Cuentas"));
+  const meta = JSON.parse(readFileSync(join(root, shown, "meta.json"), "utf8"));
+  assert.equal(meta.ariaTruncated, false);
+});
+
+test("aria.yml recorta query y fragmento de las líneas /url:", async () => {
+  const root = tmp();
+  const shown = (await make(root, logger(), createSecretScrubber()).save({
+    name: "aria-url",
+    meta: {},
+    text: "x",
+    aria: '- link "Cuentas":\n  - /url: /oneweb/accounts?sid=inventado-999#frag\n  - /url: https://example.test/a',
+  })) as string;
+  const body = readFileSync(join(root, shown, "aria.yml"), "utf8");
+  assert.ok(!body.includes("inventado-999"));
+  assert.ok(!body.includes("frag"));
+  assert.ok(body.includes("/url: /oneweb/accounts\n"));
+  assert.ok(body.includes("/url: https://example.test/a"));
+});
+
+test("aria largo se trunca y marca ariaTruncated", async () => {
+  const root = tmp();
+  const shown = (await make(root).save({
+    name: "aria-largo",
+    meta: {},
+    text: "x",
+    aria: "a".repeat(MAX_DIAG_ARIA + 10),
+  })) as string;
+  const body = readFileSync(join(root, shown, "aria.yml"), "utf8");
+  assert.ok(body.includes("truncado"));
+  assert.ok(body.length < MAX_DIAG_ARIA + 100);
+  const meta = JSON.parse(readFileSync(join(root, shown, "meta.json"), "utf8"));
+  assert.equal(meta.ariaTruncated, true);
+});
+
+test("sin aria no crea aria.yml", async () => {
+  const root = tmp();
+  const shown = (await make(root).save({ name: "sin-aria", meta: {}, text: "x" })) as string;
+  assert.ok(!existsSync(join(root, shown, "aria.yml")));
+});
+
 test("save sin html no crea section.html", async () => {
   const root = tmp();
   const shown = (await make(root).save({ name: "sin-html", meta: {}, text: "x" })) as string;
@@ -183,4 +238,40 @@ test("sanitizeDiagHtml quita ruido, enmascara values y trunca", () => {
   assert.ok(out.includes("</div><input"));
   const cut = sanitizeDiagHtml("<p>" + "a".repeat(100) + "</p>", 10);
   assert.ok(cut.includes("HTML truncado a 10 caracteres"));
+});
+
+test("extraAria escribe aria-promo.yml y aria-nav.yml 0600 con secretos ocultos y sin query en /url:", async () => {
+  const root = tmp();
+  const scrubber = createSecretScrubber();
+  scrubber.addSecret("sekreto-123");
+  const shown = (await make(root, logger(), scrubber).save({
+    name: "extra-aria",
+    meta: {},
+    text: "x",
+    extraAria: {
+      promo: '- dialog "Aviso" sekreto-123',
+      nav: '- link "Cuentas":\n  - /url: /oneweb/accounts?sid=inventado-999',
+    },
+  })) as string;
+  for (const f of ["aria-promo.yml", "aria-nav.yml"]) {
+    assert.equal(mode(join(root, shown, f)), 0o600);
+  }
+  assert.ok(!readFileSync(join(root, shown, "aria-promo.yml"), "utf8").includes("sekreto-123"));
+  assert.ok(!readFileSync(join(root, shown, "aria-nav.yml"), "utf8").includes("inventado-999"));
+  const meta = JSON.parse(readFileSync(join(root, shown, "meta.json"), "utf8"));
+  assert.deepEqual(meta.ariaExtra, ["promo", "nav"]);
+});
+
+test("extraAria: claves inválidas o vacías se ignoran", async () => {
+  const root = tmp();
+  const shown = (await make(root, logger(), createSecretScrubber()).save({
+    name: "extra-aria-mal",
+    meta: {},
+    text: "x",
+    extraAria: { "../x": "a", nav: "" },
+  })) as string;
+  assert.ok(!existsSync(join(root, shown, "aria-nav.yml")));
+  assert.ok(!existsSync(join(root, "x.yml")));
+  const meta = JSON.parse(readFileSync(join(root, shown, "meta.json"), "utf8"));
+  assert.equal(meta.ariaExtra, undefined);
 });

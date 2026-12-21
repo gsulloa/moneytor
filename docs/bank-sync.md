@@ -52,9 +52,9 @@ pnpm bank-sync <proveedor> --help   # incluye los parámetros del proveedor
 | 12 | `second_factor` | No se completó el segundo factor a tiempo (o falta `--headful`). |
 | 13 | `captcha` | El banco pidió captcha. |
 | 14 | `maintenance` | Sitio del banco en mantención (aviso principal o HTTP 5xx). |
-| 15 | `antibot` | El sitio bloqueó el navegador (anti-bot, p. ej. Banco Falabella con 403 sin ventana, o Incapsula en Banco de Chile). No es un bloqueo de clave: la agenda no pausa. También Santander España con `--launch-chrome` cuando tras el login no llegan los datos de cuentas (no se reintenta). |
+| 15 | `antibot` | El sitio bloqueó el navegador (anti-bot, p. ej. Banco Falabella con 403 sin ventana, o Incapsula en Banco de Chile). No es un bloqueo de clave: la agenda no pausa. También Santander España con `--launch-chrome` cuando tras el login no llegan los datos de cuentas (pasos `gp`, `accounts`, `transactions`; no se reintenta). |
 | 16 | `network` | No se pudo cargar el sitio del banco (falla de red, `net::ERR_ABORTED`, timeouts, HTTP 5xx) ni tras 1 reintento, o, en Banco de Chile, una consulta de datos con 502/503/504 tras 2 reintentos. La agenda notifica pero no pausa. |
-| 20 | `provider` | Error del proveedor (la página cambió, datos inválidos). |
+| 20 | `provider` | Error del proveedor (la página cambió, datos inválidos). También Santander España cuando no se llega a «Cuentas» (pasos `modal`, `menu`). |
 | 21 | `conflict` | Conflicto al escribir. |
 | 22 | `db` | Error de base de datos. |
 | 23 | `locked` | Hay otra corrida de bank-sync en curso (`.bank-sync/run.lock`). |
@@ -339,7 +339,7 @@ aplican (error de uso si se combinan).
   la web» y otro marcador: «Hola», «MIS PRODUCTOS», «Transferir»). Si la verificación termina en la home
   pública, se hace **un** clic en «Mi Cuenta» (sin tipear nada) y se vuelve a esperar; si aparece el
   formulario de login, se hace el login normal (1 intento).
-- Santander España: obligatorio (o `--launch-chrome`). Abre el inicio y llega a Cuentas por el menú lateral; no espera el login: si no hay sesión, falla con «Inicia sesión en Santander (y confirma la SCA)…».
+- Santander España: obligatorio (o `--launch-chrome`). Abre el inicio y llega a Cuentas por la barra superior (o «Tus productos»); no espera el login: si no hay sesión, falla con «Inicia sesión en Santander (y confirma la SCA)…».
 - Captcha o segundo factor: el script espera a que los completes en esa pestaña.
 - RUT y clave se piden igual, por si la sesión no está abierta.
 
@@ -1124,7 +1124,13 @@ con `providers/wise/mock-server.ts`; ver `providers/wise/fixtures/SOURCE.md`.
 > `/movimientos/importar`** (BS-12; ver «Importar la exportación desde la web»). El proveedor CLI se
 > conserva, pero no se recomienda.
 >
-> Prueba en curso (#5): modo `--launch-chrome`. El banner sigue vigente hasta que se documente el resultado del intento.
+> Primer intento con `--launch-chrome` (#5, resultado en #7): el login manual funcionó, la API respondió y no
+> hubo señales de antibots. Falló al llegar a «Cuentas»: un modal de publicidad tapaba la página y «Cuentas»
+> pasó a la barra superior. Corregido en #7. El banner sigue vigente hasta un intento con movimientos leídos.
+>
+> Segundo intento (#7): sesión abierta y posición global OK; el aviso publicitario no se cerró solo y el menú
+> lateral no tiene «Cuentas». Ahora: si no puede cerrar el aviso, te pide cerrarlo en la ventana (hasta 90 s);
+> llega a «Cuentas» por la barra superior o por «Tus productos».
 
 Proveedor `santander-es` (BS-10) para la banca online de particulares
 (`particulares.bancosantander.es/oneweb`). Funciona con `--connect` o `--launch-chrome`: el login está en web
@@ -1149,11 +1155,16 @@ Alternativa: `pnpm bank-sync santander-es --email tu@email.com --launch-chrome` 
   viewport o idioma). Solo macOS.
 - **Cómo correrlo.** `pnpm bank-sync santander-es --email tu@email.com --launch-chrome` (dry-run; sin
   `--commit`). Si pide login, inicias sesión y confirmas Santander Key en esa ventana (hasta 3 min).
-  El script no escribe tu clave. Luego abre Cuentas por el menú y lee las respuestas.
-- **Resultado.** Si llegan los datos, verás el plan del dry-run. Si no llegan en 45 s, termina con
-  `antibot` (salida 15), deja un diagnóstico en `.bank-sync/diagnostics/santander-es-…-launch-no-data/`
-  (local, con datos personales: no lo compartas) y **no reintenta**. Si vence la espera del login,
-  `second_factor` (salida 12).
+  El script no escribe tu clave. Luego cierra el aviso publicitario (si hay; si no puede, te pide cerrarlo tú en la ventana, hasta 90 s), abre Cuentas por la barra superior (o «Tus productos») y lee las respuestas.
+- **Resultado.** Si llegan los datos, verás el plan del dry-run. Si falla, el mensaje termina en
+  `Paso: <modal|menu|gp|accounts|transactions>.`: `modal` (el aviso no se cerró a tiempo, sin intentar navegar) y `menu` (no se llegó a Cuentas) salen con
+  `provider` (salida 20); `gp`, `accounts` y `transactions` (no llegaron los datos en 45 s) con
+  `antibot` (salida 15). El diagnóstico queda en `.bank-sync/diagnostics/santander-es-…-launch-no-data/`
+  (local, con datos personales: no lo compartas) con `meta.json` (`step`, `navTrace`, `promo`, `gpKeys`,
+  `apiResponses`, `apiResponsesAfterNav` y `promoClose`), `page.txt`, `aria.yml` (volcado ARIA final),
+  `aria-promo.yml` (con el aviso abierto), `aria-nav.yml` (con el desplegable abierto), `section.html`
+  (HTML del aviso, saneado) y `screenshot.png`.
+  **No reintenta.** Si vence la espera del login, `second_factor` (salida 12).
 - **Reglas.** Un solo intento manual; no se agenda (SCA obligatoria); no relances contra el banco si
   bloquea.
 - **Siguiente paso si falla.** Opción B (a decidir por el usuario): permitir el flag de Blink de
@@ -1176,12 +1187,26 @@ El `.xls` guarda el saldo de la fila más reciente del archivo con la regla de [
 
 ### Cómo se leen los datos
 
-El token de la API vive en memoria y **no se lee**. El script abre el inicio y navega a «Cuentas» por el menú lateral (la URL directa redirige sin cargar datos) y captura las
-respuestas `gp`, `retail_accounts/{IBAN}` y `…/transactions` con `page.on("response")`. Los únicos clics son el botón y el menuitem «Cuentas» del menú y «Ver más movimientos»: para paginar
-se hace clic en este último (con ritmo humano) hasta pasar `--from`, hasta que no haya
-siguiente página o hasta 40 páginas. No hay `fetch` desde la página, ni lectura de storage, cookies o
-headers. Nunca se hace clic en: Transferir, Bizum, Pagar, «Financia tu recibo», Apagar, Bloquear,
-Cancelar, «Modificar límites» ni cerrar sesión.
+El token de la API vive en memoria y **no se lee**. El script abre el inicio, cierra el aviso
+publicitario si aparece y navega a «Cuentas» (la URL directa redirige sin cargar datos): primero por la
+barra superior («Cuentas ▾» y la opción del desplegable); si falla, por «Tus productos» (el botón
+«N Cuenta(s)» y luego el nombre del producto, como lo haría una persona). Cada paso se intenta una sola vez. Captura las
+respuestas `gp`, `retail_accounts/{IBAN}` y `…/transactions` con `page.on("response")`.
+
+- **Aviso publicitario.** Se detecta aunque no sea un diálogo accesible o esté en un iframe (el elemento
+  que cubre el centro de la pantalla). Se cierra una vez con su «X» (por nombre, clase o posición arriba a
+  la derecha), nunca con el botón de la oferta; si no se puede, se te pide cerrarlo en la ventana (90 s).
+  Un handler de Playwright cubre las reapariciones durante los clics. Nunca se pulsa «Lo quiero» ni se tocan diálogos de clave, código o SMS.
+  Nunca se usa el teclado.
+- **Rutas de `gp`.** `/oneweb/api/v1/gp` y `/oneweb/api/syst/v1/gp/`. Si `gp` no llega o cambia de
+  formato, la cuenta se toma de la primera página de `transactions` (con un aviso).
+- **Clics permitidos:** el disparador y la opción de «Cuentas», «Tus productos», la «X» del aviso y
+  «Ver más movimientos»: para paginar se hace clic en este último (con ritmo humano) hasta pasar
+  `--from`, hasta que no haya siguiente página o hasta 40 páginas.
+
+No hay `fetch` desde la página, ni lectura de storage, cookies o headers. Nunca se hace clic en:
+Transferir, Bizum, Pagar, «Financia tu recibo», Apagar, Bloquear, Cancelar, «Modificar límites»,
+«Lo quiero», Contratar, «Me interesa», Solicitar ni cerrar sesión.
 
 ### Identificadores, fechas y montos
 
@@ -1248,6 +1273,9 @@ Detalles:
 - «Santander España requiere --connect o --launch-chrome»: falta uno de los dos (no se abre ningún navegador).
 - «Inicia sesión en Santander (y confirma la SCA)…»: no hay sesión en tu Chrome.
 - «Santander pide una confirmación adicional (SCA)…»: confírmala en la app o por SMS y repite.
+- «No se pudo llegar a «Cuentas» en Santander…»: la página cambió o un aviso la tapa; abre «Cuentas» en tu Chrome y repite (con `--launch-chrome`, revisa el diagnóstico local).
+- «Un aviso publicitario de Santander sigue tapando la página y no se cerró a tiempo»: ciérralo con su «X» en Chrome (no pulses el botón de la oferta) y repite.
+- «Santander devolvió la posición global en un formato desconocido…»: corre con `--capture` y revisa.
 - «Santander no devolvió las cuentas a tiempo»: abre «Cuentas» en tu Chrome, comprueba que carga y repite.
 - «Santander no entregó los datos de cuentas después del inicio de sesión…» (`--launch-chrome`): es el
   resultado del intento y no se reintenta; usa el import `.xls`.

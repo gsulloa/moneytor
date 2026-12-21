@@ -4,6 +4,7 @@ import { currencyExponent, isCurrencyCode } from "../../../../src/lib/money.ts";
 import { isValidIsoDate } from "../../../../src/lib/transactions.ts";
 import type { DateRange, ExternalAccount, ExternalMovement } from "../../core/provider.ts";
 import { normalizeDescription } from "../../core/text.ts";
+import { SAN_ACCOUNTS_PATH, SAN_API, SAN_HOST, SAN_NEVER_CLICK, SAN_PROMO } from "./config.ts";
 
 const IBAN_FULL_RE = /^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/;
 const IBAN_IN_PATH_RE = /[A-Z]{2}\d{2}[A-Z0-9]{10,30}/g;
@@ -226,4 +227,95 @@ export function pathTemplate(url: string): string {
     path = url.split("?")[0];
   }
   return path.replace(IBAN_IN_PATH_RE, "{IBAN}");
+}
+
+export type SanApiMatch =
+  | { kind: "gp" }
+  | { kind: "account" }
+  | { kind: "transactions"; offset: string | null };
+
+/** Clasifica una URL de la API de Santander (anclada: `oneweb_gp/debts/timeline/gp` no calza). */
+export function matchSanApi(url: string): SanApiMatch | null {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return null;
+  }
+  if (u.hostname !== SAN_HOST) return null;
+  if (SAN_API.gp.test(u.pathname)) return { kind: "gp" };
+  if (SAN_API.account.test(u.pathname)) return { kind: "account" };
+  if (SAN_API.transactions.test(u.pathname)) {
+    return { kind: "transactions", offset: u.searchParams.get("_offset") };
+  }
+  return null;
+}
+
+/** ¿La URL está en /oneweb/accounts o bajo ella? */
+export function isAccountsUrl(url: string): boolean {
+  try {
+    const u = new URL(url);
+    if (u.hostname !== SAN_HOST) return false;
+    const path = u.pathname.replace(/\/$/, "");
+    return path === SAN_ACCOUNTS_PATH || path.startsWith(`${SAN_ACCOUNTS_PATH}/`);
+  } catch {
+    return false;
+  }
+}
+
+/** Cuenta construida desde la primera página de movimientos (si la posición global no sirvió). */
+export function accountFromTransactions(page: SanPage | null): SanAccount | null {
+  const iban = page?.iban;
+  if (!page || !iban || !IBAN_FULL_RE.test(iban)) return null;
+  const cur = page.rows[0]?.currency;
+  const currency = typeof cur === "string" && /^[A-Z]{3}$/.test(cur) ? cur : "EUR";
+  return { iban, ref: accountRef(iban), alias: "Cuenta", currency };
+}
+
+/** Claves de primer nivel de un JSON (sin valores) para ver una forma nueva sin datos personales. */
+export function topLevelKeys(json: unknown, max = 30): string[] {
+  if (isObj(json)) return Object.keys(json).slice(0, max);
+  if (Array.isArray(json)) return ["[array]"];
+  return [];
+}
+
+export type ApiLog = {
+  push(entry: string): void;
+  /** Desde aquí las entradas van al tramo «after». */
+  markNav(): void;
+  snapshot(): { before: string[]; after: string[]; dropped: number };
+};
+
+export function createApiLog(opts: { before: number; after: number }): ApiLog {
+  const before: string[] = [];
+  const after: string[] = [];
+  let navigated = false;
+  let dropped = 0;
+  return {
+    push(entry) {
+      if (!navigated) {
+        if (before.length < opts.before) before.push(entry);
+        else dropped++;
+        return;
+      }
+      after.push(entry);
+      if (after.length > opts.after) {
+        after.shift();
+        dropped++;
+      }
+    },
+    markNav() {
+      navigated = true;
+    },
+    snapshot() {
+      return { before: [...before], after: [...after], dropped };
+    },
+  };
+}
+
+/** ¿Un botón con este nombre jamás debe clicarse? */
+export function isForbiddenClick(name: string): boolean {
+  if (SAN_PROMO.neverText.test(name)) return true;
+  const low = name.toLowerCase();
+  return SAN_NEVER_CLICK.some((n) => low.includes(n.toLowerCase()));
 }
