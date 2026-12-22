@@ -48,6 +48,7 @@ const opts = (o: Partial<InstallOptions> = {}): InstallOptions => ({
   keepDays: null,
   headful: [],
   headless: [],
+  onceDaily: null,
   dryRun: false,
   ...o,
 });
@@ -293,4 +294,58 @@ test("status muestra el modo de cada banco", async () => {
   const text = lines.join("\n");
   assert.ok(text.includes("Navegador: con ventana (headful)"));
   assert.ok(text.includes("Navegador: sin ventana (headless)"));
+});
+
+test("install: wise sin Llavero y una vez al día por defecto", async () => {
+  const asked: string[] = [];
+  const { deps, lines, runner, paths } = setup({
+    isTty: true,
+    ask: async (q) => {
+      asked.push(q);
+      return "";
+    },
+  });
+  await install(opts({ providers: ["wise"] }), deps);
+  assert.equal(asked.length, 0);
+  assert.equal(runner.interactives.length, 0);
+  assert.ok(!runner.runs.some((r) => r.args.includes("add-generic-password")));
+  assert.deepEqual(readConfig(paths.config)?.onceDaily, ["wise"]);
+  const text = lines.join("\n");
+  assert.ok(text.includes("Una vez al día: Wise"));
+  assert.ok(text.includes("--launch-chrome --link"));
+});
+
+test("install sin --providers no agrega wise", async () => {
+  const { deps, paths } = setup();
+  await install(opts(), deps);
+  assert.deepEqual(readConfig(paths.config)?.providers, ["bancochile", "falabella", "santander-es"]);
+});
+
+test("install: --once-daily none conserva [] y se reutiliza el previo", async () => {
+  const { deps, paths } = setup();
+  await install(opts({ providers: ["wise"], onceDaily: [] }), deps);
+  assert.deepEqual(readConfig(paths.config)?.onceDaily, []);
+  await install(opts({ email: null }), deps);
+  assert.deepEqual(readConfig(paths.config)?.onceDaily, []);
+  await install(opts({ email: null, onceDaily: ["wise"] }), deps);
+  assert.deepEqual(readConfig(paths.config)?.onceDaily, ["wise"]);
+});
+
+test("status con wise: una vez al día y sin Llavero", async () => {
+  const { deps, lines, runner, paths } = setup();
+  writeConfig(paths.config, {
+    version: 1,
+    email: "a@b.cl",
+    providers: ["wise"],
+    times: ["09:30"],
+    keepDays: 14,
+    nodePath: process.execPath,
+    tsxCli: "/x",
+    installedAt: "2026-11-10T00:00:00.000Z",
+  });
+  await status(deps);
+  const text = lines.join("\n");
+  assert.ok(text.includes("Una vez al día: sí"));
+  assert.ok(text.includes("no usa"));
+  assert.ok(!runner.runs.some((r) => r.args.includes("find-generic-password")));
 });

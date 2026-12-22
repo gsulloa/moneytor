@@ -3,7 +3,7 @@ import { statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { BankSyncError } from "../core/errors.ts";
-import { effectiveModes, modeFor, modeOverrides, readConfig, writeConfig } from "./config.ts";
+import { effectiveModes, modeFor, modeOverrides, onceDailyFor, readConfig, writeConfig } from "./config.ts";
 import type { ScheduleConfig } from "./config.ts";
 import { tmpDir } from "./test-helpers.ts";
 
@@ -50,7 +50,7 @@ test("modeFor: defaults y overrides", () => {
 });
 
 test("modeFor: migra schedule.json de #63", () => {
-  const legacy = { ...config, modes: { bancochile: "headless", falabella: "headful", "santander-es": "headful" } } as const;
+  const legacy = { ...config, modes: { bancochile: "headless", falabella: "headful", "santander-es": "headful", wise: "headful" } } as const;
   assert.equal(modeFor(legacy, "bancochile"), "headful");
   assert.equal(modeFor(legacy, "falabella"), "headful");
   const explicit = { ...config, modes: { bancochile: "headful", falabella: "headless" } } as const;
@@ -59,9 +59,9 @@ test("modeFor: migra schedule.json de #63", () => {
 });
 
 test("effectiveModes y modeOverrides", () => {
-  assert.deepEqual(effectiveModes(null), { bancochile: "headful", falabella: "headful", "santander-es": "headful" });
-  assert.deepEqual(modeOverrides({ bancochile: "headful", falabella: "headful", "santander-es": "headful" }), {});
-  assert.deepEqual(modeOverrides({ bancochile: "headless", falabella: "headful", "santander-es": "headful" }), {
+  assert.deepEqual(effectiveModes(null), { bancochile: "headful", falabella: "headful", "santander-es": "headful", wise: "headful" });
+  assert.deepEqual(modeOverrides({ bancochile: "headful", falabella: "headful", "santander-es": "headful", wise: "headful" }), {});
+  assert.deepEqual(modeOverrides({ bancochile: "headless", falabella: "headful", "santander-es": "headful", wise: "headful" }), {
     bancochile: "headless",
   });
 });
@@ -77,4 +77,17 @@ test("modes: roundtrip y valores inválidos", () => {
   assert.deepEqual(readConfig(p), c);
   writeFileSync(p, JSON.stringify({ ...config, modes: { falabella: "visible" } }));
   assert.throws(() => readConfig(p), BankSyncError);
+});
+
+test("onceDaily: roundtrip, inválidos y default", () => {
+  const p = join(tmpDir(), "schedule.json");
+  const c: ScheduleConfig = { ...config, onceDaily: ["wise"] };
+  writeConfig(p, c);
+  assert.deepEqual(readConfig(p), c);
+  for (const bad of [["nope"], ["wise", "wise"]]) {
+    writeFileSync(p, JSON.stringify({ ...config, onceDaily: bad }));
+    assert.throws(() => readConfig(p), (e) => e instanceof BankSyncError && e.code === "config");
+  }
+  assert.deepEqual(onceDailyFor({}), ["wise"]);
+  assert.deepEqual(onceDailyFor({ onceDaily: [] }), []);
 });

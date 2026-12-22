@@ -270,3 +270,18 @@ test("santander-es: notificaciones de Santander Key", () => {
   assert.equal(d.pause, null);
   assert.ok(d.notifications[0].message.startsWith("No se aprobó Santander Key a tiempo. No se pausa"));
 });
+
+test("wise: sesión manual sin pausa", () => {
+  const w = waitingNotification("wise", "manual", 180);
+  assert.equal(w.title, "moneytor · Wise");
+  assert.ok(w.message.includes("Tienes 3 min"));
+  assert.equal(w.sound, true);
+  for (const o of [{ exitCode: 10, errorCode: "auth" as const }, { exitCode: 10 }]) {
+    const d = decideOutcome(outcome({ provider: "wise", ...o }), [], ctx);
+    assert.equal(d.pause, null);
+    assert.ok(d.notifications[0].message.startsWith("La sesión de Wise expiró"));
+  }
+  const sf = decideOutcome(outcome({ provider: "wise", exitCode: 12 }), [], ctx);
+  assert.equal(sf.pause, null);
+  assert.ok(sf.notifications[0].message.startsWith("No se inició sesión en Wise a tiempo"));
+});
