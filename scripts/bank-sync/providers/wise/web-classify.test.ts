@@ -704,7 +704,8 @@ test("#19: sin jars conocidos", () => {
   assert.ok(l[0].movement.reviewReason?.includes("no hay jars conocidos"));
   const f = legsOf(r.items, "ACCRUAL_CHARGE:7100005");
   assert.equal(f[0].ref, STD);
-  assert.equal(f[0].movement.reviewReason, undefined);
+  // el título nombra algo que no es la moneda ni un jar conocido: revisión
+  assert.ok(f[0].movement.reviewReason?.includes("no calza con ningún jar conocido"));
 });
 
 test("#19: título que nombra solo la moneda", () => {

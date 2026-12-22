@@ -396,9 +396,27 @@ test("namedJar tolerante con el código de moneda del jar", () => {
     { id: 2001, currency: "EUR", type: "STANDARD", name: null },
     { id: 2002, currency: "EUR", type: "SAVINGS", name: "EUR Bote" },
   ]);
-  const r = namedJar(act({ shortTitle: "A <strong>Bote</strong>" }), accounts);
+  const r = namedJar(act({ type: "INTERBALANCE", shortTitle: "A <strong>Bote</strong>" }), accounts);
   assert.equal(r?.jar.jarName, "EUR Bote");
   assert.equal(r?.from, false);
+  const c = namedJar(
+    act({ resource: { type: "ACCRUAL_CHARGE", id: "1" }, shortTitle: "<strong>Bote</strong>" }),
+    accounts,
+  );
+  assert.equal(c?.jar.jarName, "EUR Bote");
+});
+
+test("namedJar no relaja el calce para pagos a destinatarios", () => {
+  const accounts = webAccounts("123456789", [
+    { id: 2001, currency: "EUR", type: "STANDARD", name: null },
+    { id: 2002, currency: "EUR", type: "SAVINGS", name: "EUR Bote" },
+  ]);
+  for (const a of [
+    act({ type: "TRANSFER", shortTitle: "A <strong>Bote</strong>" }),
+    act({ type: "CARD_TRANSACTION", title: "<strong>Bote</strong>" }),
+  ]) {
+    assert.equal(namedJar(a, accounts), null);
+  }
 });
 
 test("discoverJars incluye movimientos internos pero no cargos", () => {

@@ -162,12 +162,19 @@ export function classifyActivity(a: WiseActivity, ctx: ClassifyCtx): Classified 
     const namesMain = normText(tt.name) === normText(cur);
     const acc = nj ? nj.jar : standardOf(cur);
     if (!acc) return { kind: "skip", reason: "no_account", currency: cur };
-    const accountSure = !!nj || namesMain || jarsInCur.length === 0;
+    // Un título que nombra algo distinto de la moneda sin calzar con un jar conocido
+    // puede ser un jar que aún no conocemos: no se importa sin revisión.
+    const namesOther = tt.name !== "" && !namesMain && !nj;
+    const accountSure = !!nj || namesMain || (jarsInCur.length === 0 && !namesOther);
     const dir = accrualDirection(a, primary.sign);
     const direction = dir ?? "out";
     const motivos: string[] = [];
     if (!dir) motivos.push("no se pudo saber si es un cobro o un abono (se propone como gasto)");
-    if (!accountSure) {
+    if (namesOther) {
+      motivos.push(
+        `no se pudo saber si fue en un jar o en el saldo principal ${cur}: el título nombra «${tt.name}», que no calza con ningún jar conocido (se propone el saldo principal)`,
+      );
+    } else if (!accountSure) {
       motivos.push(
         `no se pudo saber si fue en un jar o en el saldo principal ${cur} (se propone el saldo principal)`,
       );

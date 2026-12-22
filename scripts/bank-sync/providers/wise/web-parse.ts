@@ -512,6 +512,9 @@ export function namedJar(
 ): { jar: WalletAccount; from: boolean } | null {
   const jars = accounts.filter((x) => x.balanceType === "SAVINGS" && x.jarName);
   if (jars.length === 0) return null;
+  // La tolerancia con el prefijo de moneda solo aplica a movimientos propios (#19): en
+  // otros tipos «Bote» puede ser un destinatario y no debe calzar con «EUR Bote».
+  const tolerant = isInterbalance(a) || isAccrualCharge(a);
   for (const text of [a.shortTitle, a.title]) {
     if (!text || text.trim() === "") continue;
     const strong = /<strong>([\s\S]*?)<\/strong>/i.exec(text);
@@ -531,9 +534,10 @@ export function namedJar(
         (inner === "" && (bare === name || bare === withCur)) ||
         bare === name ||
         bare === withCur ||
-        (bareName !== null && (inner === bareName || bare === bareName)) ||
-        stripCur(inner) === name ||
-        stripCur(bare) === name
+        (tolerant &&
+          ((bareName !== null && (inner === bareName || bare === bareName)) ||
+            stripCur(inner) === name ||
+            stripCur(bare) === name))
       ) {
         return { jar, from };
       }
@@ -681,7 +685,11 @@ export function discoverJars(
   const out: WebBalance[] = [];
   for (const a of acts) {
     const raw = a.shortTitle ?? "";
-    const re = isBalanceDeposit(a) ? JAR_DEPOSIT_RE : isConversion(a) || isInterbalance(a) ? JAR_CONVERSION_RE : null;
+    const re = isBalanceDeposit(a)
+      ? JAR_DEPOSIT_RE
+      : isConversion(a) || isInterbalance(a)
+        ? JAR_CONVERSION_RE
+        : null;
     if (!re) continue;
     const m = re.exec(raw.trim());
     if (!m) continue;
