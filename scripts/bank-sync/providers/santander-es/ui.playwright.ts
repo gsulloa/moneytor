@@ -285,7 +285,7 @@ async function main(): Promise<void> {
         await open(page, home(COMBO('aria-label="Documento seleccionado NIE"', HIDDEN_OPTS(style))));
         const ui = createSanLoginUi(page);
         assert.equal(await ui.selectedDocType(), "NIE");
-        assert.equal(ui.docTypeSource?.(), "aria-name");
+        assert.equal(ui.docTypeSource?.(), "visible-value");
         assert.equal(await ui.selectDocType("NIE", 5_000), true);
         assert.equal(await page.evaluate("window.opened"), undefined);
       });
@@ -294,7 +294,7 @@ async function main(): Promise<void> {
       await open(page, home(COMBO('aria-label="Tipo de documento"', HIDDEN_OPTS('style="display:none"'))));
       const ui = createSanLoginUi(page);
       assert.equal(await ui.selectedDocType(), "NIE");
-      assert.equal(ui.docTypeSource?.(), "inner-text");
+      assert.equal(ui.docTypeSource?.(), "visible-value");
       assert.equal(await ui.selectDocType("NIE", 5_000), true);
       assert.equal(await page.evaluate("window.opened"), undefined);
     });
@@ -302,6 +302,26 @@ async function main(): Promise<void> {
       await open(page, home(COMBO('aria-label="Tipo de documento"', "").replace("<p>NIE</p>", "<p>NIF NIE CIF Pasaporte</p>")));
       const ui = createSanLoginUi(page);
       assert.equal(await ui.selectedDocType(), null);
+    });
+    await run("12g) login: aria-label fijo desactualizado (NIF), el valor visible cambia a NIE al elegir", async (page) => {
+      await open(
+        page,
+        home(`<main><p>Tipo y número de documento</p>
+        <div id="cb" role="combobox" tabindex="0" aria-label="Documento seleccionado NIF" aria-expanded="false"
+          onclick="document.getElementById('pop').hidden=false"><p>NIF</p></div>
+        <div id="pop" role="listbox" hidden><div role="option" data-pick="NIF">NIF</div>
+          <div role="option" data-pick="NIE">NIE</div><div role="option" data-pick="Pasaporte">Pasaporte</div></div>
+        <input type="text" aria-label="Número de documento"><input type="password" aria-label="Clave de acceso"><button>Acceso</button></main>
+        <script>for (const el of document.querySelectorAll('[data-pick]')) el.addEventListener('click', () => {
+          const v = el.getAttribute('data-pick'); document.getElementById('cb').firstElementChild.textContent = v;
+          document.getElementById('pop').hidden = true; window.picked = v; });</script>`),
+      );
+      const ui = createSanLoginUi(page);
+      assert.equal(await ui.selectDocType("NIE", 5_000), true);
+      assert.equal(await page.evaluate("window.picked"), "NIE");
+      assert.equal(await ui.selectedDocType(), "NIE");
+      assert.equal(ui.docTypeSource?.(), "visible-value");
+      assert.equal(ui.docTypeAriaName?.(), "NIF");
     });
     await run("14) aviso que entra con animación: se reintenta y se cierra por rol sin tocar la oferta", async (page) => {
       await open(

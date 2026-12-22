@@ -17,8 +17,10 @@ export interface SanLoginUi {
   selectDocType(value: string, timeoutMs: number): Promise<boolean>;
   /** Texto de la opción seleccionada ahora en el selector del tipo de documento; null si no se puede leer. Nunca lanza. */
   selectedDocType(): Promise<string | null>;
-  /** Fuente de la última lectura de selectedDocType (aria-name | inner-text | select | input). Opcional. */
+  /** Fuente de la última lectura de selectedDocType (visible-value | aria-name | select | input). Opcional. */
   docTypeSource?(): string | null;
+  /** Tipo según el nombre accesible cuando difiere del valor visible usado en la última lectura; si no, null. Opcional. */
+  docTypeAriaName?(): string | null;
   /** click + pressSequentially(value, { delay: 90 }). Nunca lanza; false si no pudo. */
   typeInto(field: "document" | "password", value: string, timeoutMs: number): Promise<boolean>;
   /** Un único clic en el botón de acceso. Nunca lanza; false si no pudo. */
@@ -153,6 +155,10 @@ export async function loginWithCredentials(
   const selected = await ui.selectDocType(creds.docType, T.loginField);
   const want = glosaKey(creds.docType);
   const got = selected ? glosaKey((await ui.selectedDocType()) ?? "") : "";
+  const ariaName = selected ? (ui.docTypeAriaName?.() ?? null) : null;
+  if (ariaName !== null) {
+    deps.log.info("Santander: el nombre accesible del selector no coincide con el valor visible; se usa el visible.");
+  }
   if (!selected) {
     // El popup queda abierto: el ARIA (con documento/clave redactados) muestra qué opciones hay.
     await diag("login-doc-options", true, { step: "docType" }, true);
@@ -165,6 +171,7 @@ export async function loginWithCredentials(
       want,
       got,
       source: ui.docTypeSource?.() ?? "",
+      ...(ariaName !== null ? { ariaName: glosaKey(ariaName) } : {}),
     });
     throw new BankSyncError("provider", SAN_MSG.loginDocTypeUnverified);
   }

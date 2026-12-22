@@ -66,15 +66,18 @@ export function createSanLoginUi(page: Page): SanLoginUi {
   };
 
   let lastSource: string | null = null;
+  let lastAriaName: string | null = null;
 
   /**
-   * Tipo elegido, sin abrir el desplegable. 1) nombre accesible del combobox (sufijo tras «Documento
-   * seleccionado»); 2) solo el texto propio visible del valor (primera línea de innerText o el primer p/span
-   * hijo visible), nunca `textContent` (incluye opciones ocultas). Una lectura que nombra varios tipos
-   * conocidos se descarta (null: no verificada).
+   * Tipo elegido, sin abrirlo. 1) valor visible propio del combobox (primer p/span hijo visible fuera de
+   * popups, o la primera línea de innerText; nunca `textContent`, que incluye opciones ocultas); 2) respaldo:
+   * nombre accesible (sufijo tras «Documento seleccionado»), que el sitio no siempre actualiza. Si ambos
+   * existen y difieren gana el visible y el del nombre queda en `docTypeAriaName`. Una lectura que nombra
+   * varios tipos conocidos se descarta (null: no verificada).
    */
   async function readDocType(): Promise<string | null> {
     lastSource = null;
+    lastAriaName = null;
     const done = (value: string | null, source: string): string | null => {
       if (value === null || value.trim() === "" || mentionsManyDocTypes(value)) return null;
       lastSource = source;
@@ -84,6 +87,36 @@ export function createSanLoginUi(page: Page): SanLoginUi {
       // Con varios nodos candidatos, prioriza el de rol combobox.
       const combo = page.getByRole("combobox", { name: SAN_LOGIN.docType });
       const target = (await combo.count().catch(() => 0)) > 0 ? combo.first() : loc.docType;
+      const own = await target.evaluate(
+        (el) => {
+          if (el instanceof HTMLSelectElement) return { v: el.selectedOptions[0]?.textContent ?? "", s: "select" };
+          if (el instanceof HTMLInputElement) return { v: el.value, s: "input" };
+          for (const c of Array.from(el.querySelectorAll("p, span"))) {
+            // Sin helper con nombre: tsx inyecta `__name`, que no existe en la página.
+            let hidden = false;
+            for (let p: Element | null = c; p && p !== el; p = p.parentElement) {
+              if (
+                p.matches('[role="listbox"], [role="menu"], [role="dialog"], [aria-hidden="true"], ul, ol') ||
+                getComputedStyle(p).display === "none"
+              ) {
+                hidden = true;
+                break;
+              }
+            }
+            if (hidden) continue;
+            const r = c.getBoundingClientRect();
+            const t = ((c as HTMLElement).innerText ?? "").trim();
+            if (r.width > 0 && r.height > 0 && t !== "") return { v: t.split("\n")[0].trim(), s: "visible-value" };
+          }
+          const first = (el as HTMLElement).innerText
+            ?.split("\n")
+            .map((l) => l.trim())
+            .find((l) => l !== "");
+          return { v: first ?? "", s: "visible-value" };
+        },
+        undefined,
+        { timeout: SAN_TIMEOUTS.loginField },
+      );
       const attrName = await target
         .evaluate(
           (el) => {
@@ -107,28 +140,13 @@ export function createSanLoginUi(page: Page): SanLoginUi {
         const name = /^\s*- combobox "((?:[^"\\]|\\.)*)"/.exec(snap)?.[1];
         fromName = name ? docTypeFromAccessibleName(name.replace(/\\(.)/g, "$1")) : null;
       }
-      const byName = done(fromName, "aria-name");
-      if (byName) return byName;
-      const own = await target.evaluate(
-        (el) => {
-          if (el instanceof HTMLSelectElement) return { v: el.selectedOptions[0]?.textContent ?? "", s: "select" };
-          if (el instanceof HTMLInputElement) return { v: el.value, s: "input" };
-          const first = (el as HTMLElement).innerText
-            ?.split("\n")
-            .map((l) => l.trim())
-            .find((l) => l !== "");
-          if (first) return { v: first, s: "inner-text" };
-          for (const c of Array.from(el.querySelectorAll("p, span"))) {
-            const r = c.getBoundingClientRect();
-            const t = ((c as HTMLElement).innerText ?? "").trim();
-            if (r.width > 0 && r.height > 0 && t !== "") return { v: t.split("\n")[0].trim(), s: "inner-text" };
-          }
-          return { v: "", s: "inner-text" };
-        },
-        undefined,
-        { timeout: SAN_TIMEOUTS.loginField },
-      );
-      return done(own.v, own.s);
+      const visible = own.v.trim();
+      if (visible !== "") {
+        const byVisible = done(visible, own.s);
+        if (byVisible && fromName && glosaKey(fromName) !== glosaKey(byVisible)) lastAriaName = fromName.trim();
+        return byVisible;
+      }
+      return done(fromName, "aria-name");
     } catch {
       return null;
     }
@@ -225,6 +243,10 @@ export function createSanLoginUi(page: Page): SanLoginUi {
 
     docTypeSource() {
       return lastSource;
+    },
+
+    docTypeAriaName() {
+      return lastAriaName;
     },
 
     async typeInto(field, value, timeoutMs) {
