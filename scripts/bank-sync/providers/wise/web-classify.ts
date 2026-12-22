@@ -47,6 +47,8 @@ export type ClassifyCtx = {
   holderNames?: readonly string[];
   /** Destinatarios propios conocidos en esta corrida (leídos del detalle de otras actividades). */
   knownRecipients?: readonly ExternalAccount[];
+  /** Clave `activityExternalId` → jar en cuya lista de actividades aparece (#24). */
+  jarOf?: ReadonlyMap<string, WalletAccount>;
 };
 export type SkipReason =
   | "cancelled"
@@ -134,6 +136,8 @@ export function classifyActivity(a: WiseActivity, ctx: ClassifyCtx): Classified 
     }
   }
   const baseId = activityExternalId(a);
+  const listJar = ctx.jarOf?.get(baseId) ?? null;
+  const sourceOf = (cur: string) => (listJar && listJar.currency === cur ? listJar : standardOf(cur));
   const name = counterpartyName(a);
   const mk = (
     ref: string,
@@ -222,7 +226,13 @@ export function classifyActivity(a: WiseActivity, ctx: ClassifyCtx): Classified 
   if (isBalanceDeposit(a)) {
     const balanceId = detail ? extractDepositBalanceId(detail) : null;
     const byId = balanceId ? accounts.find((x) => x.balanceId === balanceId) : undefined;
-    const target = byId ?? namedJar(a, accounts)?.jar ?? standardOf(primary.currency);
+    const target =
+      byId ??
+      (listJar && (listJar.currency === primary.currency || secondary?.currency === listJar.currency)
+        ? listJar
+        : undefined) ??
+      namedJar(a, accounts)?.jar ??
+      standardOf(primary.currency);
     if (!target) return { kind: "skip", reason: "no_account", currency: primary.currency };
     let amountMinor: bigint;
     let other: string | null = null;
@@ -382,7 +392,7 @@ export function classifyActivity(a: WiseActivity, ctx: ClassifyCtx): Classified 
 
   // D. Tarjeta
   if (isCard(a)) {
-    const acc = standardOf(primary.currency);
+    const acc = sourceOf(primary.currency);
     if (!acc) return { kind: "skip", reason: "no_account", currency: primary.currency };
     const movement: Omit<ExternalMovement, "date" | "status" | "raw"> = {
       externalId: baseId,
@@ -418,7 +428,7 @@ export function classifyActivity(a: WiseActivity, ctx: ClassifyCtx): Classified 
           heuristic: rec.name,
         });
       }
-      const acc = standardOf(primary.currency) ?? standardOf(sec.currency);
+      const acc = sourceOf(primary.currency) ?? standardOf(sec.currency);
       if (!acc) return { kind: "skip", reason: "no_detail" };
       const amountMinor = acc.currency === primary.currency ? primary.minor : sec.minor;
       const reason = `Sin detalle de Wise: envío de ${amountText(a.secondaryAmount)} → ${amountText(a.primaryAmount)} sin destinatario identificable; revísalo en wise.com y vuelve a correr`;
@@ -529,7 +539,7 @@ export function classifyActivity(a: WiseActivity, ctx: ClassifyCtx): Classified 
       return legs([leg], common);
     }
 
-    const src = standardOf(source.currency);
+    const src = sourceOf(source.currency);
     if (!src) return { kind: "skip", reason: "no_account", currency: source.currency };
     const fee =
       recipient && source.currency === target.currency && source.minor > target.minor
@@ -564,7 +574,7 @@ export function classifyActivity(a: WiseActivity, ctx: ClassifyCtx): Classified 
   }
 
   // F. Resto
-  const acc = standardOf(primary.currency);
+  const acc = sourceOf(primary.currency);
   if (!acc) return { kind: "skip", reason: "no_account", currency: primary.currency };
   const movement: Omit<ExternalMovement, "date" | "status" | "raw"> = {
     externalId: baseId,
@@ -598,6 +608,7 @@ export function normalizeActivities(
     details: ReadonlyMap<string, DetailBundle>;
     timeZone?: string;
     holderNames?: readonly string[];
+    jarOf?: ReadonlyMap<string, WalletAccount>;
   },
 ): {
   items: WebItem[];
@@ -665,6 +676,7 @@ export function normalizeActivities(
       detail,
       holderNames,
       knownRecipients,
+      jarOf: opts.jarOf,
     });
     if (activityStatus(a.status) === "unknown") c.unknownStatus++;
     if (r.kind === "skip") {

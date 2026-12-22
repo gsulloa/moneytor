@@ -24,15 +24,20 @@ import {
   discoverJars,
   gatewayPathTemplate,
   isLoggedInUrl,
+  jarActivitiesUrl,
+  jarMembership,
   matchActivitiesUrl,
   matchBalancesUrl,
+  mergeActivities,
   parseActivities,
   parseWebBalances,
   parseWiseAmount,
+  requestBalanceIds,
   scrubWebCapture,
   webAccounts,
 } from "./web-parse.ts";
-import type { DetailTarget, WebBalance, WiseActivity } from "./web-parse.ts";
+import type { DetailTarget, WalletAccount, WebBalance, WiseActivity } from "./web-parse.ts";
+import { wiseDate } from "./parse.ts";
 import { launchpadShape, parseLaunchpadBalances, parseNextData } from "./web-launchpad.ts";
 import {
   addDetailResponse,
@@ -56,6 +61,7 @@ const LOGIN_CHECK_MS = 20_000;
 const LOGIN_WAIT_MS = 300_000;
 const LOGIN_WAIT_LAUNCH_MS = 180_000;
 const ACTIVITIES_TIMEOUT_MS = 45_000;
+const JAR_LIST_TIMEOUT_MS = 45_000;
 const BALANCES_TIMEOUT_MS = 30_000;
 const DETAIL_TIMEOUT_MS = 45_000;
 const DETAIL_RETRIES = 1;
@@ -339,6 +345,56 @@ export function createWiseWebProvider(
     return { activities: parseActivities(body), pageSize };
   }
 
+  function safePostData(r: Response): unknown {
+    try {
+      return r.request().postDataJSON();
+    } catch {
+      return null;
+    }
+  }
+
+  /** Lista de actividades de un jar (#24): la página del jar llama al mismo endpoint con su balanceId. */
+  async function fetchJarList(
+    ctx: ProviderContext,
+    p: Page,
+    jar: WalletAccount,
+  ): Promise<WiseActivity[] | null> {
+    const balanceId = jar.balanceId;
+    if (balanceId === null) return null;
+    const [resp] = await Promise.all([
+      p
+        .waitForResponse(
+          (r) =>
+            r.request().method() === "POST" &&
+            matchActivitiesUrl(r.url()) !== null &&
+            (requestBalanceIds(safePostData(r)) ?? []).includes(balanceId),
+          { timeout: JAR_LIST_TIMEOUT_MS },
+        )
+        .catch(() => null),
+      p
+        .goto(jarActivitiesUrl(balanceId), { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT_MS })
+        .catch(() => null),
+    ]);
+    if (!resp) {
+      if (p.url().includes("/login")) throw new BankSyncError("auth", expiredMessage);
+      return null;
+    }
+    const status = resp.status();
+    if (status === 401 || status === 403) throw new BankSyncError("auth", expiredMessage);
+    if (!resp.ok()) return null;
+    const id = matchActivitiesUrl(resp.url());
+    if (id === null || id !== profileId) return null;
+    const body: unknown = await resp.json();
+    await ctx.capture.save(
+      `jar-activities-${balanceId}`,
+      scrubWebCapture(
+        { request: { size: ACTIVITY_PAGE_SIZE, balanceIds: "[jar]" }, response: body },
+        { keepNames: currentKeepNames },
+      ),
+    );
+    return parseActivities(body);
+  }
+
   return {
     async login(ctx: ProviderContext): Promise<void> {
       expiredMessage = wiseSessionExpiredMessage(ctx.launchedChrome === true);
@@ -455,7 +511,54 @@ export function createWiseWebProvider(
       );
       currentKeepNames = keepNames;
 
-      const { targets, truncated } = detailTargets(acts, ctx.range);
+      // Listas de actividades por jar (#24): quién pagó cada movimiento.
+      const jarTargets = fromHome
+        ? accounts.filter((a) => a.balanceType === "SAVINGS" && a.balanceId !== null)
+        : [];
+      const lists: { jar: WalletAccount; activities: WiseActivity[] }[] = [];
+      for (let i = 0; i < jarTargets.length; i++) {
+        const jar = jarTargets[i];
+        if (i > 0) await ctx.humanPause();
+        let list: WiseActivity[] | null;
+        try {
+          list = await fetchJarList(ctx, p, jar);
+        } catch (e) {
+          if (e instanceof BankSyncError && e.code === "auth") throw e;
+          list = null;
+        }
+        if (list === null) {
+          ctx.log.warn(
+            `Wise: no se pudo leer la lista de actividades del jar «${jar.name}»; sus envíos y cargas sin pista en el título quedan en el saldo principal.`,
+          );
+          continue;
+        }
+        if (list.length >= ACTIVITY_PAGE_SIZE) {
+          let oldest: string | null = null;
+          for (const a of list) {
+            const iso = a.finishedOn ?? a.visibleOn;
+            if (!iso) continue;
+            try {
+              const d = wiseDate(iso);
+              if (oldest === null || d < oldest) oldest = d;
+            } catch {
+              // fecha inválida: se ignora
+            }
+          }
+          if (oldest !== null && oldest > ctx.range.from) {
+            ctx.log.warn(
+              `Wise: la lista del jar «${jar.name}» trae solo sus ${list.length} actividades más recientes; las anteriores al ${oldest} podrían quedar en el saldo principal.`,
+            );
+          }
+        }
+        lists.push({ jar, activities: list });
+      }
+      const jarOf = jarMembership(lists);
+      const all = lists.reduce((acc, l) => mergeActivities(acc, l.activities), acts);
+      if (jarOf.size > 0) {
+        ctx.log.debug(`Wise: ${jarOf.size} actividades atribuidas por lista de jar.`);
+      }
+
+      const { targets, truncated } = detailTargets(all, ctx.range);
       if (truncated > 0) {
         ctx.log.warn(
           `Wise: solo se abrió el detalle de ${targets.length} actividades; ${truncated} se clasificaron sin detalle.`,
@@ -494,11 +597,12 @@ export function createWiseWebProvider(
       }
 
       const holderNames = extractHolderNames(profileJsons, profileId);
-      const result = normalizeActivities(acts, {
+      const result = normalizeActivities(all, {
         range: ctx.range,
         accounts,
         details: detailCache,
         holderNames,
+        jarOf,
       });
       for (const w of result.warnings) ctx.log.warn(w);
       ctx.log.debug(
@@ -506,7 +610,7 @@ export function createWiseWebProvider(
       );
       notes = result.notes;
       items = result.items;
-      ctx.log.info(`Wise: ${acts.length} actividades leídas.`);
+      ctx.log.info(`Wise: ${all.length} actividades leídas.`);
       return [...accounts, ...result.recipients].map(({ ref, name, kind, currency }) => ({
         ref,
         name,

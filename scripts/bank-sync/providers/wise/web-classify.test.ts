@@ -8,7 +8,7 @@ import { hasTransferHint } from "../../core/text.ts";
 import { normalizeActivities } from "./web-classify.ts";
 import type { WebItem } from "./web-classify.ts";
 import type { DetailBundle } from "./web-details.ts";
-import { parseActivities, parseWebBalances, webAccounts } from "./web-parse.ts";
+import { jarMembership, mergeActivities, parseActivities, parseWebBalances, webAccounts } from "./web-parse.ts";
 import type { WiseActivity } from "./web-parse.ts";
 
 const fx = (name: string): unknown =>
@@ -820,4 +820,40 @@ test("#19: dirección no reconocible detalla la actividad", () => {
   assert.ok(notes.some((n) => n.reason.includes("dirección no reconocible (tipo MYSTERY")));
   assert.ok(warnings.some((w) => w.includes("1 actividades sin dirección reconocible")));
   assert.ok(warnings.some((w) => w.includes("MYSTERY/MYSTERY ×1")));
+});
+
+// #24: movimientos hechos desde el jar (pertenencia a la lista del jar).
+const f24 = fx("activities-jar-24.json") as { main: unknown; jar: unknown };
+const main24 = parseActivities(f24.main);
+const jar24 = parseActivities(f24.jar);
+const all24 = mergeActivities(main24, jar24);
+const eurBote = accounts.find((a) => a.balanceType === "SAVINGS")!;
+const jarOf24 = jarMembership([{ jar: eurBote, activities: jar24 }]);
+
+test("jar #24: el envío de la lista del jar sale del jar, no del saldo principal", () => {
+  const r = normalizeActivities(all24, { range: R, accounts, details: new Map(), jarOf: jarOf24 });
+  const a = byExt(r.items, "TRANSFER:8800001");
+  assert.equal(a.length, 1);
+  assert.equal(a[0].ref, JAR);
+  assert.equal(a[0].movement.direction, "out");
+  assert.ok(!r.items.some((i) => i.ref === STD && i.movement.externalId === "TRANSFER:8800001"));
+  const b = byExt(r.items, "BALANCE_TRANSACTION:8800002");
+  assert.equal(b.length, 2);
+  assert.equal(b.find((i) => i.ref === STD)?.movement.direction, "out");
+  assert.equal(b.find((i) => i.ref === JAR)?.movement.direction, "in");
+  const c = byExt(r.items, "TRANSFER:8800003");
+  assert.equal(c.length, 1);
+  assert.equal(c[0].ref, JAR);
+  assert.equal(c[0].movement.direction, "in");
+  const d = byExt(r.items, "TRANSFER:8800004");
+  assert.equal(d.length, 1);
+  assert.equal(d[0].ref, STD);
+  assert.equal(d[0].movement.direction, "out");
+  assert.equal(byExt(r.items, "TRANSFER:8800006").length, 0);
+});
+
+test("jar #24: sin jarOf, el envío y la carga van al saldo principal", () => {
+  const r = normalizeActivities(all24, { range: R, accounts, details: new Map() });
+  assert.equal(byExt(r.items, "TRANSFER:8800001")[0].ref, STD);
+  assert.equal(byExt(r.items, "TRANSFER:8800003")[0].ref, STD);
 });

@@ -1020,6 +1020,17 @@ ingreso.
   mismo id (`BALANCE_TRANSACTION:<id>`) en las dos patas; la dirección sale del prefijo del título
   (`A`/`De`) y el jar de su nombre. Si el nombre no calza y hay un solo jar en la moneda, se asigna a
   ese jar con aviso; si no, queda en `review` en el saldo principal. Lo ya importado da `skip:existing`.
+- **Lista por jar (#24):** la lista global no dice de qué balance salió cada actividad, y los jars pueden
+  enviar dinero. Por cada jar con id de balance se abre `/all-transactions?balance=<id>` y se lee la
+  respuesta que la página recibe (sin tocar requests, headers ni storage). Una actividad (no interbalance
+  ni de saldo remunerado) que aparece en la lista de exactamente un jar se asigna a ese jar, antes que al
+  saldo principal. La lista del jar trae solo las 50 más recientes (sin cursor): si no alcanza el inicio
+  del rango, se avisa que lo anterior podría quedar en el saldo principal. La captura queda en
+  `jar-activities-<id>.json`.
+- **Ya guardado en otra cuenta (#24):** si un movimiento de Wise ya está guardado por bank-sync con el
+  mismo id en otra cuenta Wise del lote (p. ej. un envío del jar guardado antes en el saldo principal), no
+  se crea de nuevo: da `skip:existing` y se lista en «Ya guardados en otra cuenta». No se mueve nada:
+  elimínalo o muévelo en la app y vuelve a correr.
 - **Cargos del saldo remunerado** (`ACCRUAL_CHARGE`, `type BALANCE_ASSET_FEE`): gasto
   `COMISION SALDO REMUNERADO` (o ingreso `INTERESES SALDO REMUNERADO` con signo `+`) en el jar nombrado
   o en el saldo principal (ej. `0,07 EUR`); si no se sabe la cuenta o la dirección, queda en `review`
