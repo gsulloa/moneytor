@@ -4,7 +4,7 @@
 // `accounts` sueltos siguen siendo supuestos (ver fixtures/SOURCE.md).
 import { displayExponent } from "../../../../src/lib/money.ts";
 import { BankSyncError } from "../../core/errors.ts";
-import { holderNameMatches, normalizeDescription } from "../../core/text.ts";
+import { holderNameMatches } from "../../core/text.ts";
 
 export { holderNameMatches };
 
