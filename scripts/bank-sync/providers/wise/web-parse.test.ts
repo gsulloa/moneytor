@@ -21,14 +21,18 @@ import {
   isAccrualCharge,
   isInterbalance,
   isLoggedInUrl,
+  jarActivitiesUrl,
+  jarMembership,
   jarSlug,
   matchActivitiesUrl,
   matchBalancesUrl,
+  mergeActivities,
   namedJar,
   parseActivities,
   parseWebBalances,
   parseWiseAmount,
   parseWiseMode,
+  requestBalanceIds,
   scrubWebCapture,
   splitWindow,
   titleTarget,
@@ -438,4 +442,37 @@ test("activityFields", () => {
   ]) {
     assert.ok(text.includes(part), part);
   }
+});
+
+test("jarActivitiesUrl valida el id; requestBalanceIds lee balanceIds (#24)", () => {
+  assert.equal(jarActivitiesUrl("2002"), "https://wise.com/all-transactions?balance=2002");
+  assert.throws(() => jarActivitiesUrl("abc"), BankSyncError);
+  assert.deepEqual(requestBalanceIds({ balanceIds: [2002, "2003"] }), ["2002", "2003"]);
+  assert.equal(requestBalanceIds({}), null);
+  assert.equal(requestBalanceIds(null), null);
+});
+
+test("mergeActivities une sin duplicar; jarMembership atribuye solo claves de un jar (#24)", () => {
+  const f = fx("activities-jar-24.json") as { main: unknown; jar: unknown };
+  const main = parseActivities(f.main);
+  const jarActs = parseActivities(f.jar);
+  const merged = mergeActivities(main, jarActs);
+  const keys = merged.map((a) => `${a.resource?.type}:${a.resource?.id}`);
+  assert.equal(new Set(keys).size, keys.length);
+  assert.equal(merged.length, 6);
+  assert.ok(keys.includes("TRANSFER:8800005") && keys.includes("TRANSFER:8800006"));
+  assert.equal(main.length, 4);
+
+  const bs7 = webAccounts("123456789", parseWebBalances(fx("balances-bs7.json"))!);
+  const jar = bs7.find((a) => a.balanceType === "SAVINGS")!;
+  const m = jarMembership([{ jar, activities: jarActs }]);
+  assert.equal(m.get("TRANSFER:8800001")?.name, jar.name);
+  const other = { ...jar, ref: `${jar.ref}-otro`, balanceId: "2999", name: "Otro" };
+  assert.equal(
+    jarMembership([
+      { jar, activities: jarActs },
+      { jar: other, activities: jarActs },
+    ]).size,
+    0,
+  );
 });

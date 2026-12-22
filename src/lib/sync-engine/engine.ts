@@ -1,7 +1,7 @@
 // Motor de decisión de sincronización (bank-sync y formatos de banco web). Puro y determinista: no toca la base ni el banco.
 // Precedencia por movimiento (la primera regla que aplica decide):
 //   0 validación → review · 1 pendiente → skip:pending · 2 cuota > 1 → skip:installment ·
-//   3 ya existe → skip:existing · 3b marcado por el proveedor (reviewReason) → review ·
+//   3 ya existe → skip:existing · 3m ya guardado por este proveedor con el mismo id en OTRA cuenta del lote → skip:existing (aviso; no mueve) · 3b marcado por el proveedor (reviewReason) → review ·
 //   3s ya guardado por el mismo proveedor con otro id (sameSource; misma cuenta, fecha, monto y glosa; multiconjunto) → skip:existing ·
 //   3c ya importado por otra vía del mismo banco (siblingSources) → skip:existing · 4 calza con uno sin enlazar → link:existing ·
 //   4b adopción entre proveedores (abono de envío Wise ↔ banco destinatario) → link:existing (adoptado, sin escritura);
@@ -22,7 +22,7 @@ import { DEFAULT_FX_BANDS, formatRate, fxHistoryMedian, impliedRate, narrowFxBan
 import type { FxBands, FxHistory } from "./fx.ts";
 import { glosaKey, hasTransferHint, looksLikeWise, sameGlosa } from "./text.ts";
 import type { ProviderId } from "./types.ts";
-import { sourceLabel } from "../transaction-source.ts";
+import { bankSyncSource, sourceLabel } from "../transaction-source.ts";
 
 export const MATCH_WINDOW_DAYS = 3;
 /** Entre monedas por banda: la salida puede ser hasta N días ANTES de la llegada (envíos internacionales). */
@@ -105,6 +105,8 @@ export type SyncAction =
       reason: string;
       /** Paso 3c: ya importado por otra vía del mismo banco. */
       sibling?: { source: string; by: "glosa" | "monto" };
+      /** Paso 3m: ya guardado por este proveedor en otra cuenta (#24). */
+      elsewhere?: { accountName: string; occurredAt: string };
     }
   | { kind: "link:existing"; item: SyncItem; existing: ExistingTx; reason: string; adopted?: true }
   | { kind: "convert:transfer"; item: SyncItem; existing: ExistingTx; reason: string }
@@ -345,6 +347,22 @@ export function planSync(input: PlanInput): SyncPlan {
   // Pasos 0-3.
   let pending: Entry[] = [];
   const seen = new Set<string>();
+  // Paso 3m (#24): mismo externalId (único en el lote) ya guardado por este proveedor en otra cuenta del lote.
+  const idCount = new Map<string, number>();
+  const elsewhereById = new Map<string, ExistingTx>();
+  if (input.providerId !== undefined) {
+    const ownSource = bankSyncSource(input.providerId);
+    for (const { movement } of input.items) {
+      if (movement.externalId) idCount.set(movement.externalId, (idCount.get(movement.externalId) ?? 0) + 1);
+    }
+    const batchAccounts = new Set(input.items.map((i) => i.account.accountId));
+    const candidates = input.windowTxs
+      .filter((tx) => tx.source === ownSource && tx.externalId !== null && batchAccounts.has(tx.accountId))
+      .sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
+    for (const tx of candidates) {
+      if (tx.externalId !== null && !elsewhereById.has(tx.externalId)) elsewhereById.set(tx.externalId, tx);
+    }
+  }
   for (const entry of entries) {
     const { item } = entry;
     const m = item.movement;
@@ -390,6 +408,18 @@ export function planSync(input: PlanInput): SyncPlan {
     if (input.existingExternalKeys.has(key)) {
       decided.set(entry, { kind: "skip:existing", item, reason: "Ya está en moneytor" });
       continue;
+    }
+    if (idCount.get(m.externalId) === 1) {
+      const tx = elsewhereById.get(m.externalId);
+      if (tx && tx.accountId !== item.account.accountId) {
+        decided.set(entry, {
+          kind: "skip:existing",
+          item,
+          reason: `Ya está en moneytor en otra cuenta («${tx.accountName}», ${formatIsoDmy(tx.occurredAt)}); si corresponde a esta cuenta, elimínalo o muévelo en la app y vuelve a correr`,
+          elsewhere: { accountName: tx.accountName, occurredAt: tx.occurredAt },
+        });
+        continue;
+      }
     }
     if (seen.has(key)) {
       review("duplicate_in_batch", "Identificador repetido en el lote (revisa el proveedor)");

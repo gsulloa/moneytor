@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { planSync } from "./engine.ts";
 import type { LinkedAccount } from "./engine.ts";
-import { renderPlanTable, renderProviderNotes, renderSiblingSkips, renderSummary, renderUncategorizedHint, renderUnlinked } from "./render.ts";
+import { renderPlanTable, renderElsewhereSkips, renderProviderNotes, renderSiblingSkips, renderSummary, renderUncategorizedHint, renderUnlinked } from "./render.ts";
 
 const A: LinkedAccount = {
   externalRef: "ref-A",
@@ -129,4 +129,38 @@ test("renderSiblingSkips cuenta por fuente y motivo", () => {
     "Omitidos por existir desde Santander España (archivo): 3 (2 por glosa; 1 por monto y fecha con glosa distinta).",
   );
   assert.equal(renderSiblingSkips({ actions: [] } as unknown as Parameters<typeof renderSiblingSkips>[0]), "");
+});
+
+test("renderElsewhereSkips lista los movimientos ya guardados en otra cuenta", () => {
+  const item = {
+    account: A,
+    movement: {
+      externalId: "TRANSFER:1",
+      date: "2026-10-20",
+      amountMinor: BigInt(25000),
+      direction: "out" as const,
+      description: "Envío a Ana Ejemplo",
+      status: "posted" as const,
+    },
+    amountMinor: 25000,
+  };
+  const plan = {
+    actions: [
+      {
+        kind: "skip:existing",
+        item,
+        reason: "r",
+        elsewhere: { accountName: "Wise EUR", occurredAt: "2026-10-20" },
+      },
+      { kind: "skip:existing", item, reason: "r" },
+    ],
+  } as unknown as Parameters<typeof renderElsewhereSkips>[0];
+  const text = renderElsewhereSkips(plan);
+  assert.ok(text.includes("Ya guardados en otra cuenta"));
+  assert.ok(text.includes("Wise EUR"));
+  assert.equal(text.split("\n").length, 2);
+  assert.equal(
+    renderElsewhereSkips({ actions: [{ kind: "skip:existing", item, reason: "r" }] } as unknown as Parameters<typeof renderElsewhereSkips>[0]),
+    "",
+  );
 });

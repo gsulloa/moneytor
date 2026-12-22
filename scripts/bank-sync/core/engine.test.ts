@@ -1565,3 +1565,45 @@ test("3s va antes de 3c y no usa sibling", () => {
   assert.ok(a.kind === "skip:existing");
   assert.equal(a.sibling, undefined);
 });
+
+test("3m: ya guardado por el proveedor en otra cuenta del lote → skip:existing sin escribir (#24)", () => {
+  const jar = acc("J", "EUR", "Wise EUR Bote");
+  const main = acc("M", "EUR", "Wise EUR");
+  const items = [
+    { account: jar, movement: mv({ externalId: "TRANSFER:1" }) },
+    { account: main, movement: mv({ externalId: "TRANSFER:2", description: "OTRO" }) },
+  ];
+  const stored = tx({ accountId: "M", accountName: "Wise EUR", externalId: "TRANSFER:1", source: "bank-sync:wise" });
+  const p = plan(items, { providerId: "wise", windowTxs: [stored] });
+  const a = p.actions.find((x) => x.kind === "skip:existing");
+  assert.ok(a && a.kind === "skip:existing");
+  assert.equal(a.elsewhere?.accountName, "Wise EUR");
+  assert.equal(p.actions.filter((x) => x.kind === "create").length, 1);
+
+  // Sin providerId no aplica.
+  assert.ok(!plan(items, { windowTxs: [stored] }).actions.some((x) => x.kind === "skip:existing"));
+  // Fila manual (source null) no aplica.
+  const manual = tx({ accountId: "M", accountName: "Wise EUR", externalId: "TRANSFER:1", source: null });
+  assert.ok(
+    !plan(items, { providerId: "wise", windowTxs: [manual] }).actions.some(
+      (x) => x.kind === "skip:existing" && x.elsewhere,
+    ),
+  );
+});
+
+test("3m: el mismo externalId dos veces en el lote (patas interbalance) no aplica (#24)", () => {
+  const jar = acc("J", "EUR", "Wise EUR Bote");
+  const main = acc("M", "EUR", "Wise EUR");
+  const items = [
+    { account: main, movement: mv({ externalId: "BALANCE_TRANSACTION:9", direction: "out" }) },
+    { account: jar, movement: mv({ externalId: "BALANCE_TRANSACTION:9", direction: "in" }) },
+  ];
+  const stored = tx({
+    accountId: "M",
+    accountName: "Wise EUR",
+    externalId: "BALANCE_TRANSACTION:9",
+    source: "bank-sync:wise",
+  });
+  const p = plan(items, { providerId: "wise", windowTxs: [stored] });
+  assert.ok(!p.actions.some((x) => x.kind === "skip:existing" && x.elsewhere));
+});

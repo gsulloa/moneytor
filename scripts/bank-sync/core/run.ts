@@ -49,6 +49,7 @@ import {
   renderPlanTable,
   renderProviderNotes,
   renderReviews,
+  renderElsewhereSkips,
   renderSiblingSkips,
   renderSummary,
   renderUncategorizedHint,
@@ -401,6 +402,7 @@ export async function runSync(
     out(renderReviews(plan));
     out(renderProviderNotes(provider.label, provider.notes?.() ?? []));
     out(renderSiblingSkips(plan));
+    out(renderElsewhereSkips(plan));
     out(renderSummary(plan.counts, false));
     const uncategorized = plan.creates.filter((c) => c.category.via === "respaldo").length;
     out(renderUncategorizedHint(uncategorized, { hasRules, committed: false }));
@@ -462,6 +464,7 @@ export async function runSync(
     }
     if (result.importId !== null || result.linked > 0) {
       out(renderSiblingSkips(plan));
+      out(renderElsewhereSkips(plan));
       out(renderSummary(plan.counts, true));
       out(renderUncategorizedHint(uncategorized, { hasRules, committed: true }));
     }

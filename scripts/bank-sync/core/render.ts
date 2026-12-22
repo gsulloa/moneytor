@@ -125,6 +125,21 @@ export function renderSiblingSkips(plan: SyncPlan): string {
     .join("\n");
 }
 
+/** "" si no hay. Movimientos que el proveedor ya guardó en otra cuenta (#24): no se escribió nada. */
+export function renderElsewhereSkips(plan: SyncPlan): string {
+  const lines: string[] = [];
+  for (const a of plan.actions) {
+    if (a.kind !== "skip:existing" || !a.elsewhere) continue;
+    const r = rowOf(a);
+    lines.push(`  - ${r.date} · ${r.account} · ${r.amount} · ${r.glosa}: está en «${a.elsewhere.accountName}»`);
+  }
+  if (lines.length === 0) return "";
+  return [
+    "Ya guardados en otra cuenta (no se escribió nada; corrígelos en la app y vuelve a correr):",
+    ...lines,
+  ].join("\n");
+}
+
 export function renderReviews(plan: SyncPlan): string {
   const reviews = plan.actions.filter((a) => a.kind === "review");
   if (reviews.length === 0) return "";

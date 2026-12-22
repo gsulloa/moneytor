@@ -1,0 +1,195 @@
+{
+  "main": [
+    {
+      "id": "SkFSLT8800001=",
+      "type": "TRANSFER",
+      "resource": {
+        "type": "TRANSFER",
+        "id": 8800001
+      },
+      "thumbnail": "icon://out",
+      "title": "<strong>Ana Ejemplo</strong>",
+      "shortTitle": "<strong>Ana Ejemplo</strong>",
+      "description": "Enviado",
+      "primaryAmount": "<sensitive>250</sensitive> EUR",
+      "secondaryAmount": "",
+      "status": "COMPLETED",
+      "finishedOn": "2025-09-02T12:00:00.000Z",
+      "visibleOn": "2025-09-02T12:00:00.000Z",
+      "category": "GENERAL",
+      "isHidden": false,
+      "note": null,
+      "attachments": []
+    },
+    {
+      "id": "SkFSLT8800002=",
+      "type": "INTERBALANCE",
+      "resource": {
+        "type": "BALANCE_TRANSACTION",
+        "id": 8800002
+      },
+      "thumbnail": "icon://conversion",
+      "title": "A <strong>EUR Bote</strong>",
+      "shortTitle": "A <strong>EUR Bote</strong>",
+      "description": "Movimiento hecho",
+      "primaryAmount": "<sensitive>300</sensitive> EUR",
+      "secondaryAmount": "",
+      "status": "COMPLETED",
+      "finishedOn": "2025-09-01T12:00:00.000Z",
+      "visibleOn": "2025-09-01T12:00:00.000Z",
+      "category": "GENERAL",
+      "isHidden": false,
+      "note": null,
+      "attachments": []
+    },
+    {
+      "id": "SkFSLT8800003=",
+      "type": "BALANCE_DEPOSIT",
+      "resource": {
+        "type": "TRANSFER",
+        "id": 8800003
+      },
+      "thumbnail": "icon://topUp",
+      "title": "<strong>Cuenta Ejemplo</strong>",
+      "shortTitle": "<strong>Cuenta Ejemplo</strong>",
+      "description": "Añadido",
+      "primaryAmount": "+ <sensitive>100</sensitive> EUR",
+      "secondaryAmount": "",
+      "status": "COMPLETED",
+      "finishedOn": "2025-09-03T12:00:00.000Z",
+      "visibleOn": "2025-09-03T12:00:00.000Z",
+      "category": "GENERAL",
+      "isHidden": false,
+      "note": null,
+      "attachments": []
+    },
+    {
+      "id": "SkFSLT8800004=",
+      "type": "TRANSFER",
+      "resource": {
+        "type": "TRANSFER",
+        "id": 8800004
+      },
+      "thumbnail": "icon://out",
+      "title": "<strong>Beto Ejemplo</strong>",
+      "shortTitle": "<strong>Beto Ejemplo</strong>",
+      "description": "Enviado",
+      "primaryAmount": "<sensitive>40</sensitive> EUR",
+      "secondaryAmount": "",
+      "status": "COMPLETED",
+      "finishedOn": "2025-09-04T12:00:00.000Z",
+      "visibleOn": "2025-09-04T12:00:00.000Z",
+      "category": "GENERAL",
+      "isHidden": false,
+      "note": null,
+      "attachments": []
+    }
+  ],
+  "jar": [
+    {
+      "id": "SkFSLT8800001=",
+      "type": "TRANSFER",
+      "resource": {
+        "type": "TRANSFER",
+        "id": 8800001
+      },
+      "thumbnail": "icon://out",
+      "title": "<strong>Ana Ejemplo</strong>",
+      "shortTitle": "<strong>Ana Ejemplo</strong>",
+      "description": "Enviado",
+      "primaryAmount": "<sensitive>250</sensitive> EUR",
+      "secondaryAmount": "",
+      "status": "COMPLETED",
+      "finishedOn": "2025-09-02T12:00:00.000Z",
+      "visibleOn": "2025-09-02T12:00:00.000Z",
+      "category": "GENERAL",
+      "isHidden": false,
+      "note": null,
+      "attachments": []
+    },
+    {
+      "id": "SkFSLT8800002=",
+      "type": "INTERBALANCE",
+      "resource": {
+        "type": "BALANCE_TRANSACTION",
+        "id": 8800002
+      },
+      "thumbnail": "icon://conversion",
+      "title": "A <strong>EUR Bote</strong>",
+      "shortTitle": "A <strong>EUR Bote</strong>",
+      "description": "Movimiento hecho",
+      "primaryAmount": "<sensitive>300</sensitive> EUR",
+      "secondaryAmount": "",
+      "status": "COMPLETED",
+      "finishedOn": "2025-09-01T12:00:00.000Z",
+      "visibleOn": "2025-09-01T12:00:00.000Z",
+      "category": "GENERAL",
+      "isHidden": false,
+      "note": null,
+      "attachments": []
+    },
+    {
+      "id": "SkFSLT8800003=",
+      "type": "BALANCE_DEPOSIT",
+      "resource": {
+        "type": "TRANSFER",
+        "id": 8800003
+      },
+      "thumbnail": "icon://topUp",
+      "title": "<strong>Cuenta Ejemplo</strong>",
+      "shortTitle": "<strong>Cuenta Ejemplo</strong>",
+      "description": "Añadido",
+      "primaryAmount": "+ <sensitive>100</sensitive> EUR",
+      "secondaryAmount": "",
+      "status": "COMPLETED",
+      "finishedOn": "2025-09-03T12:00:00.000Z",
+      "visibleOn": "2025-09-03T12:00:00.000Z",
+      "category": "GENERAL",
+      "isHidden": false,
+      "note": null,
+      "attachments": []
+    },
+    {
+      "id": "SkFSLT8800005=",
+      "type": "BALANCE_DEPOSIT",
+      "resource": {
+        "type": "TRANSFER",
+        "id": 8800005
+      },
+      "thumbnail": "icon://topUpCancelled",
+      "title": "<strong>Cuenta Ejemplo</strong>",
+      "shortTitle": "<strong>Cuenta Ejemplo</strong>",
+      "description": "Cancelado",
+      "primaryAmount": "+ <sensitive>60</sensitive> EUR",
+      "secondaryAmount": "",
+      "status": "CANCELLED",
+      "finishedOn": "2025-09-05T12:00:00.000Z",
+      "visibleOn": "2025-09-05T12:00:00.000Z",
+      "category": "GENERAL",
+      "isHidden": false,
+      "note": null,
+      "attachments": []
+    },
+    {
+      "id": "SkFSLT8800006=",
+      "type": "TRANSFER",
+      "resource": {
+        "type": "TRANSFER",
+        "id": 8800006
+      },
+      "thumbnail": "icon://out",
+      "title": "<strong>Carla Ejemplo</strong>",
+      "shortTitle": "<strong>Carla Ejemplo</strong>",
+      "description": "Enviado",
+      "primaryAmount": "<sensitive>15</sensitive> EUR",
+      "secondaryAmount": "",
+      "status": "COMPLETED",
+      "finishedOn": "2025-07-01T12:00:00.000Z",
+      "visibleOn": "2025-07-01T12:00:00.000Z",
+      "category": "GENERAL",
+      "isHidden": false,
+      "note": null,
+      "attachments": []
+    }
+  ]
+}

@@ -34,6 +34,22 @@ export function allTransactionsUrl(w: DateRange): string {
   return `${WISE_WEB_ORIGIN}/all-transactions?from=${w.from}&to=${w.to}`;
 }
 
+/** Página de actividades de un jar (lista filtrada por balance, #24). */
+export function jarActivitiesUrl(balanceId: string): string {
+  if (!/^\d+$/.test(balanceId)) throw new BankSyncError("provider", "Id de balance de Wise inválido.");
+  return `${WISE_WEB_ORIGIN}/all-transactions?balance=${balanceId}`;
+}
+
+/** `balanceIds` del cuerpo de la request de actividades, o null si no trae. */
+export function requestBalanceIds(postData: unknown): string[] | null {
+  if (!postData || typeof postData !== "object") return null;
+  const ids = (postData as { balanceIds?: unknown }).balanceIds;
+  if (!Array.isArray(ids)) return null;
+  return ids
+    .filter((x): x is string | number => typeof x === "string" || typeof x === "number")
+    .map((x) => String(x));
+}
+
 function matchPath(url: string, re: RegExp): string | null {
   try {
     const u = new URL(url);
@@ -822,4 +838,37 @@ export function scrubWebCapture(
     return out;
   };
   return walk(value);
+}
+
+/** `base` más las actividades de `extra` cuyo id y clave externa no están ya en `base` (#24). */
+export function mergeActivities(base: WiseActivity[], extra: WiseActivity[]): WiseActivity[] {
+  const ids = new Set(base.map((a) => a.id));
+  const keys = new Set(base.map((a) => activityExternalId(a)));
+  const out = [...base];
+  for (const a of extra) {
+    const key = activityExternalId(a);
+    if (ids.has(a.id) || keys.has(key)) continue;
+    ids.add(a.id);
+    keys.add(key);
+    out.push(a);
+  }
+  return out;
+}
+
+/** Clave `activityExternalId` → jar, solo para claves presentes en la lista de exactamente un jar (#24). */
+export function jarMembership(
+  lists: { jar: WalletAccount; activities: WiseActivity[] }[],
+): Map<string, WalletAccount> {
+  const found = new Map<string, WalletAccount[]>();
+  for (const l of lists) {
+    const keys = new Set<string>();
+    for (const a of l.activities) if (a.resource) keys.add(activityExternalId(a));
+    for (const k of keys) found.set(k, [...(found.get(k) ?? []), l.jar]);
+  }
+  const out = new Map<string, WalletAccount>();
+  for (const [k, jars] of found) {
+    const first = jars[0];
+    if (jars.length === 1 && first) out.set(k, first);
+  }
+  return out;
 }
