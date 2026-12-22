@@ -6,7 +6,7 @@ import { BankSyncError } from "./errors.ts";
 import type { ProviderId } from "./provider.ts";
 
 export const LAUNCH_CHROME_FLAG = "--launch-chrome";
-export const LAUNCH_CHROME_PROVIDERS: readonly ProviderId[] = ["santander-es"];
+export const LAUNCH_CHROME_PROVIDERS: readonly ProviderId[] = ["santander-es", "wise"];
 /** Relativo al HOME (no al repo). */
 export const LAUNCH_PROFILE_SUBDIR = ".bank-sync/chrome-launch";
 

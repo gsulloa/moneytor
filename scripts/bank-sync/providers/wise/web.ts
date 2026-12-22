@@ -53,6 +53,7 @@ export type WiseWebDeps = { today?: () => string };
 const NAV_TIMEOUT_MS = 60_000;
 const LOGIN_CHECK_MS = 20_000;
 const LOGIN_WAIT_MS = 300_000;
+const LOGIN_WAIT_LAUNCH_MS = 180_000;
 const ACTIVITIES_TIMEOUT_MS = 45_000;
 const BALANCES_TIMEOUT_MS = 30_000;
 const DETAIL_TIMEOUT_MS = 45_000;
@@ -62,6 +63,29 @@ const DIAG_MAX = 300;
 
 export const WISE_SESSION_EXPIRED =
   "La sesión de Wise expiró. Inicia sesión en Wise en tu Chrome y corre con --connect, o corre con --headful --save-session.";
+
+export const WISE_SESSION_EXPIRED_LAUNCH =
+  "La sesión de Wise expiró durante la corrida. Vuelve a correr con --launch-chrome e inicia sesión en la ventana de Chrome que abre el script.";
+
+export function wiseSessionExpiredMessage(launchedChrome: boolean): string {
+  return launchedChrome ? WISE_SESSION_EXPIRED_LAUNCH : WISE_SESSION_EXPIRED;
+}
+
+/** Mensaje y plazo de la espera de inicio de sesión manual. */
+export function wiseLoginWait(launchedChrome: boolean): { message: string; timeoutMs: number } {
+  if (launchedChrome) {
+    return {
+      message:
+        "Inicia sesión en Wise en la ventana de Chrome que abrió el script (Google, passkey o contraseña). Si aparece una verificación de Cloudflare, resuélvela tú en esa ventana. El script sigue solo cuando aparezca tu inicio de Wise",
+      timeoutMs: LOGIN_WAIT_LAUNCH_MS,
+    };
+  }
+  return {
+    message:
+      "Inicia sesión en Wise en la ventana del navegador (Google, passkey o contraseña). El script sigue solo cuando aparezca tu inicio de Wise. Usa --save-session para no repetirlo",
+    timeoutMs: LOGIN_WAIT_MS,
+  };
+}
 
 type Phase = "login" | "home" | "activities" | "details";
 
@@ -75,6 +99,7 @@ export type BalancesPage = Pick<Page, "waitForResponse" | "goto" | "url">;
 export async function readBalancesFromHome(
   p: BalancesPage,
   log: Pick<Logger, "warn">,
+  expiredMessage: string = WISE_SESSION_EXPIRED,
 ): Promise<{ raw: unknown; profileId: string | null } | null> {
   const [resp, navOk] = await Promise.all([
     p
@@ -91,7 +116,7 @@ export async function readBalancesFromHome(
       ),
   ]);
   if (!navOk) {
-    if (p.url().includes("/login")) throw new BankSyncError("auth", WISE_SESSION_EXPIRED);
+    if (p.url().includes("/login")) throw new BankSyncError("auth", expiredMessage);
     log.warn(
       "Wise: la página de inicio (/home) no cargó a tiempo; se siguen con los balances que alcanzaron a llegar o, si no, con las monedas de los movimientos.",
     );
@@ -109,6 +134,7 @@ export function createWiseWebProvider(
   deps: WiseWebDeps = {},
 ): Pick<BankProvider, "login" | "listAccounts" | "fetchMovements" | "notes" | "balances"> {
   const today = deps.today ?? (() => todayInTimeZone());
+  let expiredMessage = WISE_SESSION_EXPIRED;
 
   let page: Page | null = null;
   let balancesRaw: unknown = null;
@@ -164,7 +190,7 @@ export function createWiseWebProvider(
   async function readBalances(ctx: ProviderContext, p: Page): Promise<void> {
     phase = "home";
     if (balancesRaw !== null) return;
-    const r = await readBalancesFromHome(p, ctx.log);
+    const r = await readBalancesFromHome(p, ctx.log, expiredMessage);
     if (r && balancesRaw === null && parseWebBalances(r.raw) !== null) {
       balancesRaw = r.raw;
       balancesProfileId = r.profileId;
@@ -213,7 +239,7 @@ export function createWiseWebProvider(
       } finally {
         p.off("response", handler);
       }
-      if (p.url().includes("/login")) throw new BankSyncError("auth", WISE_SESSION_EXPIRED);
+      if (p.url().includes("/login")) throw new BankSyncError("auth", expiredMessage);
       if (hasDetailData(bundle)) return bundle;
       if (attempt < DETAIL_RETRIES) await ctx.humanPause(2000, 4000);
     }
@@ -247,14 +273,14 @@ export function createWiseWebProvider(
       p.goto(allTransactionsUrl(w), { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT_MS }),
     ]);
     if (!resp) {
-      if (p.url().includes("/login")) throw new BankSyncError("auth", WISE_SESSION_EXPIRED);
+      if (p.url().includes("/login")) throw new BankSyncError("auth", expiredMessage);
       throw new BankSyncError(
         "provider",
         `Wise no devolvió movimientos para ${w.from}..${w.to} (¿cambió la página?). Corre con --headful --capture .bank-sync/captures.`,
       );
     }
     const status = resp.status();
-    if (status === 401 || status === 403) throw new BankSyncError("auth", WISE_SESSION_EXPIRED);
+    if (status === 401 || status === 403) throw new BankSyncError("auth", expiredMessage);
     if (!resp.ok()) {
       throw new BankSyncError("provider", `Wise respondió ${status} al pedir movimientos.`);
     }
@@ -287,6 +313,7 @@ export function createWiseWebProvider(
 
   return {
     async login(ctx: ProviderContext): Promise<void> {
+      expiredMessage = wiseSessionExpiredMessage(ctx.launchedChrome === true);
       const { page: p } = await ctx.browser();
       page = p;
       p.on("response", onResponse);
@@ -311,12 +338,16 @@ export function createWiseWebProvider(
           "Wise necesita una sesión iniciada. Corre con --connect (tu Chrome con la sesión de Wise abierta) o con --headful --save-session para iniciar sesión en la ventana del navegador.",
         );
       }
+      if (ctx.launchedChrome === true) {
+        ctx.log.info("Wise: no hay sesión iniciada en el perfil de Chrome del script.");
+      }
+      const wait = wiseLoginWait(ctx.launchedChrome === true);
       await ctx.waitForHuman({
-        message:
-          "Inicia sesión en Wise en la ventana del navegador (Google, passkey o contraseña). El script sigue solo cuando aparezca tu inicio de Wise. Usa --save-session para no repetirlo",
+        message: wait.message,
         done: async () => isLoggedInUrl(p.url()),
-        timeoutMs: LOGIN_WAIT_MS,
+        timeoutMs: wait.timeoutMs,
         pollMs: 2_000,
+        kind: "manual",
       });
       ctx.log.info("Wise: sesión iniciada.");
     },

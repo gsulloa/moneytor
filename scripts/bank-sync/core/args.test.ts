@@ -56,6 +56,8 @@ test("parseCli", () => {
 test("parseCli: --relink", () => {
   const base = ["fake", "--email", "a@b.cl"];
   const on = parseCli([...base, "--relink"], [], TODAY);
+  const wise = parseCli(["wise", "--email", "a@b.cl", "--launch-chrome"], [], TODAY);
+  assert.equal(wise.kind === "run" && wise.common.launchChrome, true);
   const off = parseCli(base, [], TODAY);
   assert.equal(on.kind === "run" && on.common.relink, true);
   assert.equal(off.kind === "run" && off.common.relink, false);

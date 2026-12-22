@@ -27,7 +27,7 @@ const MODE_PARAM: ProviderParamSpec = {
   secret: false,
   required: false,
   description:
-    "browser (por defecto: sesión del navegador; recomendado con --connect a tu Chrome, o login manual con --headful) o api (token personal; no sirve para extractos de perfiles UE/UK)",
+    "browser (por defecto: sesión del navegador; con --connect a tu Chrome, con --launch-chrome en el Chrome que abre el script, o login manual con --headful) o api (token personal; no sirve para extractos de perfiles UE/UK)",
 };
 
 type Impl = Pick<BankProvider, "login" | "listAccounts" | "fetchMovements" | "notes" | "balances">;
@@ -60,6 +60,7 @@ export function createWiseProvider(deps: WiseProviderDeps = {}): BankProvider {
         impl = createWiseWebProvider(deps);
       } else {
         if (ctx.connected) ctx.log.info("Modo API: se ignora --connect (no usa navegador).");
+        if (ctx.launchedChrome) ctx.log.info("Modo API: se ignora --launch-chrome (no usa navegador).");
         impl = createWiseApiProvider(deps);
       }
       return impl.login(ctx, creds);

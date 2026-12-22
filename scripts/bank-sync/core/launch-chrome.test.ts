@@ -18,6 +18,7 @@ test("launchChromeProfileDir: por proveedor y distinto del perfil CDP", () => {
     launchChromeProfileDir("/Users/x", "santander-es"),
     "/Users/x/.bank-sync/chrome-launch/santander-es",
   );
+  assert.equal(launchChromeProfileDir("/Users/x", "wise"), "/Users/x/.bank-sync/chrome-launch/wise");
   assert.notEqual(launchChromeProfileDir("/Users/x", "santander-es"), chromeProfileDir("/Users/x"));
 });
 
@@ -56,6 +57,7 @@ test("launchChromeConflict", () => {
   };
   assert.equal(launchChromeConflict({ ...base, launchChrome: false, headful: true }), null);
   assert.equal(launchChromeConflict(base), null);
+  assert.equal(launchChromeConflict({ ...base, providerId: "wise" }), null);
   for (const providerId of ["fake", "falabella"] as const) {
     assert.match(
       launchChromeConflict({ ...base, providerId }) ?? "",

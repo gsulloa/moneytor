@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BankSyncError } from "../../core/errors.ts";
-import { WISE_SESSION_EXPIRED, readBalancesFromHome } from "./web.ts";
+import {
+  WISE_SESSION_EXPIRED,
+  WISE_SESSION_EXPIRED_LAUNCH,
+  readBalancesFromHome,
+  wiseLoginWait,
+  wiseSessionExpiredMessage,
+} from "./web.ts";
 import type { BalancesPage } from "./web.ts";
 
 function fakePage(o: {
@@ -63,4 +69,31 @@ test("navegación correcta: sin aviso", async () => {
 
 test("mensaje de sesión expirada menciona --connect", () => {
   assert.ok(WISE_SESSION_EXPIRED.includes("--connect"));
+});
+
+test("sesión expirada con launch-chrome: sin --save-session", () => {
+  const m = wiseSessionExpiredMessage(true);
+  assert.ok(m.includes("--launch-chrome"));
+  assert.ok(!m.includes("--save-session"));
+  assert.equal(wiseSessionExpiredMessage(false), WISE_SESSION_EXPIRED);
+});
+
+test("espera de login: 180 s con launch-chrome, 300 s en headful", () => {
+  const l = wiseLoginWait(true);
+  assert.equal(l.timeoutMs, 180_000);
+  assert.ok(l.message.includes("ventana de Chrome"));
+  assert.ok(l.message.includes("Cloudflare"));
+  assert.equal(wiseLoginWait(false).timeoutMs, 300_000);
+});
+
+test("redirigido a /login con mensaje de launch-chrome", async () => {
+  const { log } = logger();
+  await assert.rejects(
+    readBalancesFromHome(
+      fakePage({ goto: timeout, resp: null, url: "https://wise.com/login" }),
+      log,
+      WISE_SESSION_EXPIRED_LAUNCH,
+    ),
+    (e) => e instanceof BankSyncError && e.code === "auth" && e.message === WISE_SESSION_EXPIRED_LAUNCH,
+  );
 });
