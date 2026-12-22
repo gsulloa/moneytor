@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import { isSchedulableProvider } from "./constants.ts";
+import { isSchedulableProvider, SCHEDULABLE_PROVIDERS } from "./constants.ts";
 import type { SchedulableProviderId } from "./constants.ts";
 
 export type PauseInfo = { since: string /* ISO */; code: "auth" | "blocked" };
@@ -48,12 +48,16 @@ const providerStateSchema = z.object({
   seenReviews: z.array(z.string()),
   seenBalanceDiffs: z.array(z.string()).default([]),
 });
+/** Una clave opcional por proveedor programable: ninguno queda fuera del estado (#15). */
+const providersSchema = z.object(
+  Object.fromEntries(SCHEDULABLE_PROVIDERS.map((p) => [p, providerStateSchema.optional()])) as Record<
+    SchedulableProviderId,
+    z.ZodOptional<typeof providerStateSchema>
+  >,
+);
 const stateSchema = z.object({
   version: z.literal(1),
-  providers: z.object({
-    bancochile: providerStateSchema.optional(),
-    falabella: providerStateSchema.optional(),
-  }),
+  providers: providersSchema,
   lastRun: z
     .object({
       startedAt: z.string(),
