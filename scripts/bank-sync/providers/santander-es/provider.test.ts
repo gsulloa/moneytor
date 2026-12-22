@@ -242,6 +242,7 @@ function setup(
       loginCalls.push("selectDocType");
       return true;
     },
+    selectedDocType: async () => "NIF",
     typeInto: async (f) => {
       loginCalls.push(`typeInto:${f}`);
       return true;

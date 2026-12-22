@@ -69,6 +69,8 @@ export type ProviderContext = {
   humanPause(minMs?: number, maxMs?: number): Promise<void>;
   /** Prompt oculto en la terminal; solo existe con TTY y sin --json-events. Los proveedores lo usan perezosamente (p. ej. clave solo si la sesión expiró) y registran el valor con secret(). */
   promptHidden?(question: string): Promise<string>;
+  /** Prompt de texto visible (datos no secretos); misma disponibilidad que promptHidden. */
+  promptText?(question: string): Promise<string>;
   /** Espera un paso manual (2FA, Mi Pass, captcha en --headful) consultando `done` cada pollMs. Al vencer lanza BankSyncError("second_factor"). */
   waitForHuman(opts: {
     message: string;

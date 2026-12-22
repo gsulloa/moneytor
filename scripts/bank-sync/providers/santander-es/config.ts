@@ -25,6 +25,10 @@ export const SAN_LOGIN = {
   document: /(?:n[uú]mero\s+de\s+)?(?:documento|usuario|nif|nie|dni)/i, // getByRole("textbox")
   password: /clave(?:\s+de\s+acceso)?|contrase[ñn]a/i, // getByLabel; respaldo input[type="password"]
   submit: /^\s*(?:acceso|acceder|accede|entrar|iniciar\s+sesi[oó]n)\s*$/i, // getByRole("button")
+  /** Texto de error de credenciales/bloqueo (getByText, atraviesa el shadow DOM). */
+  errorText: /incorrect|no (?:es )?v[aá]lid|err[oó]neo|revisa (?:los|tus) datos|bloquead/i,
+  /** Textos fijos de ayuda del formulario (no son errores): se descartan línea a línea. */
+  helpText: /olvid|recuper|c[oó]mo (?:obtener|acceder|consigo)|primer acceso|ayuda|reg[ií]strate|alta en|llama|tel[eé]fono/i,
 } as const;
 /** Barra superior y «Tus productos». Nombres accesibles (getByRole). */
 export const SAN_NAV = {
@@ -123,6 +127,13 @@ export const SAN_MSG = {
     "No se encontró el formulario de acceso de Santander (la página cambió). No se envió tu clave ni se reintenta. Revisa el diagnóstico local o inicia sesión a mano con --launch-chrome sin credenciales.",
   loginDocType:
     "No se encontró el tipo de documento indicado en el formulario de Santander. No se envió tu clave. Revisa SANTANDER_ES_DOC_TYPE (tal como aparece en el selector, p. ej. NIF).",
+  loginDocTypeUnverified:
+    "No se pudo comprobar que el tipo de documento elegido en el formulario de Santander sea el pedido. No se envió tu clave ni se reintenta. Revisa el diagnóstico local y SANTANDER_ES_DOC_TYPE.",
+  loginDocTypeMissing:
+    "Falta el tipo de documento de Santander y no se pudo deducir del documento. Indícalo con --doc-type o SANTANDER_ES_DOC_TYPE (NIF, NIE o Pasaporte). No se envió nada.",
+  promptDocType: "Tipo de documento de Santander (NIF, NIE o Pasaporte)",
+  loginTimeout:
+    "Santander no confirmó el acceso a tiempo (Santander Key sin aprobar o el banco no avanzó). No se reintenta. Revisa el diagnóstico local.",
   loginSubmitFailed:
     "No se pudo pulsar el botón de acceso de Santander; no se envió el formulario ni se reintenta.",
   loginAuth:

@@ -59,6 +59,22 @@ export function createSanLoginUi(page: Page): SanLoginUi {
       }
     },
 
+    async selectedDocType() {
+      try {
+        return await loc.docType.evaluate(
+          (el) => {
+            if (el instanceof HTMLSelectElement) return el.selectedOptions[0]?.textContent ?? null;
+            if (el instanceof HTMLInputElement) return el.value || null;
+            return el.textContent?.trim() || null;
+          },
+          undefined,
+          { timeout: SAN_TIMEOUTS.loginField },
+        );
+      } catch {
+        return null;
+      }
+    },
+
     async typeInto(field, value, timeoutMs) {
       try {
         await loc[field].click({ timeout: timeoutMs });
@@ -83,7 +99,13 @@ export function createSanLoginUi(page: Page): SanLoginUi {
         const texts = await page
           .locator('[role="alert"], [aria-live="assertive"], [aria-live="polite"]')
           .allInnerTexts();
-        return texts.join("\n");
+        // solo dentro del formulario de login: así no se leen textos fijos del resto de la página
+        const errors = await page
+          .locator("form")
+          .filter({ has: loc.password })
+          .getByText(SAN_LOGIN.errorText)
+          .allInnerTexts();
+        return [...texts, ...errors].join("\n");
       } catch {
         return "";
       }

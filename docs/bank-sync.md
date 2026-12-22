@@ -1185,20 +1185,26 @@ Solo con `--launch-chrome` y **solo si la sesión expiró** (con sesión viva nu
 con `--connect` el script nunca escribe y, sin sesión, falla con `auth`). Un intento por corrida:
 
 - **Credenciales.** `--doc-type`, `--document` y `--password` (o `SANTANDER_ES_DOC_TYPE`,
-  `SANTANDER_ES_DOCUMENT` y `SANTANDER_ES_PASSWORD`; la agenda las toma del Llavero). El tipo de documento
-  es opcional en la CLI (si falta, se deja el del formulario). Si faltan documento o clave y hay terminal,
+  `SANTANDER_ES_DOCUMENT` y `SANTANDER_ES_PASSWORD`; la agenda las toma del Llavero). Si el tipo de documento
+  falta, se deduce del formato (X/Y/Z + 7 dígitos + letra → NIE; 8 dígitos + letra → NIF); si no se puede
+  deducir (p. ej. pasaporte) se pregunta por prompt en terminal, y sin terminal falla sin enviar nada. Si el
+  tipo explícito contradice la deducción (NIE vs NIF), avisa pero respeta el explícito. Si faltan documento o clave y hay terminal,
   se piden en ese momento con prompt oculto; si los dejas vacíos o no hay terminal, inicias sesión a mano en
   la ventana como antes. El documento no es secreto (se ve en logs locales); la clave se registra en el
   scrubber y nunca se loguea ni se guarda en diagnósticos.
 - **Cómo escribe.** Con `pressSequentially` en documento y clave y un clic en el botón de acceso (los campos
   se encuentran por rol y nombre accesible, atravesando el shadow DOM). Sin teclado, sin pegar valores y sin
   evasión de antibots. No reintenta nunca.
-- **Después de enviar** siempre espera Santander Key en tu teléfono (hasta 3 min; en la agenda llega una
-  notificación con sonido). Sin aprobación: `second_factor`. Texto de clave o documento incorrectos: `auth`
-  (la agenda pausa ese banco). Acceso bloqueado: `blocked` (también pausa).
+- **Tipo de documento verificado.** Tras elegirlo se lee la opción seleccionada; si no coincide con la
+  pedida o no se puede leer, no se escribe ni se envía la clave (`provider`, diagnóstico `login-doc-type`).
+- **Después de enviar** vigila en paralelo la posición global (éxito), un mensaje de error o bloqueo dentro
+  del formulario y el tiempo de Santander Key (hasta 3 min; en la agenda llega una notificación con
+  sonido). Sin aprobación: `second_factor` (diagnóstico `login-timeout`). Texto de clave o documento incorrectos: `auth`
+  (termina de inmediato, diagnóstico `login-rejected`; la agenda pausa ese banco). Acceso bloqueado: `blocked` (también pausa).
 - **Diagnósticos locales** (`.bank-sync/diagnostics/`): `login-form-missing` (no se encontró el formulario;
   ARIA y captura, sin haber escrito nada) y `login-doc-type` (no existe el tipo de documento pedido; revisa
-  `SANTANDER_ES_DOC_TYPE` tal como aparece en el selector, p. ej. `NIF`). En ambos no se envió la clave.
+  `SANTANDER_ES_DOC_TYPE` tal como aparece en el selector, p. ej. `NIF`). En ambos no se envió la clave. Los diagnósticos
+  de login reemplazan el valor del documento y la clave en el ARIA.
 
 ### Ventana por defecto
 

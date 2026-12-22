@@ -210,6 +210,7 @@ export async function runSync(
       scrubber,
       emit: deps?.emit,
       promptHidden: process.stdin.isTTY && !common.jsonEvents ? promptHidden : undefined,
+      promptText: process.stdin.isTTY && !common.jsonEvents ? (q) => getReader().ask(q) : undefined,
     });
     const { ctx } = created;
     dispose = created.dispose;

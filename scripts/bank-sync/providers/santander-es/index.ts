@@ -44,7 +44,7 @@ import {
   topLevelKeys,
 } from "./parse.ts";
 import type { SanAccount, SanRow, SanStop } from "./parse.ts";
-import { loginWithCredentials } from "./login.ts";
+import { inferDocType, loginWithCredentials } from "./login.ts";
 import type { SanLoginUi } from "./login.ts";
 import { createSanLoginUi } from "./login-ui.ts";
 import {
@@ -181,7 +181,7 @@ export function createSantanderEsProvider(deps: SantanderEsDeps = {}): BankProvi
         secret: false,
         required: false,
         description:
-          "Tipo de documento del login (p. ej. NIF, NIE o Pasaporte). Solo si la sesión expiró; si falta, el del formulario.",
+          "Tipo de documento del login (p. ej. NIF, NIE o Pasaporte). Solo si la sesión expiró; si falta se deduce del documento (NIE/NIF) o se pregunta.",
       },
       {
         name: "document",
@@ -238,11 +238,14 @@ export function createSantanderEsProvider(deps: SantanderEsDeps = {}): BankProvi
                 });
                 return;
               }
+              let docType = creds.docType?.trim() || inferDocType(document) || "";
+              if (!docType && ctx.promptText) docType = (await ctx.promptText(`${SAN_MSG.promptDocType}: `)).trim();
+              if (!docType) throw new BankSyncError("config", SAN_MSG.loginDocTypeMissing);
               loginAttempted = true;
               const lui = (deps.loginUi ?? createSanLoginUi)(thisPage);
               await loginWithCredentials(
                 lui,
-                { docType: creds.docType?.trim() || undefined, document, password },
+                { docType, document, password },
                 {
                   log: ctx.log,
                   pause: () => pause(ctx),

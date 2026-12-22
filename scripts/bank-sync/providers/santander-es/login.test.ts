@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { BankSyncError } from "../../core/errors.ts";
 import type { DiagnosticMeta } from "../../core/diagnostics.ts";
 import { SAN_MSG } from "./config.ts";
-import { classifySanLoginText, loginWithCredentials } from "./login.ts";
+import { classifySanLoginText, docTypeContradicts, inferDocType, loginWithCredentials } from "./login.ts";
 import type { SanCreds, SanLoginField, SanLoginUi } from "./login.ts";
 
 const CREDS: SanCreds = { docType: "NIF", document: "00000000T", password: "clave-de-prueba" };
@@ -12,12 +12,14 @@ function setup(
   opts: {
     form?: Partial<Record<SanLoginField, boolean>>;
     selectOk?: boolean;
+    selected?: string | null;
+    aria?: string;
     messages?: string;
     approve?: boolean;
   } = {},
 ) {
   const calls: string[] = [];
-  const diags: { name: string; meta: DiagnosticMeta; screenshot: Uint8Array | null }[] = [];
+  const diags: { name: string; meta: DiagnosticMeta; screenshot: Uint8Array | null; aria: string }[] = [];
   const logs: string[] = [];
   let url = "https://example.test/oneweb/";
   let doneChecks = 0;
@@ -30,6 +32,7 @@ function setup(
       calls.push("selectDocType");
       return opts.selectOk ?? true;
     },
+    selectedDocType: async () => (opts.selected === undefined ? "NIF" : opts.selected),
     typeInto: async (f) => {
       calls.push(`typeInto:${f}`);
       return true;
@@ -40,7 +43,7 @@ function setup(
       return true;
     },
     loginMessages: async () => opts.messages ?? "",
-    ariaSnapshot: async () => "- form",
+    ariaSnapshot: async () => opts.aria ?? "- form",
     screenshot: async () => new Uint8Array([1]),
     url: () => url,
   };
@@ -62,7 +65,7 @@ function setup(
       name: string,
       i: { aria: string; screenshot: Uint8Array | null; meta: DiagnosticMeta },
     ) => {
-      diags.push({ name, meta: i.meta, screenshot: i.screenshot });
+      diags.push({ name, meta: i.meta, screenshot: i.screenshot, aria: i.aria });
       return ".bank-sync/diagnostics/x";
     },
     isLoggedIn: () => url.endsWith("/oneweb/global-position"),
@@ -85,10 +88,48 @@ test("formulario completo: orden exacto y espera Santander Key", async () => {
   assert.deepEqual(s.waits, [{ kind: "second_factor" }]);
 });
 
-test("sin docType no se toca el selector", async () => {
+test("sin selector de tipo de documento: provider y nada escrito", async () => {
   const s = setup({ form: { docType: false } });
-  await loginWithCredentials(s.ui, { ...CREDS, docType: undefined }, s.deps);
+  await assert.rejects(
+    loginWithCredentials(s.ui, CREDS, s.deps),
+    (e) => e instanceof BankSyncError && e.code === "provider",
+  );
+  assert.equal(count(s.calls, "typeInto"), 0);
   assert.equal(count(s.calls, "selectDocType"), 0);
+});
+
+test("el tipo seleccionado no coincide o no se puede leer: nada escrito ni enviado", async () => {
+  for (const selected of ["NIE", null]) {
+    const s = setup({ selected });
+    await assert.rejects(
+      loginWithCredentials(s.ui, CREDS, s.deps),
+      (e) => e instanceof BankSyncError && e.code === "provider" && e.message === SAN_MSG.loginDocTypeUnverified,
+    );
+    assert.equal(count(s.calls, "typeInto"), 0);
+    assert.equal(count(s.calls, "submit"), 0);
+    assert.equal(s.diags[0].name, "login-doc-type");
+  }
+});
+
+test("tipo explícito que contradice el documento: advierte y respeta el explícito", async () => {
+  const s = setup();
+  await loginWithCredentials(s.ui, { ...CREDS, document: "X0000000T" }, s.deps);
+  assert.ok(s.logs.some((l) => l.includes("no parece corresponder")));
+  assert.equal(count(s.calls, "submit"), 1);
+});
+
+test("inferDocType y docTypeContradicts", () => {
+  assert.equal(inferDocType("X0000000T"), "NIE");
+  assert.equal(inferDocType(" y-0000000t "), "NIE");
+  assert.equal(inferDocType("00000000T"), "NIF");
+  assert.equal(inferDocType("0000 0000-t"), "NIF");
+  assert.equal(inferDocType("AB123456"), null);
+  assert.equal(inferDocType(""), null);
+  assert.equal(docTypeContradicts("NIF", "X0000000T"), true);
+  assert.equal(docTypeContradicts("NIE", "00000000T"), true);
+  assert.equal(docTypeContradicts("DNI", "00000000T"), false);
+  assert.equal(docTypeContradicts("Pasaporte", "00000000T"), false);
+  assert.equal(docTypeContradicts("NIF", "AB123456"), false);
 });
 
 test("falta la clave en el formulario: provider, diagnóstico con captura y nada escrito", async () => {
@@ -121,6 +162,7 @@ test("clave incorrecta: auth; acceso bloqueado: blocked; un solo submit", async 
     (e) => e instanceof BankSyncError && e.code === "auth",
   );
   assert.equal(count(a.calls, "submit"), 1);
+  assert.ok(a.diags.some((d) => d.name === "login-rejected"));
   const b = setup({ messages: "Tu acceso está bloqueado" });
   await assert.rejects(
     loginWithCredentials(b.ui, CREDS, b.deps),
@@ -137,6 +179,22 @@ test("sin aprobación: second_factor y un solo submit", async () => {
   );
   assert.equal(count(s.calls, "submit"), 1);
   assert.equal(count(s.calls, "typeInto"), 2);
+});
+
+test("sin aprobación: diagnóstico login-timeout", async () => {
+  const s = setup({ approve: false });
+  await loginWithCredentials(s.ui, CREDS, s.deps).catch(() => null);
+  assert.ok(s.diags.some((d) => d.name === "login-timeout"));
+});
+
+test("el ARIA de los diagnósticos no incluye el valor de documento ni clave", async () => {
+  const aria = `- textbox "Número de documento": ${CREDS.document}\n- textbox "Clave": ${CREDS.password}`;
+  const s = setup({ messages: "Usuario o clave incorrectos", aria });
+  await loginWithCredentials(s.ui, CREDS, s.deps).catch(() => null);
+  const all = JSON.stringify(s.diags);
+  assert.ok(s.diags.length > 0);
+  assert.ok(!all.includes(CREDS.document));
+  assert.ok(!all.includes(CREDS.password));
 });
 
 test("ni los diagnósticos ni los mensajes contienen documento ni clave", async () => {
@@ -156,4 +214,7 @@ test("classifySanLoginText", () => {
   assert.equal(classifySanLoginText("Clave bloqueada"), "blocked");
   assert.equal(classifySanLoginText("Espera la aprobación en tu móvil"), null);
   assert.equal(classifySanLoginText(""), null);
+  assert.equal(classifySanLoginText("Revisa los datos introducidos"), "auth");
+  assert.equal(classifySanLoginText("¿Olvidaste tu clave? Recuperar clave no válida"), null);
+  assert.equal(classifySanLoginText("¿Olvidaste tu clave?\nDocumento incorrecto"), "auth");
 });
