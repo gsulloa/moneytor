@@ -225,6 +225,13 @@ export function isAccrualCharge(a: WiseActivity): boolean {
   return a.resource?.type === "ACCRUAL_CHARGE" || a.type === "BALANCE_ASSET_FEE";
 }
 
+/** El título nombra al emisor del saldo remunerado («Wise Assets Europe»), que no es un jar. */
+export function namesWiseAssets(a: WiseActivity): boolean {
+  return [a.shortTitle, a.title, a.description].some(
+    (t) => !!t && /wise\s+assets/.test(normText(stripTags(t))),
+  );
+}
+
 /** Prefijo de dirección y texto nombrado del título («A <strong>X</strong>»). */
 export function titleTarget(a: WiseActivity): { dir: "to" | "from" | null; name: string } {
   const text = [a.shortTitle, a.title].find((t) => t && t.trim() !== "");

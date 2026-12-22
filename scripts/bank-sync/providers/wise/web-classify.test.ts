@@ -94,9 +94,8 @@ test("puente sin detalle y sin destinatario conocido: review con motivo", () => 
   assert.ok(std[0].movement.reviewReason?.includes("Sin detalle de Wise"));
   assert.equal(byExt(r.items, "TRANSFER:7000001:target").length, 0);
   assert.equal(r.recipients.length, 0);
-  assert.ok(
-    r.notes.some((n) => n.reason.includes("sin detalle de Wise") && n.date === "2025-08-30"),
-  );
+  // ya aparece en «En revisión»: no se repite en la lista de no importadas
+  assert.ok(!r.notes.some((n) => n.reason.includes("sin detalle de Wise") && n.date === "2025-08-30"));
   assert.ok(r.warnings.some((w) => w.includes("en revisión")));
 });
 
@@ -678,7 +677,7 @@ test("#19: cargo con cuenta incierta va a revisión en el saldo principal", () =
   assert.equal(l[0].ref, STD);
   assert.equal(l[0].movement.direction, "out");
   assert.ok(l[0].movement.reviewReason?.includes("jar o en el saldo principal"));
-  assert.ok(r19.notes.some((n) => n.reason.includes("jar o en el saldo principal")));
+  assert.ok(!r19.notes.some((n) => n.reason.includes("jar o en el saldo principal")));
   assert.ok(r19.warnings.some((w) => w.includes("saldo remunerado quedaron en revisión")));
 });
 
@@ -688,6 +687,56 @@ test("#19: abono de intereses con signo +", () => {
   assert.equal(l[0].movement.direction, "in");
   assert.equal(l[0].movement.amountMinor, BigInt(3));
   assert.equal(l[0].movement.description, "INTERESES SALDO REMUNERADO EUR BOTE");
+});
+
+const assetsAct = (): WiseActivity => ({
+  ...acts19[3],
+  title: "<strong>Comisión de Wise Assets Europe</strong>",
+  shortTitle: "<strong>Comisión de Wise Assets Europe</strong>",
+});
+const jar2 = webAccounts("123456789", [
+  { id: 2001, currency: "EUR", type: "STANDARD", name: null },
+  { id: 2002, currency: "EUR", type: "SAVINGS", name: "EUR Bote" },
+  { id: 2003, currency: "EUR", type: "SAVINGS", name: "EUR Viaje" },
+]);
+
+test("#19: Wise Assets va al jar único sin revisión y con nota", () => {
+  const r = normalizeActivities([assetsAct()], { range: R, accounts, details: new Map() });
+  assert.equal(r.items.length, 1);
+  assert.equal(r.items[0].ref, JAR);
+  assert.equal(r.items[0].movement.direction, "out");
+  assert.equal(r.items[0].movement.reviewReason, undefined);
+  assert.ok(r.notes.some((n) => n.reason.includes("(Wise Assets) asignado a tu jar en EUR")));
+  assert.ok(!r.warnings.some((w) => w.includes("en revisión")));
+});
+
+test("#19: Wise Assets con varios jars en la moneda va a revisión", () => {
+  const r = normalizeActivities([assetsAct()], { range: R, accounts: jar2, details: new Map() });
+  assert.equal(r.items[0].ref, STD);
+  assert.ok(r.items[0].movement.reviewReason?.includes("hay varios jars en EUR"));
+});
+
+test("#19: Wise Assets sin jar va a revisión", () => {
+  const noJars = webAccounts("123456789", [{ id: 2001, currency: "EUR", type: "STANDARD", name: null }]);
+  const r = normalizeActivities([assetsAct()], { range: R, accounts: noJars, details: new Map() });
+  assert.equal(r.items[0].ref, STD);
+  assert.ok(r.items[0].movement.reviewReason?.includes("no hay un jar conocido en EUR"));
+});
+
+test("#19: título con jar conocido sigue yendo a ese jar", () => {
+  const r = normalizeActivities([acts19[3]], { range: R, accounts: jar2, details: new Map() });
+  assert.equal(r.items[0].ref, JAR);
+  assert.equal(r.items[0].movement.reviewReason, undefined);
+});
+
+test("#19: lo que queda en revisión no se repite en las notas", () => {
+  const r = normalizeActivities([acts19[4], assetsAct()], {
+    range: R,
+    accounts: jar2,
+    details: new Map(),
+  });
+  assert.equal(r.items.filter((i) => i.movement.reviewReason).length, 2);
+  assert.equal(r.notes.length, 0);
 });
 
 test("#19: ninguna actividad de la fixture queda sin dirección", () => {

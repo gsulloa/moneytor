@@ -30,6 +30,7 @@ import {
   isInterbalance,
   isOutgoingTransfer,
   namedJar,
+  namesWiseAssets,
   normText,
   parseWiseAmount,
   titleTarget,
@@ -75,7 +76,7 @@ export type Classified =
       /** Nombre del destinatario deducido por heurística (sin detalle). */
       heuristic?: string;
       /** Aviso de movimiento interno o del saldo remunerado (#19): va a notes y a su contador. */
-      flag?: { kind: "jar_deduced" | "interbalance_review" | "accrual_review"; reason: string };
+      flag?: { kind: "jar_deduced" | "interbalance_review" | "accrual_review" | "assets_to_jar"; reason: string };
     };
 
 const ZERO = BigInt(0);
@@ -157,20 +158,28 @@ export function classifyActivity(a: WiseActivity, ctx: ClassifyCtx): Classified 
     const cur = primary.currency;
     const jarsInCur = jarsIn(cur);
     const found = namedJar(a, accounts);
-    const nj = found && found.jar.currency === cur ? found : null;
     const tt = titleTarget(a);
     const namesMain = normText(tt.name) === normText(cur);
-    const acc = nj ? nj.jar : standardOf(cur);
+    // «Wise Assets» es el emisor del saldo remunerado, no un jar: va al jar de la moneda si es único.
+    const assets = !(found && found.jar.currency === cur) && namesWiseAssets(a);
+    const assetsJar = assets && jarsInCur.length === 1 ? jarsInCur[0] : null;
+    const nj = found && found.jar.currency === cur ? found : null;
+    const acc = nj ? nj.jar : (assetsJar ?? standardOf(cur));
     if (!acc) return { kind: "skip", reason: "no_account", currency: cur };
     // Un título que nombra algo distinto de la moneda sin calzar con un jar conocido
     // puede ser un jar que aún no conocemos: no se importa sin revisión.
-    const namesOther = tt.name !== "" && !namesMain && !nj;
-    const accountSure = !!nj || namesMain || (jarsInCur.length === 0 && !namesOther);
+    const namesOther = tt.name !== "" && !namesMain && !nj && !assets;
+    const accountSure =
+      !!nj || !!assetsJar || namesMain || (jarsInCur.length === 0 && !namesOther && !assets);
     const dir = accrualDirection(a, primary.sign);
     const direction = dir ?? "out";
     const motivos: string[] = [];
     if (!dir) motivos.push("no se pudo saber si es un cobro o un abono (se propone como gasto)");
-    if (namesOther) {
+    if (assets && !assetsJar) {
+      motivos.push(
+        `el título nombra al emisor del saldo remunerado (Wise Assets), no un jar, y ${jarsInCur.length === 0 ? `no hay un jar conocido en ${cur}` : `hay varios jars en ${cur}`} (se propone el saldo principal)`,
+      );
+    } else if (namesOther) {
       motivos.push(
         `no se pudo saber si fue en un jar o en el saldo principal ${cur}: el título nombra «${tt.name}», que no calza con ningún jar conocido (se propone el saldo principal)`,
       );
@@ -196,7 +205,16 @@ export function classifyActivity(a: WiseActivity, ctx: ClassifyCtx): Classified 
           ...(reason ? { reviewReason: reason } : {}),
         }),
       ],
-      reason ? { flag: { kind: "accrual_review", reason } } : {},
+      reason
+        ? { flag: { kind: "accrual_review", reason } }
+        : assetsJar
+          ? {
+              flag: {
+                kind: "assets_to_jar",
+                reason: `comisión/intereses del saldo remunerado (Wise Assets) asignado a tu jar en ${cur}`,
+              },
+            }
+          : {},
     );
   }
 
@@ -679,14 +697,8 @@ export function normalizeActivities(
     }
     if (r.badSecondary) c.badSecondary++;
     if (r.noDetail) c.noDetail++;
-    if (r.review) {
-      c.review++;
-      notes.push({
-        date: noteDate(a),
-        summary: activitySummary(a),
-        reason: "sin detalle de Wise; quedó en revisión en la cuenta Wise (si está enlazada)",
-      });
-    }
+    // Lo que quedó en revisión ya se muestra en «En revisión»: no se repite en la lista de no importadas.
+    if (r.review) c.review++;
     if (r.heuristic) {
       c.heuristic++;
       notes.push({
@@ -696,10 +708,13 @@ export function normalizeActivities(
       });
     }
     if (r.flag) {
-      notes.push({ date: noteDate(a), summary: activitySummary(a), reason: r.flag.reason });
+      const inReview = r.flag.kind === "interbalance_review" || r.flag.kind === "accrual_review";
+      if (!inReview) {
+        notes.push({ date: noteDate(a), summary: activitySummary(a), reason: r.flag.reason });
+      }
       if (r.flag.kind === "jar_deduced") c.jarDeduced++;
       else if (r.flag.kind === "interbalance_review") c.interbalanceReview++;
-      else c.accrualReview++;
+      else if (r.flag.kind === "accrual_review") c.accrualReview++;
     }
     if (r.funding === "external") c.bridge++;
     else if (r.funding === "balance") c.balance++;

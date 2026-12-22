@@ -1023,6 +1023,10 @@ ingreso.
   `COMISION SALDO REMUNERADO` (o ingreso `INTERESES SALDO REMUNERADO` con signo `+`) en el jar nombrado
   o en el saldo principal (ej. `0,07 EUR`); si no se sabe la cuenta o la dirección, queda en `review`
   con el motivo. La glosa no lleva «WISE» a propósito: así no se empareja como transferencia.
+  Si el título nombra «Wise Assets» (el emisor del saldo remunerado, no un jar), va al jar único de esa
+  moneda sin revisión y con una nota; con varios jars o ninguno queda en `review`.
+- Lo que queda en `review` solo aparece en «En revisión»; la lista «actividades que no se importaron
+  automáticamente» incluye únicamente lo que no generó movimiento (o se asignó con aviso).
 - **Dirección no reconocible:** el listado final muestra tipo, recurso, icono, descripción, categoría,
   signo y título de cada actividad (salida local); el aviso agrupa por tipo.
 - **Pagos con tarjeta:** egreso en el balance cobrado, con la moneda original en la glosa.
