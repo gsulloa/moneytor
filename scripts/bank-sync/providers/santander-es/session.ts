@@ -1,6 +1,8 @@
-// Santander España (--connect o --launch-chrome): el usuario inicia sesión a mano; aquí solo se verifica,
+// Santander España (--connect o --launch-chrome): aquí se verifica la sesión,
 // se cierra el modal de publicidad (solo con su «X»; si no puede, espera a que lo cierres) y se navega a
-// «Cuentas» por la barra superior (con «Tus productos» de respaldo). Nunca se escriben credenciales. La lógica es pura sobre el puerto `SanUi`.
+// «Cuentas» por la barra superior (con «Tus productos» de respaldo). El usuario inicia sesión a mano o, con
+// --launch-chrome y credenciales configuradas, el script la inicia (login.ts) solo si la sesión expiró.
+// La lógica es pura sobre el puerto `SanUi`.
 import type { Page } from "playwright";
 import { BankSyncError } from "../../core/errors.ts";
 import type { Logger, ProviderContext } from "../../core/provider.ts";
@@ -46,6 +48,7 @@ export function isGlobalPosition(url: string): boolean {
 export async function verifySantanderSession(
   ctx: ProviderContext,
   page?: SanSessionPage,
+  opts?: { login?: () => Promise<void> },
 ): Promise<void> {
   const p = page ?? (await ctx.browser()).page;
   const opened = () =>
@@ -61,6 +64,11 @@ export async function verifySantanderSession(
     .waitForURL((u) => pathIs(u, SAN_GLOBAL_POSITION_PATH), { timeout: SAN_TIMEOUTS.urlCheck })
     .catch(() => null);
   if (isGlobalPosition(p.url())) {
+    opened();
+    return;
+  }
+  if (ctx.launchedChrome === true && opts?.login) {
+    await opts.login();
     opened();
     return;
   }

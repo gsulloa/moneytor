@@ -1,9 +1,12 @@
 // Proveedor Santander España (BS-10, #53). Con --connect o --launch-chrome: el usuario inicia sesión (y
-// confirma la SCA) a mano y el script solo lee. Cierra el modal de publicidad con su «X» y llega a Cuentas
+// confirma la SCA) a mano y el script solo lee. Con --launch-chrome, si la sesión expiró y hay credenciales
+// (flag/env/Keychain o prompt), el script escribe documento y clave una sola vez y espera Santander Key;
+// si no hay credenciales, login manual. Cierra el modal de publicidad con su «X» y llega a Cuentas
 // por la barra superior («Tus productos» de respaldo; si el aviso no se cierra, espera a que lo cierres). Los datos llegan por la API REST de la SPA con un token
 // en memoria que NUNCA se lee: se capturan las respuestas con page.on("response") mientras la página carga y pagina.
 // No hay page.goto a la API, ni fetch desde la página, ni lectura de storage/cookies/headers.
 import type { Page, Response } from "playwright";
+import { formatIsoDmy } from "../../../../src/lib/import.ts";
 import { safeUrlPath } from "../../core/diagnostics.ts";
 import { BankSyncError } from "../../core/errors.ts";
 import type {
@@ -17,34 +20,46 @@ import {
   SAN_API_LOG,
   SAN_HOST,
   SAN_MAX_PAGES,
-  SAN_MORE_LINK_NAME,
+  SAN_MORE_LINK,
   SAN_MSG,
   SAN_ORIGIN,
   SAN_PAUSE,
+  SAN_STOP_LABEL,
   SAN_TIMEOUTS,
 } from "./config.ts";
 import {
   accountFromTransactions,
   createApiLog,
-  filterRange,
   iban4,
+  isIncompleteStop,
   matchSanApi,
   normalizeMovements,
   oldestDate,
   parseGp,
   parseTransactionsPage,
   scrubCapture,
+  splitRange,
   toExternalAccount,
   topLevelKeys,
 } from "./parse.ts";
-import type { SanAccount, SanRow } from "./parse.ts";
-import { dismissPromoWith, navigateToAccountsWith, SanNavFailure, verifySantanderSession } from "./session.ts";
+import type { SanAccount, SanRow, SanStop } from "./parse.ts";
+import { loginWithCredentials } from "./login.ts";
+import type { SanLoginUi } from "./login.ts";
+import { createSanLoginUi } from "./login-ui.ts";
+import {
+  dismissPromoWith,
+  isGlobalPosition,
+  navigateToAccountsWith,
+  SanNavFailure,
+  verifySantanderSession,
+} from "./session.ts";
 import type { PromoResult, SanUi } from "./session.ts";
 import { createSanUi } from "./ui.ts";
 
 export type SantanderEsDeps = {
   pause?: (ctx: ProviderContext) => Promise<void>;
   ui?: (page: Page) => SanUi;
+  loginUi?: (page: Page) => SanLoginUi;
 };
 
 type SanStep = "modal" | "menu" | "gp" | "accounts" | "transactions";
@@ -70,6 +85,8 @@ export function createSantanderEsProvider(deps: SantanderEsDeps = {}): BankProvi
   let navTrace: string[] = [];
   let accounts: SanAccount[] = [];
   let activeIban: string | null = null;
+  let loginAttempted = false;
+  const warned: string[] = [];
 
   function onResponse(r: Response): void {
     try {
@@ -154,25 +171,121 @@ export function createSantanderEsProvider(deps: SantanderEsDeps = {}): BankProvi
     id: "santander-es",
     label: "Santander España",
     usesBrowser: true,
-    params: [],
+    defaultWindow: "since-last-import",
+    params: [
+      {
+        name: "docType",
+        flag: "--doc-type",
+        env: "SANTANDER_ES_DOC_TYPE",
+        secret: false,
+        required: false,
+        description:
+          "Tipo de documento del login (p. ej. NIF, NIE o Pasaporte). Solo si la sesión expiró; si falta, el del formulario.",
+      },
+      {
+        name: "document",
+        flag: "--document",
+        env: "SANTANDER_ES_DOCUMENT",
+        secret: false,
+        required: false,
+        description: "Número de documento. Solo con --launch-chrome y si la sesión expiró.",
+      },
+      {
+        name: "password",
+        flag: "--password",
+        env: "SANTANDER_ES_PASSWORD",
+        secret: true,
+        required: false,
+        description:
+          "Clave de acceso. Solo si la sesión expiró; si falta y hay terminal, se pide oculta; si no, inicias sesión a mano.",
+      },
+    ],
+    warnings: () => [...warned],
 
-    async login(ctx) {
+    async login(ctx, creds) {
       if (!ctx.connected && ctx.launchedChrome !== true) {
         throw new BankSyncError("config", SAN_MSG.needsConnect);
       }
       page = (await ctx.browser()).page;
       page.on("response", onResponse);
       ui = (deps.ui ?? createSanUi)(page);
-      await verifySantanderSession(ctx, page);
+      const pause = deps.pause ?? ((c: ProviderContext) => c.humanPause(SAN_PAUSE.min, SAN_PAUSE.max));
+      const thisPage = page;
+      const autoLogin =
+        ctx.launchedChrome === true
+          ? async () => {
+              if (loginAttempted) {
+                throw new BankSyncError(
+                  "provider",
+                  "Ya se intentó entrar a Santander en esta corrida (máximo 1 intento).",
+                );
+              }
+              let document = creds.document?.trim() || "";
+              let password = creds.password || "";
+              if ((!document || !password) && ctx.promptHidden) {
+                if (!document) document = (await ctx.promptHidden(`${SAN_MSG.promptDocument}: `)).trim();
+                if (document && !password) password = await ctx.promptHidden(`${SAN_MSG.promptPassword}: `);
+                if (password) ctx.secret(password);
+              }
+              if (!document || !password) {
+                // sin credenciales: login manual
+                await ctx.waitForHuman({
+                  message: SAN_MSG.loginLaunch,
+                  done: async () => isGlobalPosition(thisPage.url()),
+                  timeoutMs: SAN_TIMEOUTS.login,
+                  kind: "manual",
+                });
+                return;
+              }
+              loginAttempted = true;
+              const lui = (deps.loginUi ?? createSanLoginUi)(thisPage);
+              await loginWithCredentials(
+                lui,
+                { docType: creds.docType?.trim() || undefined, document, password },
+                {
+                  log: ctx.log,
+                  pause: () => pause(ctx),
+                  waitForHuman: (o) => ctx.waitForHuman(o),
+                  saveDiag: async (name, i) => {
+                    const path =
+                      (await ctx.diagnostics
+                        ?.save({ name, text: "", aria: i.aria, screenshot: i.screenshot, meta: i.meta })
+                        .catch(() => null)) ?? null;
+                    if (path) ctx.log.info(`Diagnóstico guardado en ${path}`);
+                    return path;
+                  },
+                  isLoggedIn: () => isGlobalPosition(thisPage.url()),
+                },
+              );
+            }
+          : undefined;
+      await verifySantanderSession(ctx, page, { login: autoLogin });
       // solo con la sesión ya iniciada: durante login/SCA el handler podría cerrar un diálogo de espera
       await ui.installPromoHandler();
-      const pause = deps.pause ?? ((c: ProviderContext) => c.humanPause(SAN_PAUSE.min, SAN_PAUSE.max));
       await pause(ctx);
       promo = await dismissPromoWith(ui, {
         log: ctx.log,
         waitHuman: (message, done, timeoutMs) =>
           ctx.waitForHuman({ message, done, timeoutMs, kind: "manual" }),
       });
+      if (promo === "closed_by_user") {
+        const snaps = ui.diagSnapshots();
+        const path = await ctx.diagnostics
+          ?.save({
+            name: "promo-not-closed",
+            text: "",
+            html: snaps.promoHtml || undefined,
+            extraAria: { promo: snaps.promoAria },
+            meta: {
+              promo,
+              promoClose: snaps.promoClose ?? null,
+              path: safeUrlPath(page.url()),
+              launchedChrome: ctx.launchedChrome === true,
+            },
+          })
+          .catch(() => null);
+        if (path) ctx.log.info(`Santander: el aviso no se cerró solo; diagnóstico guardado en ${path}`);
+      }
       if (promo === "still_visible") {
         if (ctx.launchedChrome === true) await failLaunchNoData(ctx, page, "modal");
         throw new BankSyncError("provider", SAN_MSG.promoBlocked);
@@ -267,6 +380,7 @@ export function createSantanderEsProvider(deps: SantanderEsDeps = {}): BankProvi
         const rows: SanRow[] = [];
         let key = FIRST;
         let n = 0;
+        let stop: SanStop;
         for (;;) {
           n++;
           const parsed = parseTransactionsPage(pages.get(key));
@@ -276,20 +390,49 @@ export function createSantanderEsProvider(deps: SantanderEsDeps = {}): BankProvi
           if (ctx.capture.enabled) {
             await ctx.capture.save(`transactions-${n}`, scrubCapture(pages.get(key), activeIban), "json");
           }
-          if (!parsed.next) break;
-          const oldest = oldestDate(parsed.rows);
-          if (oldest !== null && oldest < range.from) break;
+          if (!parsed.next) {
+            stop = "no_more_pages";
+            break;
+          }
+          const oldest = oldestDate(rows);
+          if (oldest !== null && oldest < range.from) {
+            stop = "reached_from";
+            break;
+          }
           if (n >= SAN_MAX_PAGES) {
-            ctx.log.warn(`Santander: se alcanzó el máximo de ${SAN_MAX_PAGES} páginas; hay movimientos más antiguos sin leer.`);
+            stop = "max_pages";
             break;
           }
 
           await (deps.pause ?? ((c) => c.humanPause(SAN_PAUSE.min, SAN_PAUSE.max)))(ctx);
           const offset = new URL(parsed.next, SAN_ORIGIN).searchParams.get("_offset");
-          if (!offset) break;
-          const link = p.getByRole("link", { name: SAN_MORE_LINK_NAME, exact: true });
+          if (!offset) {
+            stop = "no_offset";
+            break;
+          }
+          let link = p.getByRole("link", { name: SAN_MORE_LINK });
+          if ((await link.count()) === 0) link = p.getByRole("button", { name: SAN_MORE_LINK });
           if ((await link.count()) === 0) {
-            ctx.log.info("Santander: no hay más movimientos que cargar.");
+            stop = "no_link";
+            ctx.log.warn(
+              "Santander: la API indica que hay más movimientos pero no se encontró «Ver más movimientos».",
+            );
+            const path = await ctx.diagnostics
+              ?.save({
+                name: "pagination-no-link",
+                text: "",
+                aria: ui ? await ui.ariaSnapshot() : "",
+                meta: {
+                  stop,
+                  page: n,
+                  rowsRead: rows.length,
+                  oldest: oldestDate(rows),
+                  from: range.from,
+                  apiResponsesAfterNav: apiLog.snapshot().after,
+                },
+              })
+              .catch(() => null);
+            if (path) ctx.log.info(`Diagnóstico guardado en ${path}`);
             break;
           }
           await Promise.all([
@@ -302,20 +445,41 @@ export function createSantanderEsProvider(deps: SantanderEsDeps = {}): BankProvi
           ]);
           await Promise.allSettled(reads);
           if (!pages.has(offset)) {
-            ctx.log.warn(
-              "Santander: la página siguiente no llegó; se usan los movimientos cargados hasta ahora.",
-            );
+            stop = "page_timeout";
             break;
           }
           key = offset;
         }
 
-        const { movements, invalid } = normalizeMovements(rows, account.currency);
+        const { movements, invalid, duplicates } = normalizeMovements(rows, account.currency);
         if (invalid > 0) {
           ctx.log.warn(`Santander: ${invalid} movimientos con formato inesperado se omitieron.`);
         }
-        ctx.log.info(`Santander: ${n} página(s), ${movements.length} movimientos leídos.`);
-        return filterRange(movements, range);
+        if (duplicates > 0) {
+          ctx.log.info(
+            `Santander: ${duplicates} movimientos repetidos entre páginas se omitieron (mismo identificador).`,
+          );
+        }
+        const { inRange, before, after } = splitRange(movements, range);
+        const dates = movements.map((m) => m.date).sort();
+        const oldestRead = dates[0] ?? null;
+        const newestRead = dates.at(-1) ?? null;
+        const fmt = formatIsoDmy;
+        ctx.log.info(
+          `Santander: ${n} página(s), ${movements.length} movimientos leídos${oldestRead && newestRead ? ` (del ${fmt(oldestRead)} al ${fmt(newestRead)})` : ""}; detención: ${SAN_STOP_LABEL[stop]}. En el rango: ${inRange.length}; fuera del rango (se descartan): ${before} anteriores al ${fmt(range.from)} y ${after} posteriores al ${fmt(range.to)}.`,
+        );
+        if (oldestRead === null || oldestRead > range.from) {
+          if (isIncompleteStop(stop)) {
+            const msg = `Santander: el banco no entregó movimientos hasta la fecha desde (${fmt(range.from)}); el más antiguo leído es ${oldestRead ? `del ${fmt(oldestRead)}` : "ninguno"} (detención: ${SAN_STOP_LABEL[stop]}). Los anteriores no se sincronizaron.`;
+            ctx.log.warn(msg);
+            warned.push(msg);
+          } else if (stop === "no_more_pages" && oldestRead !== null) {
+            ctx.log.warn(
+              `Santander: el banco no tiene movimientos anteriores al ${fmt(oldestRead)} (pediste desde ${fmt(range.from)}).`,
+            );
+          }
+        }
+        return inRange;
       } finally {
         p.off("response", onResponse);
         await ui?.removePromoHandler();

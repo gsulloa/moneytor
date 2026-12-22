@@ -67,6 +67,8 @@ export type ProviderContext = {
   browser(): Promise<BrowserSession>;
   /** Pausa aleatoria entre minMs y maxMs (por defecto 800–2000 ms). */
   humanPause(minMs?: number, maxMs?: number): Promise<void>;
+  /** Prompt oculto en la terminal; solo existe con TTY y sin --json-events. Los proveedores lo usan perezosamente (p. ej. clave solo si la sesión expiró) y registran el valor con secret(). */
+  promptHidden?(question: string): Promise<string>;
   /** Espera un paso manual (2FA, Mi Pass, captcha en --headful) consultando `done` cada pollMs. Al vencer lanza BankSyncError("second_factor"). */
   waitForHuman(opts: {
     message: string;
@@ -93,6 +95,8 @@ export interface BankProvider {
   readonly label: string; // "Banco Falabella"
   readonly usesBrowser: boolean; // true → el core aplica humanPause entre cuentas
   readonly params: readonly ProviderParamSpec[];
+  /** Ventana por defecto cuando no hay --from: "since-last-import" = último movimiento importado de las cuentas enlazadas menos 3 días (tope 365). */
+  readonly defaultWindow?: "since-last-import";
   login(ctx: ProviderContext, creds: Credentials): Promise<void>;
   listAccounts(ctx: ProviderContext): Promise<ExternalAccount[]>;
   fetchMovements(

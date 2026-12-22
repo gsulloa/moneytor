@@ -197,6 +197,30 @@ export async function findExistingExternalKeys(
   return keys;
 }
 
+/** Q9. Fecha (YYYY-MM-DD) del último movimiento de esas cuentas con alguno de esos orígenes; null si no hay. */
+export async function findLastImportedDate(
+  db: ScriptDb,
+  userId: string,
+  accountIds: string[],
+  sources: string[],
+): Promise<string | null> {
+  const accs = [...new Set(accountIds)];
+  const srcs = [...new Set(sources)];
+  if (accs.length === 0 || srcs.length === 0) return null;
+  const rows = await db
+    .select({ last: sql<string | null>`max(${transactions.occurredAt})::text` })
+    .from(transactions)
+    .where(
+      and(
+        eq(transactions.userId, userId),
+        inArray(transactions.accountId, accs),
+        inArray(transactions.source, srcs),
+        isNull(transactions.duplicateOf),
+      ),
+    );
+  return rows[0]?.last ?? null;
+}
+
 /** Q7. Movimientos de TODAS las cuentas del usuario en [from, to] (el llamador pasa from-3 y to+3). */
 export async function listWindowTransactions(
   db: ScriptDb,

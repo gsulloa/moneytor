@@ -35,6 +35,8 @@ export const DEFAULT_RANGE_DAYS = 30;
 export type CommonArgs = {
   email: string;
   range: DateRange;
+  /** true si el usuario pasó --from (manda sobre cualquier ventana por defecto del proveedor). */
+  fromExplicit: boolean;
   commit: boolean;
   headful: boolean;
   capture: string | null;
@@ -191,6 +193,7 @@ export function parseCli(
     common: {
       email,
       range: range.range,
+      fromExplicit: typeof values.from === "string",
       commit: values.commit === true,
       headful: values.headful === true,
       capture: typeof values.capture === "string" ? values.capture : null,
@@ -222,7 +225,8 @@ export function buildHelp(
     "",
     "Opciones comunes:",
     "  --email <email>        Obligatorio. Email de tu usuario de moneytor.",
-    "  --from <AAAA-MM-DD>    Desde. Por defecto, hace 29 días (30 días con hoy). Máximo 365 días.",
+    "  --from <AAAA-MM-DD>    Desde. Por defecto, hace 29 días (30 días con hoy); en santander-es, desde el último movimiento importado",
+    "                         de la cuenta enlazada menos 3 días. Máximo 365 días.",
     "  --to <AAAA-MM-DD>      Hasta. Por defecto, hoy.",
     "  --commit               Escribe en la base. Sin esto, solo muestra el plan.",
     "  --link                 Pregunta a qué cuenta de moneytor corresponde cada cuenta del banco sin enlace.",
@@ -235,7 +239,8 @@ export function buildHelp(
     "  --connect [url]        Usa TU Chrome abierto con pnpm bank-sync chrome (por defecto http://127.0.0.1:9222; solo direcciones locales).",
     "                         Pestaña propia que se cierra al terminar. No se combina con --headful ni --save-session.",
     "  --launch-chrome        Solo santander-es: el script abre tu Google Chrome (perfil ~/.bank-sync/chrome-launch/<proveedor>)",
-    "                         e inicias sesión a mano en esa ventana. No se combina con --connect, --headful ni --save-session.",
+    "                         e inicias sesión en esa ventana (o el script la inicia con tus credenciales si la sesión expiró y las configuraste; ver docs).",
+    "                         No se combina con --connect, --headful ni --save-session.",
     "  --capture <carpeta>    Guarda respuestas crudas (sin secretos; con datos personales, no las compartas). Debe estar dentro de .bank-sync/ o fuera del repo.",
     "  --json-events          Emite eventos JSON por stderr (lo usa pnpm bank-sync:schedule).",
     "  --no-suggest           No pide propuestas de categoría a Codex (también MONEYTOR_SUGGEST=0).",

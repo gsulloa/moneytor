@@ -144,11 +144,12 @@ export function counterpartyOf(description: string): string | null {
 export function normalizeMovements(
   rows: SanRow[],
   currency: string,
-): { movements: ExternalMovement[]; invalid: number } {
+): { movements: ExternalMovement[]; invalid: number; duplicates: number } {
   const movements: ExternalMovement[] = [];
   const seenIds = new Set<string>();
   const dupIdx = new Map<string, number>();
   let invalid = 0;
+  let duplicates = 0;
   for (const row of rows) {
     const signed = amountToMinor(row.amount, currency);
     const date = accountingDateToIso(row.accountingDate);
@@ -167,7 +168,10 @@ export function normalizeMovements(
         .update(`${date}|${signed}|${description}|${row.balanceAfter ?? ""}|${idx}`)
         .digest("hex")
         .slice(0, 32)}`;
-    if (seenIds.has(externalId)) continue;
+    if (seenIds.has(externalId)) {
+      duplicates++;
+      continue;
+    }
     seenIds.add(externalId);
     const movement: ExternalMovement = {
       externalId,
@@ -182,11 +186,36 @@ export function normalizeMovements(
     if (name) movement.counterparty = { name };
     movements.push(movement);
   }
-  return { movements, invalid };
+  return { movements, invalid, duplicates };
 }
 
-export function filterRange(ms: ExternalMovement[], range: DateRange): ExternalMovement[] {
-  return ms.filter((m) => m.date >= range.from && m.date <= range.to);
+/** Separa los movimientos dentro del rango (bordes incluidos) y cuenta los anteriores y posteriores. */
+export function splitRange(
+  ms: ExternalMovement[],
+  range: DateRange,
+): { inRange: ExternalMovement[]; before: number; after: number } {
+  const inRange: ExternalMovement[] = [];
+  let before = 0;
+  let after = 0;
+  for (const m of ms) {
+    if (m.date < range.from) before++;
+    else if (m.date > range.to) after++;
+    else inRange.push(m);
+  }
+  return { inRange, before, after };
+}
+
+export type SanStop =
+  | "reached_from"
+  | "no_more_pages"
+  | "max_pages"
+  | "no_offset"
+  | "no_link"
+  | "page_timeout";
+
+/** Detención que deja movimientos sin leer por un problema (no por haber llegado a `from` o al final). */
+export function isIncompleteStop(s: SanStop): boolean {
+  return s === "max_pages" || s === "no_offset" || s === "no_link" || s === "page_timeout";
 }
 
 export function oldestDate(rows: SanRow[]): string | null {

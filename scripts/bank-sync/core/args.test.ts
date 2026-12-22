@@ -123,3 +123,10 @@ test("parseCli: --launch-chrome", () => {
   const spec = (flag: string) => ({ name: flag, flag, secret: false, required: false, description: "" });
   assert.deepEqual(findParamCollisions([spec("--launch-chrome")]), ["--launch-chrome"]);
 });
+
+test("parseCli: fromExplicit", () => {
+  const withFrom = parseCli(["fake", "--email", "a@b.cl", "--from", "2026-11-01"], [], TODAY);
+  const without = parseCli(["fake", "--email", "a@b.cl"], [], TODAY);
+  assert.equal(withFrom.kind === "run" && withFrom.common.fromExplicit, true);
+  assert.equal(without.kind === "run" && without.common.fromExplicit, false);
+});

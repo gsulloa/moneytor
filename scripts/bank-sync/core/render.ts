@@ -5,6 +5,7 @@ import { formatMoney } from "../../../src/lib/money.ts";
 import { UNCATEGORIZED_CATEGORY_NAME } from "./categorize.ts";
 import type { SyncAction, SyncCounts, SyncPlan } from "./engine.ts";
 import type { ExternalAccount, ProviderNote } from "./provider.ts";
+import { sourceLabel } from "../../../src/lib/transaction-source.ts";
 
 const GLOSA_MAX = 38;
 
@@ -102,6 +103,26 @@ export function renderSummary(counts: SyncCounts, committed: boolean): string {
     return `Escrito: ${counts.create} creados · ${counts.link} enlazados · ${counts.transfer} transferencias · ${counts.convert} convertidos en transferencia · ${skipped} · ${counts.review} en revisión${adopted}`;
   }
   return `Plan: ${counts.create} por crear · ${counts.link} por enlazar · ${counts.transfer} transferencias · ${counts.convert} por convertir en transferencia · ${skipped} · ${counts.review} en revisión${adopted}`;
+}
+
+/** "" si no hay. Ej.: "Omitidos por existir desde Santander España (archivo): 12 (10 por glosa; 2 por monto y fecha con glosa distinta)." */
+export function renderSiblingSkips(plan: SyncPlan): string {
+  const bySource = new Map<string, { glosa: number; monto: number }>();
+  for (const a of plan.actions) {
+    if (a.kind !== "skip:existing" || !a.sibling) continue;
+    const c = bySource.get(a.sibling.source) ?? { glosa: 0, monto: 0 };
+    c[a.sibling.by] += 1;
+    bySource.set(a.sibling.source, c);
+  }
+  return [...bySource.entries()]
+    .map(([source, c]) => {
+      const parts = [
+        ...(c.glosa > 0 ? [`${c.glosa} por glosa`] : []),
+        ...(c.monto > 0 ? [`${c.monto} por monto y fecha con glosa distinta`] : []),
+      ];
+      return `Omitidos por existir desde ${sourceLabel(source) ?? source}: ${c.glosa + c.monto} (${parts.join("; ")}).`;
+    })
+    .join("\n");
 }
 
 export function renderReviews(plan: SyncPlan): string {

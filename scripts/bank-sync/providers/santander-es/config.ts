@@ -1,4 +1,5 @@
 // Constantes del proveedor Santander España (URLs, endpoints capturados, textos). Sin lógica de red.
+import type { SanStop } from "./parse.ts";
 
 export const SAN_HOST = "particulares.bancosantander.es";
 export const SAN_ORIGIN = `https://${SAN_HOST}`;
@@ -15,8 +16,16 @@ export const SAN_API = {
     /^\/oneweb\/api\/(?:syst\/)?v1\/retail_accounts\/([A-Z]{2}\d{2}[A-Z0-9]{10,30})\/transactions\/?$/,
 } as const;
 
-/** Nombre accesible exacto del link de paginación (getByRole("link", { name, exact: true })). */
-export const SAN_MORE_LINK_NAME = "Ver más movimientos";
+/** Link/botón de paginación (getByRole link y, si no hay, button). Tolerante a «Ver más» y acentos. */
+export const SAN_MORE_LINK = /^\s*(?:ver|cargar|mostrar)\s+m[aá]s(?:\s+movimientos)?\s*$/i;
+
+/** Formulario de login (shadow DOM): nombres accesibles tolerantes. */
+export const SAN_LOGIN = {
+  docType: /tipo\s+de\s+documento/i, // combobox / select / getByLabel
+  document: /(?:n[uú]mero\s+de\s+)?(?:documento|usuario|nif|nie|dni)/i, // getByRole("textbox")
+  password: /clave(?:\s+de\s+acceso)?|contrase[ñn]a/i, // getByLabel; respaldo input[type="password"]
+  submit: /^\s*(?:acceso|acceder|accede|entrar|iniciar\s+sesi[oó]n)\s*$/i, // getByRole("button")
+} as const;
 /** Barra superior y «Tus productos». Nombres accesibles (getByRole). */
 export const SAN_NAV = {
   /** Nombre accesible de la barra superior (navigation, exacto). */
@@ -66,13 +75,26 @@ export const SAN_TIMEOUTS = {
   aria: 5_000,
   promoHuman: 90_000,
   promoPoll: 500,
+  loginForm: 20_000,
+  loginField: 10_000,
+  santanderKey: 180_000,
 } as const;
 export const SAN_MAX_PAGES = 40;
+
+/** Motivo de detención de la paginación, en español para el log. */
+export const SAN_STOP_LABEL: Record<SanStop, string> = {
+  reached_from: "se alcanzó la fecha desde",
+  no_more_pages: "el banco no tiene más páginas",
+  max_pages: `tope de ${SAN_MAX_PAGES} páginas`,
+  no_offset: "el banco indicó más páginas sin un _offset válido",
+  no_link: "no se encontró «Ver más movimientos»",
+  page_timeout: "la página siguiente no llegó a tiempo",
+};
 /** Respuestas de la API para el diagnóstico: primeras 50 antes de navegar a Cuentas, últimas 150 después. */
 export const SAN_API_LOG = { before: 50, after: 150 } as const;
 /** Pausa entre clics («ritmo humano»). */
 export const SAN_PAUSE = { min: 1500, max: 3500 } as const;
-/** Nunca se hace clic en estos (documentación + test: los únicos clics permitidos son los targets de SAN_NAV/«Tus productos», el cerrar del modal y SAN_MORE_LINK_NAME). */
+/** Nunca se hace clic en estos (documentación + test: los únicos clics permitidos son los targets de SAN_NAV/«Tus productos», el cerrar del modal, SAN_MORE_LINK y el formulario de login: tipo de documento, documento, clave y el botón de acceso). */
 export const SAN_NEVER_CLICK = [
   "Transferir",
   "Bizum",
@@ -94,7 +116,20 @@ export const SAN_MSG = {
   needsConnect:
     "Santander España requiere --connect o --launch-chrome. Con --launch-chrome el script abre tu Google Chrome y tú inicias sesión ahí: `pnpm bank-sync santander-es --email … --launch-chrome`. Con --connect: abre tu Chrome con `pnpm bank-sync chrome`, inicia sesión (y confirma la SCA) y corre `pnpm bank-sync santander-es --email … --connect`.",
   loginLaunch:
-    "Inicia sesión en Santander y confirma Santander Key (SCA) en la ventana de Chrome que abrió el script. El script no escribe tu clave.",
+    "Inicia sesión en Santander y confirma Santander Key en la ventana de Chrome que abrió el script (no hay credenciales configuradas: el script no escribe tu clave).",
+  santanderKey:
+    "Santander: credenciales enviadas. Aprueba el acceso en Santander Key en tu teléfono. No se reintenta.",
+  loginFormMissing:
+    "No se encontró el formulario de acceso de Santander (la página cambió). No se envió tu clave ni se reintenta. Revisa el diagnóstico local o inicia sesión a mano con --launch-chrome sin credenciales.",
+  loginDocType:
+    "No se encontró el tipo de documento indicado en el formulario de Santander. No se envió tu clave. Revisa SANTANDER_ES_DOC_TYPE (tal como aparece en el selector, p. ej. NIF).",
+  loginSubmitFailed:
+    "No se pudo pulsar el botón de acceso de Santander; no se envió el formulario ni se reintenta.",
+  loginAuth:
+    "Santander rechazó el documento o la clave. No se reintenta para no bloquear tu acceso: revisa las credenciales antes de volver a correr.",
+  loginBlocked: "Santander indica que tu acceso está bloqueado. Desbloquéalo en el banco.",
+  promptDocument: "Documento de Santander España (vacío = inicias sesión a mano en la ventana)",
+  promptPassword: "Clave de acceso de Santander España",
   antibotLaunch:
     "Santander no entregó los datos de cuentas después del inicio de sesión en el Chrome que abrió el script (probable antibots, o la página cambió). Este es el resultado del intento: no se reintenta. Usa el import del .xls en /movimientos/importar.",
   login: "Inicia sesión en Santander (y confirma la SCA) en tu Chrome y vuelve a correr.",
