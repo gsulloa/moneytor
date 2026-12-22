@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { BankSyncError } from "../../core/errors.ts";
 import type { DiagnosticMeta } from "../../core/diagnostics.ts";
 import { SAN_MSG } from "./config.ts";
-import { classifySanLoginText, docTypeContradicts, inferDocType, loginWithCredentials, pickOption } from "./login.ts";
+import { classifySanLoginText, docTypeContradicts, docTypeFromAccessibleName, inferDocType, loginWithCredentials, pickOption } from "./login.ts";
 import type { SanCreds, SanLoginField, SanLoginUi } from "./login.ts";
 
 const CREDS: SanCreds = { docType: "NIF", document: "00000000T", password: "clave-de-prueba" };
@@ -145,6 +145,30 @@ test("falta la clave en el formulario: provider, diagnóstico con captura y nada
   assert.equal(count(s.calls, "submit"), 0);
 });
 
+test("tipo de documento no encontrado: el diagnóstico del popup redacta documento y clave", async () => {
+  const s = setup({ selectOk: false, aria: `- listbox\n- textbox: ${CREDS.document}\n- textbox: ${CREDS.password}` });
+  await assert.rejects(loginWithCredentials(s.ui, CREDS, s.deps), (e) => e instanceof BankSyncError);
+  assert.equal(s.diags[0].name, "login-doc-options");
+  assert.ok(!s.diags[0].aria.includes(CREDS.document));
+  assert.ok(!s.diags[0].aria.includes(CREDS.password));
+});
+
+test("el tipo elegido debe ser igual al pedido (no basta un prefijo)", async () => {
+  const s = setup({ selected: "NIF extranjero" });
+  await assert.rejects(
+    loginWithCredentials(s.ui, CREDS, s.deps),
+    (e) => e instanceof BankSyncError && e.message === SAN_MSG.loginDocTypeUnverified,
+  );
+  assert.equal(count(s.calls, "typeInto"), 0);
+});
+
+test("docTypeFromAccessibleName: sufijo tras «Documento seleccionado»", () => {
+  assert.equal(docTypeFromAccessibleName("Documento seleccionado NIF"), "NIF");
+  assert.equal(docTypeFromAccessibleName("documento seleccionado  Pasaporte "), "Pasaporte");
+  assert.equal(docTypeFromAccessibleName("Documento seleccionado"), null);
+  assert.equal(docTypeFromAccessibleName("Tipo de documento"), null);
+});
+
 test("tipo de documento no encontrado: provider y nada escrito", async () => {
   const s = setup({ selectOk: false });
   await assert.rejects(
@@ -152,7 +176,7 @@ test("tipo de documento no encontrado: provider y nada escrito", async () => {
     (e) => e instanceof BankSyncError && e.code === "provider" && e.message === SAN_MSG.loginDocType,
   );
   assert.equal(count(s.calls, "typeInto"), 0);
-  assert.equal(s.diags[0].name, "login-doc-type");
+  assert.equal(s.diags[0].name, "login-doc-options");
 });
 
 test("clave incorrecta: auth; acceso bloqueado: blocked; un solo submit", async () => {

@@ -3,8 +3,37 @@
 // documento. Los locators por rol/nombre accesible atraviesan el shadow DOM abierto. Nunca lanza.
 import type { Locator, Page } from "playwright";
 import { SAN_LOGIN, SAN_TIMEOUTS } from "./config.ts";
-import { pickOption } from "./login.ts";
+import { glosaKey } from "../../../../src/lib/sync-engine/text.ts";
+import { docTypeFromAccessibleName, pickOption } from "./login.ts";
 import type { SanLoginField, SanLoginUi } from "./login.ts";
+
+/** Roles probados (en orden) dentro de un popup identificado como tal. */
+const POPUP_ROLES = ["option", "menuitem", "listitem", "button", "link"] as const;
+/** Popups con rol propio o enlazados por aria-controls/aria-owns. */
+const POPUP_CSS = '[role="listbox"], [role="menu"], [role="dialog"]';
+
+type Found = { locator: Locator; label: string };
+
+/** Busca dentro de `scope` la opción pedida; solo se leen nombres de elementos del scope. */
+async function findIn(
+  scope: Locator,
+  roles: readonly (typeof POPUP_ROLES)[number][],
+  value: string,
+  before: Set<string> | null,
+): Promise<Found | null> {
+  for (const role of roles) {
+    const names = (await scope.getByRole(role).allInnerTexts())
+      .map((t) => t.replace(/\s+/g, " ").trim())
+      .filter((t) => t !== "" && !before?.has(t));
+    const label = pickOption(names, value);
+    if (label !== null) {
+      // hasText (y no name): `listitem` no se nombra por su contenido.
+      const exact = new RegExp(`^\\s*${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`);
+      return { locator: scope.getByRole(role).filter({ hasText: exact }).first(), label };
+    }
+  }
+  return null;
+}
 
 export function createSanLoginUi(page: Page): SanLoginUi {
   const loc: Record<SanLoginField, Locator> = {
@@ -19,6 +48,27 @@ export function createSanLoginUi(page: Page): SanLoginUi {
       .first(),
     submit: page.getByRole("button", { name: SAN_LOGIN.submit }).first(),
   };
+
+  /** Tipo elegido: sufijo del nombre accesible («Documento seleccionado NIF») o, si no, el texto/valor. */
+  async function readDocType(): Promise<string | null> {
+    try {
+      const snap = await loc.docType.ariaSnapshot({ timeout: SAN_TIMEOUTS.aria }).catch(() => "");
+      const name = /^\s*- combobox "((?:[^"\\]|\\.)*)"/.exec(snap)?.[1];
+      const fromName = name ? docTypeFromAccessibleName(name.replace(/\\(.)/g, "$1")) : null;
+      if (fromName) return fromName;
+      return await loc.docType.evaluate(
+        (el) => {
+          if (el instanceof HTMLSelectElement) return el.selectedOptions[0]?.textContent ?? null;
+          if (el instanceof HTMLInputElement) return el.value || null;
+          return el.textContent?.trim() || null;
+        },
+        undefined,
+        { timeout: SAN_TIMEOUTS.loginField },
+      );
+    } catch {
+      return null;
+    }
+  }
 
   return {
     async findForm(timeoutMs) {
@@ -41,30 +91,43 @@ export function createSanLoginUi(page: Page): SanLoginUi {
           await loc.docType.selectOption({ label }, { timeout: timeoutMs });
           return true;
         }
+        // Combobox propio: si ya muestra el tipo pedido no se abre.
+        const current = await readDocType();
+        if (current !== null && glosaKey(current) === glosaKey(value)) return true;
+        // Textos de `li` visibles antes de abrir: sin rol de popup solo cuentan los nuevos.
+        const before = new Set(
+          (await page.locator("ul, ol").getByRole("listitem").allInnerTexts()).map((t) =>
+            t.replace(/\s+/g, " ").trim(),
+          ),
+        );
         await loc.docType.click({ timeout: timeoutMs });
-        const label = pickOption(await page.getByRole("option").allInnerTexts(), value);
-        if (label === null) return false;
-        await page.getByRole("option", { name: label, exact: true }).first().click({ timeout: timeoutMs });
-        return true;
+        const ctl =
+          (await loc.docType.getAttribute("aria-controls", { timeout: 1_000 }).catch(() => null)) ||
+          (await loc.docType.getAttribute("aria-owns", { timeout: 1_000 }).catch(() => null));
+        const scopes: { scope: Locator; roles: readonly (typeof POPUP_ROLES)[number][]; diff: boolean }[] = [];
+        if (ctl) {
+          for (const id of ctl.split(/\s+/).filter(Boolean)) {
+            scopes.push({ scope: page.locator(`[id="${id.replace(/["\\]/g, "\\$&")}"]`), roles: POPUP_ROLES, diff: false });
+          }
+        }
+        scopes.push({ scope: page.locator(POPUP_CSS), roles: POPUP_ROLES, diff: false });
+        // Popup sin rol: solo los `li` que aparecieron al abrir (nunca botones ni enlaces de la página).
+        scopes.push({ scope: page.locator("ul, ol"), roles: ["listitem"], diff: true });
+        for (const s of scopes) {
+          const found = await findIn(s.scope, s.roles, value, s.diff ? before : null);
+          if (found) {
+            await found.locator.click({ timeout: timeoutMs });
+            return true;
+          }
+        }
+        return false; // el popup queda abierto para el diagnóstico
       } catch {
         return false;
       }
     },
 
     async selectedDocType() {
-      try {
-        return await loc.docType.evaluate(
-          (el) => {
-            if (el instanceof HTMLSelectElement) return el.selectedOptions[0]?.textContent ?? null;
-            if (el instanceof HTMLInputElement) return el.value || null;
-            return el.textContent?.trim() || null;
-          },
-          undefined,
-          { timeout: SAN_TIMEOUTS.loginField },
-        );
-      } catch {
-        return null;
-      }
+      return readDocType();
     },
 
     async typeInto(field, value, timeoutMs) {

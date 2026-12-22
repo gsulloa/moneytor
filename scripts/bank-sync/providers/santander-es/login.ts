@@ -50,6 +50,13 @@ export function docTypeContradicts(docType: string, document: string): boolean {
   return asked !== null && asked !== inferred;
 }
 
+/** Tipo elegido a partir del nombre accesible del combobox («Documento seleccionado NIE» → «NIE»); null si no hay sufijo. */
+export function docTypeFromAccessibleName(name: string): string | null {
+  if (!SAN_LOGIN.docTypeSelectedPrefix.test(name)) return null;
+  const rest = name.replace(SAN_LOGIN.docTypeSelectedPrefix, "").trim();
+  return rest === "" ? null : rest;
+}
+
 /** Minúsculas y sin tildes (para los patrones de ayuda). */
 function plain(s: string): string {
   return s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
@@ -136,11 +143,11 @@ export async function loginWithCredentials(
   const want = glosaKey(creds.docType);
   const got = selected ? glosaKey((await ui.selectedDocType()) ?? "") : "";
   if (!selected) {
-    await diag("login-doc-type", true, { step: "docType" });
+    // El popup queda abierto: el ARIA (con documento/clave redactados) muestra qué opciones hay.
+    await diag("login-doc-options", true, { step: "docType" });
     throw new BankSyncError("provider", SAN_MSG.loginDocType);
   }
-  // pickOption solo elige por prefijo si es la única opción que empieza así; aquí se tolera ese prefijo único.
-  if (got === "" || want === "" || !(got === want || got.startsWith(want))) {
+  if (got === "" || want === "" || got !== want) {
     await diag("login-doc-type", true, { step: "docType-verify", verified: got !== "" });
     throw new BankSyncError("provider", SAN_MSG.loginDocTypeUnverified);
   }

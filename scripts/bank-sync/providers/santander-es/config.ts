@@ -21,7 +21,9 @@ export const SAN_MORE_LINK = /^\s*(?:ver|cargar|mostrar)\s+m[aá]s(?:\s+movimien
 
 /** Formulario de login (shadow DOM): nombres accesibles tolerantes. */
 export const SAN_LOGIN = {
-  docType: /tipo\s+de\s+documento/i, // combobox / select / getByLabel
+  docType: /documento seleccionado|tipo\s+(?:y\s+n[uú]mero\s+)?de\s+documento/i, // combobox («Documento seleccionado NIF») / select / getByLabel
+  /** Prefijo del nombre accesible del combobox; lo que sigue es el tipo elegido. */
+  docTypeSelectedPrefix: /^\s*documento\s+seleccionado\s*:?\s*/i,
   document: /(?:n[uú]mero\s+de\s+)?(?:documento|usuario|nif|nie|dni)/i, // getByRole("textbox")
   password: /clave(?:\s+de\s+acceso)?|contrase[ñn]a/i, // getByLabel; respaldo input[type="password"]
   submit: /^\s*(?:acceso|acceder|accede|entrar|iniciar\s+sesi[oó]n)\s*$/i, // getByRole("button")
