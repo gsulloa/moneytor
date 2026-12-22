@@ -54,6 +54,8 @@ function setup(
     /** Dónde está el control de paginación (por defecto, link). */
     moreRole?: "link" | "button" | "none";
     creds?: boolean;
+    /** Respuesta de la ficha de la cuenta (por defecto, la del fixture; null = no se emite). */
+    account?: unknown;
   } = {},
 ) {
   const mode = opts.mode ?? "connect";
@@ -90,7 +92,7 @@ function setup(
     current = `${SAN_ORIGIN}/oneweb/accounts`;
     if (opts.dataBlocked) return;
     emit(opts.gpPath ?? "/oneweb/api/syst/v1/gp/", opts.gp ?? fx("gp.json"));
-    emit(`/oneweb/api/v1/retail_accounts/${IBAN}`, fx("account.json"));
+    if (opts.account !== null) emit(`/oneweb/api/v1/retail_accounts/${IBAN}`, opts.account ?? fx("account.json"));
     if (!opts.noTx) emit(txPath, opts.p1 ?? fx("transactions-p1.json"));
   };
   const navTarget: SanTarget = layout === "top" ? "topOption" : "productItem";
@@ -620,6 +622,40 @@ test("paginación: el banco no tiene más páginas: sin aviso en warnings()", as
   await run(s, { from: "2026-01-01", to: "2026-10-31" });
   assert.deepEqual(s.provider.warnings?.(), []);
   assert.ok(s.logs.some((l) => l.includes("el banco no tiene más páginas")));
+});
+
+test("saldo desde la ficha de la cuenta", async () => {
+  const s = setup();
+  await run(s, RANGE);
+  assert.deepEqual(s.provider.balances?.(), [
+    { ref: "santander-es:cc:4242", report: { kind: "balance", balanceMinor: BigInt(10050) } },
+  ]);
+  assert.ok(!(s.provider.warnings?.() ?? []).some((w) => w.includes("saldo")));
+});
+
+test("sin ficha de la cuenta: saldo del último movimiento con fecha", async () => {
+  const s = setup({ account: null });
+  await run(s, RANGE);
+  assert.deepEqual(s.provider.balances?.(), [
+    {
+      ref: "santander-es:cc:4242",
+      asOf: "2026-10-30",
+      report: { kind: "balance", balanceMinor: BigInt(10050) },
+    },
+  ]);
+  assert.ok(!(s.provider.warnings?.() ?? []).some((w) => w.includes("saldo")));
+});
+
+test("sin saldo: aviso y la corrida sigue", async () => {
+  const p1 = fx("transactions-p1.json");
+  p1.transactionsDataList[0].transactionDetails.balanceResult = null;
+  const s = setup({ account: null, p1 });
+  const { movements } = await run(s, RANGE);
+  assert.deepEqual(s.provider.balances?.(), []);
+  const w = (s.provider.warnings?.() ?? []).join("\n");
+  assert.ok(w.includes("no se pudo leer el saldo"));
+  assert.ok(w.includes("··4242"));
+  assert.ok(movements.length > 0);
 });
 
 test("solo se clica lo permitido", async () => {

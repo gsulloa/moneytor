@@ -14,6 +14,7 @@ import type {
   DateRange,
   ExternalAccount,
   ExternalMovement,
+  ProviderBalance,
   ProviderContext,
 } from "../../core/provider.ts";
 import {
@@ -38,6 +39,7 @@ import {
   parseAccountHolder,
   parseGp,
   parseTransactionsPage,
+  pickSanBalance,
   scrubCapture,
   splitRange,
   toExternalAccount,
@@ -88,6 +90,7 @@ export function createSantanderEsProvider(deps: SantanderEsDeps = {}): BankProvi
   let activeIban: string | null = null;
   let loginAttempted = false;
   const warned: string[] = [];
+  let balance: ProviderBalance | null = null;
 
   function onResponse(r: Response): void {
     try {
@@ -203,6 +206,7 @@ export function createSantanderEsProvider(deps: SantanderEsDeps = {}): BankProvi
       },
     ],
     warnings: () => [...warned],
+    balances: () => (balance ? [balance] : []),
 
     async login(ctx, creds) {
       if (!ctx.connected && ctx.launchedChrome !== true) {
@@ -456,6 +460,24 @@ export function createSantanderEsProvider(deps: SantanderEsDeps = {}): BankProvi
             break;
           }
           key = offset;
+        }
+
+        await Promise.allSettled(reads);
+        const b = pickSanBalance({
+          account: accountRaw,
+          firstPage: parseTransactionsPage(pages.get(FIRST)),
+          iban: san.iban,
+          currency: account.currency,
+        });
+        if (b) {
+          balance = { ref: account.ref, report: b.report, ...(b.asOf ? { asOf: b.asOf } : {}) };
+          if (b.source === "transactions") {
+            ctx.log.info("Santander: saldo tomado del último movimiento (la ficha de la cuenta no lo trajo).");
+          }
+        } else {
+          const msg = SAN_MSG.noBalance(iban4(san.iban));
+          ctx.log.warn(msg);
+          warned.push(msg);
         }
 
         const { movements, invalid, duplicates } = normalizeMovements(
