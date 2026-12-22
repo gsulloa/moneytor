@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { BankSyncError } from "../../core/errors.ts";
 import type { DiagnosticMeta } from "../../core/diagnostics.ts";
 import { SAN_MSG } from "./config.ts";
-import { classifySanLoginText, docTypeContradicts, docTypeFromAccessibleName, inferDocType, loginWithCredentials, mentionsManyDocTypes, pickOption } from "./login.ts";
+import { ariaComboboxChildTexts, classifySanLoginText, docOptionsIn, docTypeContradicts, docTypeFromAccessibleName, inferDocType, loginWithCredentials, mentionsManyDocTypes, pickOption } from "./login.ts";
 import type { SanCreds, SanLoginField, SanLoginUi } from "./login.ts";
 
 const CREDS: SanCreds = { docType: "NIF", document: "00000000T", password: "clave-de-prueba" };
@@ -63,7 +63,7 @@ function setup(
     },
     saveDiag: async (
       name: string,
-      i: { aria: string; screenshot: Uint8Array | null; meta: DiagnosticMeta },
+      i: { aria: string; screenshot: Uint8Array | null; meta: DiagnosticMeta; html?: string },
     ) => {
       diags.push({ name, meta: i.meta, screenshot: i.screenshot, aria: i.aria });
       return ".bank-sync/diagnostics/x";
@@ -268,4 +268,44 @@ test("mentionsManyDocTypes: una sola opción no; varias (opciones ocultas) sí",
   assert.equal(mentionsManyDocTypes("Documento NIE"), false);
   assert.equal(mentionsManyDocTypes("NIE NIF CIF Pasaporte Usuario"), true);
   assert.equal(mentionsManyDocTypes("NIF\nNIE"), true);
+});
+
+test("ariaComboboxChildTexts: hijos directos del combobox, sin su nombre", () => {
+  const snap = [
+    '- combobox "Documento seleccionado NIF":',
+    "  - paragraph: NIE",
+    '  - paragraph "Pasaporte"',
+    "  - text: CIF",
+    "  - generic:",
+    "    - paragraph: Usuario",
+    "- paragraph: NIF",
+  ].join("\n");
+  assert.deepEqual(ariaComboboxChildTexts(snap), ["NIE", "Pasaporte", "CIF"]);
+  assert.deepEqual(ariaComboboxChildTexts('- combobox "Documento seleccionado NIF"'), []);
+  assert.deepEqual(ariaComboboxChildTexts("- textbox"), []);
+});
+
+test("docOptionsIn: solo opciones conocidas y sin repetidos", () => {
+  assert.deepEqual(docOptionsIn(["nie", "NIE", "Otra cosa"]), ["nie"]);
+  assert.deepEqual(docOptionsIn(["NIF", "NIE"]), ["NIF", "NIE"]);
+  assert.deepEqual(docOptionsIn(["NIF NIE CIF Pasaporte"]), []);
+});
+
+test("diagnóstico del tipo no verificado: meta con fuentes y html del combobox redactado", async () => {
+  const s = setup({ selected: "NIE" });
+  const html: (string | undefined)[] = [];
+  s.ui.comboHtml = async () => `<div>${CREDS.document}</div>`;
+  s.ui.docTypeSource = () => "aria-children";
+  s.ui.docTypeAriaName = () => "NIF";
+  s.ui.docTypeRenderedText = () => "NIE";
+  s.deps.saveDiag = async (name, i) => {
+    html.push(i.html);
+    s.diags.push({ name, meta: i.meta, screenshot: i.screenshot, aria: i.aria });
+    return "x";
+  };
+  await assert.rejects(loginWithCredentials(s.ui, CREDS, s.deps), (e) => e instanceof BankSyncError);
+  assert.equal(s.diags[0].meta.source, "aria-children");
+  assert.equal(s.diags[0].meta.ariaName, "NIF");
+  assert.equal(s.diags[0].meta.renderedText, "NIE");
+  assert.ok(html[0] !== undefined && !html[0].includes(CREDS.document));
 });

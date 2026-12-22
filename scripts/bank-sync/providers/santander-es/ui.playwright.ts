@@ -285,7 +285,7 @@ async function main(): Promise<void> {
         await open(page, home(COMBO('aria-label="Documento seleccionado NIE"', HIDDEN_OPTS(style))));
         const ui = createSanLoginUi(page);
         assert.equal(await ui.selectedDocType(), "NIE");
-        assert.equal(ui.docTypeSource?.(), "visible-value");
+        assert.equal(ui.docTypeSource?.(), "aria-children");
         assert.equal(await ui.selectDocType("NIE", 5_000), true);
         assert.equal(await page.evaluate("window.opened"), undefined);
       });
@@ -294,7 +294,7 @@ async function main(): Promise<void> {
       await open(page, home(COMBO('aria-label="Tipo de documento"', HIDDEN_OPTS('style="display:none"'))));
       const ui = createSanLoginUi(page);
       assert.equal(await ui.selectedDocType(), "NIE");
-      assert.equal(ui.docTypeSource?.(), "visible-value");
+      assert.equal(ui.docTypeSource?.(), "aria-children");
       assert.equal(await ui.selectDocType("NIE", 5_000), true);
       assert.equal(await page.evaluate("window.opened"), undefined);
     });
@@ -320,8 +320,51 @@ async function main(): Promise<void> {
       assert.equal(await ui.selectDocType("NIE", 5_000), true);
       assert.equal(await page.evaluate("window.picked"), "NIE");
       assert.equal(await ui.selectedDocType(), "NIE");
-      assert.equal(ui.docTypeSource?.(), "visible-value");
+      assert.equal(ui.docTypeSource?.(), "aria-children");
       assert.equal(ui.docTypeAriaName?.(), "NIF");
+    });
+    for (const [name, stale] of [
+      ["aria-hidden visible por CSS", `<span aria-hidden="true">NIF</span>`],
+      [
+        "sr-only con clip 1px y aria-hidden",
+        `<span class="sr-only" aria-hidden="true" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap">NIF</span>`,
+      ],
+    ] as const) {
+      await run(`12h) login: nombre y nodo ${name} dicen NIF, el hijo ARIA dice NIE`, async (page) => {
+        await open(
+          page,
+          home(`<main><p>Tipo y número de documento</p>
+          <div id="cb" role="combobox" tabindex="0" aria-label="Documento seleccionado NIF" aria-expanded="false"
+            onclick="document.getElementById('pop').hidden=false">${stale}<p>NIF</p></div>
+          <div id="pop" role="listbox" hidden><div role="option" data-pick="NIF">NIF</div>
+            <div role="option" data-pick="NIE">NIE</div><div role="option" data-pick="Pasaporte">Pasaporte</div></div>
+          <input type="text" aria-label="Número de documento"><input type="password" aria-label="Clave de acceso"><button>Acceso</button></main>
+          <script>for (const el of document.querySelectorAll('[data-pick]')) el.addEventListener('click', () => {
+            const v = el.getAttribute('data-pick'); document.querySelector('#cb > p').textContent = v;
+            document.getElementById('pop').hidden = true; window.picked = v; });</script>`),
+        );
+        const ui = createSanLoginUi(page);
+        assert.equal(await ui.selectDocType("NIE", 5_000), true);
+        assert.equal(await page.evaluate("window.picked"), "NIE");
+        assert.equal(await ui.selectedDocType(), "NIE");
+        assert.equal(ui.docTypeSource?.(), "aria-children");
+        assert.equal(ui.docTypeAriaName?.(), "NIF");
+        const html = (await ui.comboHtml?.()) ?? "";
+        assert.ok(html.includes("combobox") && !html.includes("<script"));
+      });
+    }
+    await run("12i) login: sin hijos ARIA, el texto renderizado ignora aria-hidden y sr-only", async (page) => {
+      await open(
+        page,
+        home(`<main><div id="cb" role="combobox" tabindex="0" aria-label="Documento seleccionado NIF">
+          <span aria-hidden="true">NIF</span><span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)">CIF</span>
+          <div style="width:80px;height:20px"><i style="display:inline-block;width:60px;height:16px">NIE</i></div></div>
+          <input type="text" aria-label="Número de documento"><input type="password" aria-label="Clave de acceso"><button>Acceso</button></main>`),
+      );
+      const ui = createSanLoginUi(page);
+      const got = await ui.selectedDocType();
+      assert.ok(got === "NIE" || got === "NIF", String(got));
+      if (got === "NIE") assert.equal(ui.docTypeRenderedText?.(), "NIE");
     });
     await run("14) aviso que entra con animación: se reintenta y se cierra por rol sin tocar la oferta", async (page) => {
       await open(
