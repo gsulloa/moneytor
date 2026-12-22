@@ -15,6 +15,7 @@ import type { ChromiumProbe } from "./chromium.ts";
 import {
   CHILD_TIMEOUT_MS,
   CHROMIUM_INSTALL_TIMEOUT_MS,
+  LAUNCH_CHROME_SCHEDULED,
   playwrightCliPath,
   schedulePaths,
   SYNC_ENTRY,
@@ -49,14 +50,20 @@ export type ScheduledRunDeps = {
   clock?: () => string;
 };
 
-/** Argumentos del hijo `pnpm bank-sync <p>`; `--headful` solo si el banco está configurado con ventana. */
+/**
+ * Argumentos del hijo `pnpm bank-sync <p>`; `--headful` solo si el banco está configurado con ventana.
+ * Los proveedores con --launch-chrome (Santander España) usan su propio Chrome con ventana: sin --save-session ni --headful.
+ */
 export function childArgs(config: ScheduleConfig, p: SchedulableProviderId): string[] {
+  if (LAUNCH_CHROME_SCHEDULED.includes(p)) {
+    return [config.tsxCli, SYNC_ENTRY, p, "--email", config.email, "--commit", "--json-events", "--launch-chrome"];
+  }
   const args = [config.tsxCli, SYNC_ENTRY, p, "--email", config.email, "--commit", "--save-session", "--json-events"];
   if (modeFor(config, p) === "headful") args.push("--headful");
   return args;
 }
 
-const CREDENTIAL_ENV_RE = /^(BANCOCHILE|FALABELLA)_/;
+const CREDENTIAL_ENV_RE = /^(BANCOCHILE|FALABELLA|SANTANDER_ES)_/;
 
 export async function runScheduled(
   trigger: "scheduled" | "run-now",

@@ -50,7 +50,7 @@ test("modeFor: defaults y overrides", () => {
 });
 
 test("modeFor: migra schedule.json de #63", () => {
-  const legacy = { ...config, modes: { bancochile: "headless", falabella: "headful" } } as const;
+  const legacy = { ...config, modes: { bancochile: "headless", falabella: "headful", "santander-es": "headful" } } as const;
   assert.equal(modeFor(legacy, "bancochile"), "headful");
   assert.equal(modeFor(legacy, "falabella"), "headful");
   const explicit = { ...config, modes: { bancochile: "headful", falabella: "headless" } } as const;
@@ -59,9 +59,9 @@ test("modeFor: migra schedule.json de #63", () => {
 });
 
 test("effectiveModes y modeOverrides", () => {
-  assert.deepEqual(effectiveModes(null), { bancochile: "headful", falabella: "headful" });
-  assert.deepEqual(modeOverrides({ bancochile: "headful", falabella: "headful" }), {});
-  assert.deepEqual(modeOverrides({ bancochile: "headless", falabella: "headful" }), {
+  assert.deepEqual(effectiveModes(null), { bancochile: "headful", falabella: "headful", "santander-es": "headful" });
+  assert.deepEqual(modeOverrides({ bancochile: "headful", falabella: "headful", "santander-es": "headful" }), {});
+  assert.deepEqual(modeOverrides({ bancochile: "headless", falabella: "headful", "santander-es": "headful" }), {
     bancochile: "headless",
   });
 });

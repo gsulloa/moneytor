@@ -84,6 +84,11 @@ export function parseScheduleArgs(argv: string[]): ScheduleCommand {
         values.headful !== undefined ? parseProviderList(values.headful, "--headful") : [];
       const headless =
         values.headless !== undefined ? parseProviderList(values.headless, "--headless") : [];
+      if (headless.includes("santander-es")) {
+        throw usage(
+          "santander-es corre siempre con ventana (Google Chrome con --launch-chrome); no admite --headless.",
+        );
+      }
       const both = headful.filter((p) => headless.includes(p));
       if (both.length > 0) {
         throw usage(`«${both.join(", ")}» está en --headful y en --headless a la vez.`);
@@ -162,14 +167,14 @@ export function buildScheduleHelp(): string {
   return [
     "Uso: pnpm bank-sync:schedule <subcomando> [opciones]",
     "",
-    "Agenda corridas recurrentes de bank-sync (Banco de Chile y Banco Falabella) en macOS con un LaunchAgent.",
+    "Agenda corridas recurrentes de bank-sync (Banco de Chile, Banco Falabella y Santander España) en macOS con un LaunchAgent.",
     "",
     "Subcomandos:",
     "  install     Guarda las credenciales en el Llavero e instala el LaunchAgent.",
     "              --email <email>        Email de tu usuario de moneytor (obligatorio la primera vez).",
     "              --at <HH:MM,HH:MM>     Horarios (máximo 4). Por defecto 09:30,21:00.",
-    "              --providers <lista>    bancochile,falabella (por defecto, ambos).",
-    "              --headful <lista>      Bancos que corren con ventana visible (por defecto: ambos).",
+    "              --providers <lista>    bancochile,falabella,santander-es (por defecto, todos).",
+    "              --headful <lista>      Bancos que corren con ventana visible (por defecto: todos).",
     "              --headless <lista>     Bancos que corren sin ventana (por defecto: ninguno).",
     "              --keep-days <n>        Días de logs que se conservan (1-90, por defecto 14).",
     "              --dry-run              Muestra el plist y los comandos sin escribir nada.",

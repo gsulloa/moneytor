@@ -2,11 +2,12 @@
 import { join } from "node:path";
 
 export const LAUNCHD_LABEL = "cl.moneytor.bank-sync";
-export const SCHEDULABLE_PROVIDERS = ["bancochile", "falabella"] as const;
+export const SCHEDULABLE_PROVIDERS = ["bancochile", "falabella", "santander-es"] as const;
 export type SchedulableProviderId = (typeof SCHEDULABLE_PROVIDERS)[number];
 export const SCHEDULE_LABELS: Record<SchedulableProviderId, string> = {
   bancochile: "Banco de Chile",
   falabella: "Banco Falabella",
+  "santander-es": "Santander España",
 };
 export function isSchedulableProvider(v: string): v is SchedulableProviderId {
   return (SCHEDULABLE_PROVIDERS as readonly string[]).includes(v);
@@ -20,12 +21,16 @@ export type BrowserMode = "headless" | "headful";
 export const DEFAULT_MODES: Record<SchedulableProviderId, BrowserMode> = {
   bancochile: "headful",
   falabella: "headful",
+  "santander-es": "headful",
 };
 /** Defaults que `install` guardaba completos en schedule.json antes de `modesVersion: 2` (#63). */
 export const LEGACY_DEFAULT_MODES: Record<SchedulableProviderId, BrowserMode> = {
   bancochile: "headless",
   falabella: "headful",
+  "santander-es": "headful",
 };
+/** Proveedores que corren con --launch-chrome (Google Chrome con ventana y perfil dedicado), no con Chromium de Playwright. */
+export const LAUNCH_CHROME_SCHEDULED: readonly SchedulableProviderId[] = ["santander-es"];
 
 export const DEFAULT_TIMES = "09:30,21:00";
 export const MAX_TIMES_PER_DAY = 4;

@@ -90,3 +90,9 @@ test("install: --headful / --headless", () => {
     usageErr,
   );
 });
+
+test("install: santander-es agendable pero no admite --headless", () => {
+  const ok = parseScheduleArgs(["install", "--providers", "santander-es"]);
+  assert.ok(ok.kind === "install" && ok.options.providers?.[0] === "santander-es");
+  assert.throws(() => parseScheduleArgs(["install", "--headless", "santander-es"]), usageErr);
+});
