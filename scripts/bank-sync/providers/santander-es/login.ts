@@ -50,16 +50,38 @@ export function docTypeContradicts(docType: string, document: string): boolean {
   return asked !== null && asked !== inferred;
 }
 
-/** Clasifica los mensajes de error del formulario tras enviar (línea a línea; se descartan los textos fijos de ayuda). */
+/** Minúsculas y sin tildes (para los patrones de ayuda). */
+function plain(s: string): string {
+  return s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+}
+
+/**
+ * Clasifica los mensajes de error del formulario tras enviar. Se separa por oración (. ! ? ¿ ¡ y saltos de línea) y se
+ * descartan solo las oraciones de ayuda: «Clave incorrecta. ¿Has olvidado tu clave?» sigue siendo un error.
+ */
 export function classifySanLoginText(text: string): "auth" | "blocked" | null {
   let auth = false;
-  for (const line of text.split(/\n+/)) {
-    if (SAN_LOGIN.helpText.test(line)) continue;
-    const t = normalizeDescription(line);
+  for (const sentence of text.split(/[.!?¿¡\n]+/)) {
+    if (SAN_LOGIN.helpText.test(plain(sentence))) continue;
+    const t = normalizeDescription(sentence);
     if (/BLOQUEAD|ACCESO (?:HA SIDO )?SUSPENDIDO/.test(t)) return "blocked";
     if (/INCORRECT|ERRONE|NO (?:ES |SON )?VALID|REVISA (?:LOS|TUS) DATOS|NO COINCID/.test(t)) auth = true;
   }
   return auth ? "auth" : null;
+}
+
+/**
+ * Elige la opción cuya clave normalizada sea igual a la pedida; si no hay, la única que empiece por ella.
+ * Con varias opciones que empiezan igual y ninguna igual, null (ambiguo: no se adivina).
+ */
+export function pickOption(options: string[], value: string): string | null {
+  const want = glosaKey(value);
+  if (want === "") return null;
+  const keyed = options.map((o) => ({ o, k: glosaKey(o) }));
+  const exact = keyed.find((x) => x.k === want);
+  if (exact) return exact.o;
+  const prefixed = keyed.filter((x) => x.k.startsWith(want));
+  return prefixed.length === 1 ? prefixed[0].o : null;
 }
 
 export type SanLoginDeps = {
@@ -117,6 +139,7 @@ export async function loginWithCredentials(
     await diag("login-doc-type", true, { step: "docType" });
     throw new BankSyncError("provider", SAN_MSG.loginDocType);
   }
+  // pickOption solo elige por prefijo si es la única opción que empieza así; aquí se tolera ese prefijo único.
   if (got === "" || want === "" || !(got === want || got.startsWith(want))) {
     await diag("login-doc-type", true, { step: "docType-verify", verified: got !== "" });
     throw new BankSyncError("provider", SAN_MSG.loginDocTypeUnverified);

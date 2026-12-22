@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { BankSyncError } from "../../core/errors.ts";
 import type { DiagnosticMeta } from "../../core/diagnostics.ts";
 import { SAN_MSG } from "./config.ts";
-import { classifySanLoginText, docTypeContradicts, inferDocType, loginWithCredentials } from "./login.ts";
+import { classifySanLoginText, docTypeContradicts, inferDocType, loginWithCredentials, pickOption } from "./login.ts";
 import type { SanCreds, SanLoginField, SanLoginUi } from "./login.ts";
 
 const CREDS: SanCreds = { docType: "NIF", document: "00000000T", password: "clave-de-prueba" };
@@ -217,4 +217,22 @@ test("classifySanLoginText", () => {
   assert.equal(classifySanLoginText("Revisa los datos introducidos"), "auth");
   assert.equal(classifySanLoginText("¿Olvidaste tu clave? Recuperar clave no válida"), null);
   assert.equal(classifySanLoginText("¿Olvidaste tu clave?\nDocumento incorrecto"), "auth");
+});
+
+test("classifySanLoginText: ayuda por oración, no por línea", () => {
+  assert.equal(classifySanLoginText("Clave incorrecta. ¿Has olvidado tu clave?"), "auth");
+  assert.equal(classifySanLoginText("Si tu acceso está bloqueado, recupéralo aquí"), null);
+  assert.equal(classifySanLoginText("¿Has olvidado tu clave?"), null);
+  assert.equal(classifySanLoginText("Recupera tu clave"), null);
+  assert.equal(classifySanLoginText("Introduce tu NIF, NIE o pasaporte"), null);
+  assert.equal(classifySanLoginText("Acceso bloqueado. Recupéralo aquí"), "blocked");
+  assert.equal(classifySanLoginText("¡Datos erróneos! ¿Has olvidado tu clave?"), "auth");
+});
+
+test("pickOption: igualdad primero; prefijo solo si es único", () => {
+  assert.equal(pickOption(["NIF", "NIF extranjero", "NIE"], "nif"), "NIF");
+  assert.equal(pickOption(["Pasaporte", "NIE"], "Pasap"), "Pasaporte");
+  assert.equal(pickOption(["NIF empresa", "NIF persona"], "NIF"), null);
+  assert.equal(pickOption(["NIE"], ""), null);
+  assert.equal(pickOption(["NIE"], "NIF"), null);
 });

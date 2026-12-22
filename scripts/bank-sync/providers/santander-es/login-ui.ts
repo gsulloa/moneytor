@@ -2,17 +2,9 @@
 // pressSequentially en documento y clave, un clic en el botón de acceso y la selección del tipo de
 // documento. Los locators por rol/nombre accesible atraviesan el shadow DOM abierto. Nunca lanza.
 import type { Locator, Page } from "playwright";
-import { glosaKey } from "../../../../src/lib/sync-engine/text.ts";
 import { SAN_LOGIN, SAN_TIMEOUTS } from "./config.ts";
+import { pickOption } from "./login.ts";
 import type { SanLoginField, SanLoginUi } from "./login.ts";
-
-/** Elige el texto cuya clave normalizada sea igual a la pedida o empiece por ella. */
-function pickOption(options: string[], value: string): string | null {
-  const want = glosaKey(value);
-  if (want === "") return null;
-  const keyed = options.map((o) => ({ o, k: glosaKey(o) }));
-  return (keyed.find((x) => x.k === want) ?? keyed.find((x) => x.k.startsWith(want)))?.o ?? null;
-}
 
 export function createSanLoginUi(page: Page): SanLoginUi {
   const loc: Record<SanLoginField, Locator> = {

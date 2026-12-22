@@ -27,8 +27,9 @@ export const SAN_LOGIN = {
   submit: /^\s*(?:acceso|acceder|accede|entrar|iniciar\s+sesi[oó]n)\s*$/i, // getByRole("button")
   /** Texto de error de credenciales/bloqueo (getByText, atraviesa el shadow DOM). */
   errorText: /incorrect|no (?:es )?v[aá]lid|err[oó]neo|revisa (?:los|tus) datos|bloquead/i,
-  /** Textos fijos de ayuda del formulario (no son errores): se descartan línea a línea. */
-  helpText: /olvid|recuper|c[oó]mo (?:obtener|acceder|consigo)|primer acceso|ayuda|reg[ií]strate|alta en|llama|tel[eé]fono/i,
+  /** Textos fijos de ayuda del formulario (no son errores). Se aplica a texto normalizado (minúsculas, sin tildes), por oración. */
+  helpText:
+    /olvid|recuper|como (?:obtener|acceder|consigo)|primer acceso|ayuda|registrate|alta en|llama|telefono/,
 } as const;
 /** Barra superior y «Tus productos». Nombres accesibles (getByRole). */
 export const SAN_NAV = {
