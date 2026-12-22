@@ -133,6 +133,7 @@ function setup(
       events.push("remove");
     },
     ariaSnapshot: async () => "- button",
+    wait: async () => {},
   };
   const page = {
     on: (_e: string, h: Handler) => handlers.push(h),

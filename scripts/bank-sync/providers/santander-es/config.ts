@@ -86,6 +86,8 @@ export const SAN_TIMEOUTS = {
   aria: 5_000,
   promoHuman: 90_000,
   promoPoll: 500,
+  /** Ventana de reintentos del cierre del aviso (entra con animación). */
+  promoRetry: 6_000,
   loginForm: 20_000,
   loginField: 10_000,
   santanderKey: 180_000,

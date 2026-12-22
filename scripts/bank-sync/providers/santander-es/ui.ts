@@ -199,7 +199,13 @@ export function createSanUi(page: Page): SanUi {
   /** Capa accesible: el botón «Cerrar» (nombre exacto) dentro del diálogo. */
   async function clickCloseByRole(): Promise<"clicked_role" | null> {
     const btn = promoDialog.getByRole("button", { name: SAN_PROMO.closeName }).first();
-    if (!(await btn.isVisible().catch(() => false))) return null;
+    // El aviso entra con animación: espera a que el botón sea visible y estable (prueba sin clic).
+    const ready = await btn.waitFor({ state: "visible", timeout: 1_500 }).then(
+      () => true,
+      () => false,
+    );
+    if (!ready) return null;
+    if (!(await btn.click({ trial: true, timeout: 2_000 }).then(() => true, () => false))) return null;
     const parts = await Promise.all([
       btn.getAttribute("aria-label", { timeout: 2_000 }).catch(() => ""),
       btn.getAttribute("title", { timeout: 2_000 }).catch(() => ""),
@@ -322,5 +328,6 @@ export function createSanUi(page: Page): SanUi {
       await page.removeLocatorHandler(promoDialog).catch(() => {});
     },
     ariaSnapshot: () => bodyAria(page.mainFrame()),
+    wait: (ms) => page.waitForTimeout(ms).catch(() => {}),
   };
 }

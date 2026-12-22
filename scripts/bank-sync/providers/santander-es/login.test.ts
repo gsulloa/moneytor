@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { BankSyncError } from "../../core/errors.ts";
 import type { DiagnosticMeta } from "../../core/diagnostics.ts";
 import { SAN_MSG } from "./config.ts";
-import { classifySanLoginText, docTypeContradicts, docTypeFromAccessibleName, inferDocType, loginWithCredentials, pickOption } from "./login.ts";
+import { classifySanLoginText, docTypeContradicts, docTypeFromAccessibleName, inferDocType, loginWithCredentials, mentionsManyDocTypes, pickOption } from "./login.ts";
 import type { SanCreds, SanLoginField, SanLoginUi } from "./login.ts";
 
 const CREDS: SanCreds = { docType: "NIF", document: "00000000T", password: "clave-de-prueba" };
@@ -108,6 +108,8 @@ test("el tipo seleccionado no coincide o no se puede leer: nada escrito ni envia
     assert.equal(count(s.calls, "typeInto"), 0);
     assert.equal(count(s.calls, "submit"), 0);
     assert.equal(s.diags[0].name, "login-doc-type");
+    assert.equal(s.diags[0].meta.want, "NIF");
+    assert.equal(s.diags[0].meta.got, selected === null ? "" : "NIE");
   }
 });
 
@@ -259,4 +261,11 @@ test("pickOption: igualdad primero; prefijo solo si es único", () => {
   assert.equal(pickOption(["NIF empresa", "NIF persona"], "NIF"), null);
   assert.equal(pickOption(["NIE"], ""), null);
   assert.equal(pickOption(["NIE"], "NIF"), null);
+});
+
+test("mentionsManyDocTypes: una sola opción no; varias (opciones ocultas) sí", () => {
+  assert.equal(mentionsManyDocTypes("NIE"), false);
+  assert.equal(mentionsManyDocTypes("Documento NIE"), false);
+  assert.equal(mentionsManyDocTypes("NIE NIF CIF Pasaporte Usuario"), true);
+  assert.equal(mentionsManyDocTypes("NIF\nNIE"), true);
 });

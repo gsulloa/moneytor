@@ -4,7 +4,7 @@
 import type { Locator, Page } from "playwright";
 import { SAN_LOGIN, SAN_TIMEOUTS } from "./config.ts";
 import { glosaKey } from "../../../../src/lib/sync-engine/text.ts";
-import { docTypeFromAccessibleName, pickOption } from "./login.ts";
+import { docTypeFromAccessibleName, mentionsManyDocTypes, pickOption } from "./login.ts";
 import type { SanLoginField, SanLoginUi } from "./login.ts";
 
 /** Roles probados (en orden) dentro de un popup identificado como tal. */
@@ -65,22 +65,70 @@ export function createSanLoginUi(page: Page): SanLoginUi {
     submit: page.getByRole("button", { name: SAN_LOGIN.submit }).first(),
   };
 
-  /** Tipo elegido: sufijo del nombre accesible («Documento seleccionado NIF») o, si no, el texto/valor. */
+  let lastSource: string | null = null;
+
+  /**
+   * Tipo elegido, sin abrir el desplegable. 1) nombre accesible del combobox (sufijo tras «Documento
+   * seleccionado»); 2) solo el texto propio visible del valor (primera línea de innerText o el primer p/span
+   * hijo visible), nunca `textContent` (incluye opciones ocultas). Una lectura que nombra varios tipos
+   * conocidos se descarta (null: no verificada).
+   */
   async function readDocType(): Promise<string | null> {
+    lastSource = null;
+    const done = (value: string | null, source: string): string | null => {
+      if (value === null || value.trim() === "" || mentionsManyDocTypes(value)) return null;
+      lastSource = source;
+      return value.trim();
+    };
     try {
-      const snap = await loc.docType.ariaSnapshot({ timeout: SAN_TIMEOUTS.aria }).catch(() => "");
-      const name = /^\s*- combobox "((?:[^"\\]|\\.)*)"/.exec(snap)?.[1];
-      const fromName = name ? docTypeFromAccessibleName(name.replace(/\\(.)/g, "$1")) : null;
-      if (fromName) return fromName;
-      return await loc.docType.evaluate(
+      // Con varios nodos candidatos, prioriza el de rol combobox.
+      const combo = page.getByRole("combobox", { name: SAN_LOGIN.docType });
+      const target = (await combo.count().catch(() => 0)) > 0 ? combo.first() : loc.docType;
+      const attrName = await target
+        .evaluate(
+          (el) => {
+            const label = el.getAttribute("aria-label");
+            if (label) return label;
+            const ids = (el.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean);
+            const root = el.getRootNode() as Document | ShadowRoot;
+            return ids
+              .map((id) => root.getElementById?.(id)?.textContent ?? "")
+              .join(" ")
+              .replace(/\s+/g, " ")
+              .trim();
+          },
+          undefined,
+          { timeout: SAN_TIMEOUTS.loginField },
+        )
+        .catch(() => "");
+      let fromName = attrName ? docTypeFromAccessibleName(attrName) : null;
+      if (!fromName) {
+        const snap = await target.ariaSnapshot({ timeout: SAN_TIMEOUTS.aria }).catch(() => "");
+        const name = /^\s*- combobox "((?:[^"\\]|\\.)*)"/.exec(snap)?.[1];
+        fromName = name ? docTypeFromAccessibleName(name.replace(/\\(.)/g, "$1")) : null;
+      }
+      const byName = done(fromName, "aria-name");
+      if (byName) return byName;
+      const own = await target.evaluate(
         (el) => {
-          if (el instanceof HTMLSelectElement) return el.selectedOptions[0]?.textContent ?? null;
-          if (el instanceof HTMLInputElement) return el.value || null;
-          return el.textContent?.trim() || null;
+          if (el instanceof HTMLSelectElement) return { v: el.selectedOptions[0]?.textContent ?? "", s: "select" };
+          if (el instanceof HTMLInputElement) return { v: el.value, s: "input" };
+          const first = (el as HTMLElement).innerText
+            ?.split("\n")
+            .map((l) => l.trim())
+            .find((l) => l !== "");
+          if (first) return { v: first, s: "inner-text" };
+          for (const c of Array.from(el.querySelectorAll("p, span"))) {
+            const r = c.getBoundingClientRect();
+            const t = ((c as HTMLElement).innerText ?? "").trim();
+            if (r.width > 0 && r.height > 0 && t !== "") return { v: t.split("\n")[0].trim(), s: "inner-text" };
+          }
+          return { v: "", s: "inner-text" };
         },
         undefined,
         { timeout: SAN_TIMEOUTS.loginField },
       );
+      return done(own.v, own.s);
     } catch {
       return null;
     }
@@ -173,6 +221,10 @@ export function createSanLoginUi(page: Page): SanLoginUi {
 
     async selectedDocType() {
       return readDocType();
+    },
+
+    docTypeSource() {
+      return lastSource;
     },
 
     async typeInto(field, value, timeoutMs) {

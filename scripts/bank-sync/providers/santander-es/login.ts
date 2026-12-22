@@ -17,6 +17,8 @@ export interface SanLoginUi {
   selectDocType(value: string, timeoutMs: number): Promise<boolean>;
   /** Texto de la opción seleccionada ahora en el selector del tipo de documento; null si no se puede leer. Nunca lanza. */
   selectedDocType(): Promise<string | null>;
+  /** Fuente de la última lectura de selectedDocType (aria-name | inner-text | select | input). Opcional. */
+  docTypeSource?(): string | null;
   /** click + pressSequentially(value, { delay: 90 }). Nunca lanza; false si no pudo. */
   typeInto(field: "document" | "password", value: string, timeoutMs: number): Promise<boolean>;
   /** Un único clic en el botón de acceso. Nunca lanza; false si no pudo. */
@@ -57,6 +59,12 @@ export function docTypeFromAccessibleName(name: string): string | null {
   if (!SAN_LOGIN.docTypeSelectedPrefix.test(name)) return null;
   const rest = name.replace(SAN_LOGIN.docTypeSelectedPrefix, "").trim();
   return rest === "" ? null : rest;
+}
+
+/** ¿La lectura nombra varios tipos de documento conocidos (p. ej. incluye las opciones ocultas del desplegable)? */
+export function mentionsManyDocTypes(text: string): boolean {
+  const k = ` ${glosaKey(text)} `;
+  return SAN_LOGIN.docOptions.filter((o) => k.includes(` ${glosaKey(o)} `)).length > 1;
 }
 
 /** Minúsculas y sin tildes (para los patrones de ayuda). */
@@ -151,7 +159,13 @@ export async function loginWithCredentials(
     throw new BankSyncError("provider", SAN_MSG.loginDocType);
   }
   if (got === "" || want === "" || got !== want) {
-    await diag("login-doc-type", true, { step: "docType-verify", verified: got !== "" });
+    await diag("login-doc-type", true, {
+      step: "docType-verify",
+      verified: got !== "",
+      want,
+      got,
+      source: ui.docTypeSource?.() ?? "",
+    });
     throw new BankSyncError("provider", SAN_MSG.loginDocTypeUnverified);
   }
   await deps.pause();

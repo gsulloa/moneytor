@@ -272,6 +272,52 @@ async function main(): Promise<void> {
       const html = (await ui.popupHtml?.()) ?? "";
       assert.ok(!html.includes("NIE"));
     });
+    const HIDDEN_OPTS = (style: string) =>
+      `<div id="pop" ${style}><p>NIF</p><p>CIF</p><p>NIE</p><p>Pasaporte</p><p>Usuario</p></div>`;
+    const COMBO = (attrs: string, inner: string) => `<main><p>Tipo y número de documento</p>
+      <div id="cb" role="combobox" tabindex="0" ${attrs} onclick="window.opened=(window.opened||0)+1"><p>NIE</p>${inner}</div>
+      <input type="text" aria-label="Número de documento"><input type="password" aria-label="Clave de acceso"><button>Acceso</button></main>`;
+    for (const [name, style] of [
+      ["display:none", 'style="display:none"'],
+      ["aria-hidden", 'aria-hidden="true" style="display:none"'],
+    ] as const) {
+      await run(`12d) login: NIE preseleccionado con popup oculto (${name}) dentro del combobox, sin abrirlo`, async (page) => {
+        await open(page, home(COMBO('aria-label="Documento seleccionado NIE"', HIDDEN_OPTS(style))));
+        const ui = createSanLoginUi(page);
+        assert.equal(await ui.selectedDocType(), "NIE");
+        assert.equal(ui.docTypeSource?.(), "aria-name");
+        assert.equal(await ui.selectDocType("NIE", 5_000), true);
+        assert.equal(await page.evaluate("window.opened"), undefined);
+      });
+    }
+    await run("12e) login: sin sufijo en el nombre, respaldo por texto visible (innerText) y no por textContent", async (page) => {
+      await open(page, home(COMBO('aria-label="Tipo de documento"', HIDDEN_OPTS('style="display:none"'))));
+      const ui = createSanLoginUi(page);
+      assert.equal(await ui.selectedDocType(), "NIE");
+      assert.equal(ui.docTypeSource?.(), "inner-text");
+      assert.equal(await ui.selectDocType("NIE", 5_000), true);
+      assert.equal(await page.evaluate("window.opened"), undefined);
+    });
+    await run("12f) login: si el valor visible nombra varias opciones, no se verifica", async (page) => {
+      await open(page, home(COMBO('aria-label="Tipo de documento"', "").replace("<p>NIE</p>", "<p>NIF NIE CIF Pasaporte</p>")));
+      const ui = createSanLoginUi(page);
+      assert.equal(await ui.selectedDocType(), null);
+    });
+    await run("14) aviso que entra con animación: se reintenta y se cierra por rol sin tocar la oferta", async (page) => {
+      await open(
+        page,
+        home(`<main><div id="w" style="position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:10"></div></main>
+        <script>setTimeout(() => {
+          document.getElementById('w').innerHTML = '<div role="alertdialog" aria-label="Ventana modal" style="position:fixed;top:20%;left:20%;width:60%;height:60%;background:#fff;opacity:0;transition:opacity 600ms">'
+            + '<button id="x" onclick="document.getElementById(\\'w\\').remove()" style="position:absolute;top:8px;right:8px"><img alt="Cerrar" width="24" height="24" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></button>'
+            + '<p>Oferta inventada</p><button onclick="window.accepted=true">Quiero la oferta</button></div>';
+          requestAnimationFrame(() => requestAnimationFrame(() => { document.querySelector('[role=alertdialog]').style.opacity = 1; }));
+        }, 1500);</script>`),
+      );
+      const r = await dismissPromoWith(createSanUi(page), { log });
+      assert.equal(r, "closed");
+      assert.equal(await page.evaluate("window.accepted"), undefined);
+    });
     await run("13) login: sin opciones válidas devuelve false sin clics fuera del popup", async (page) => {
       await open(page, home(LOGIN_FORM(`<ul id="pop" hidden><li data-pick="NIF">NIF</li></ul>`)));
       const ui = createSanLoginUi(page);

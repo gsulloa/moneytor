@@ -111,6 +111,8 @@ type FakeUiOpts = {
   navigatesOn?: SanTarget | null;
   promo?: "none" | "closable" | "stuck" | "user";
   promoThrows?: boolean;
+  /** Los primeros N intentos de cierre devuelven no_overlay (el aviso entra con animación). */
+  noOverlayFirst?: number;
 };
 
 function fakeUi(opts: FakeUiOpts = {}) {
@@ -140,6 +142,7 @@ function fakeUi(opts: FakeUiOpts = {}) {
       promoClicks++;
       events.push("promoClose");
       if (opts.promoThrows) throw new Error("boom");
+      if (promoClicks <= (opts.noOverlayFirst ?? 0)) return "no_overlay";
       return "clicked_name";
     },
     snapshot: async (k) => {
@@ -149,6 +152,7 @@ function fakeUi(opts: FakeUiOpts = {}) {
     installPromoHandler: async () => {},
     removePromoHandler: async () => {},
     ariaSnapshot: async () => "",
+    wait: async () => {},
   };
   return {
     ui,
@@ -292,4 +296,18 @@ test("dismissPromoWith: nunca lanza", async () => {
   const f = fakeUi({ promo: "closable", promoThrows: true });
   const l = logs();
   assert.equal(await dismissPromoWith(f.ui, { log: l.log }), "still_visible");
+});
+
+test("dismissPromoWith: reintenta el cierre mientras el aviso termina de entrar", async () => {
+  const f = fakeUi({ promo: "closable", noOverlayFirst: 2 });
+  const l = logs();
+  assert.equal(await dismissPromoWith(f.ui, { log: l.log }), "closed");
+  assert.equal(f.promoClicks(), 3);
+});
+
+test("dismissPromoWith: sin reintentos (retryMs 0) pide ayuda tras un solo intento", async () => {
+  const f = fakeUi({ promo: "stuck", noOverlayFirst: 5 });
+  const l = logs();
+  assert.equal(await dismissPromoWith(f.ui, { log: l.log, retryMs: 0 }), "still_visible");
+  assert.equal(f.promoClicks(), 1);
 });
