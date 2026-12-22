@@ -375,6 +375,7 @@ export async function runSync(
       providerLabel: provider.label,
       providerId: opts.providerId,
       siblingSources: importSourcesForProvider(opts.providerId),
+      sameSource: provider.fuzzySameSourceDedupe ? bankSyncSource(opts.providerId) : undefined,
       categorize: (type, description) => categorizer.categorize(type, description),
     });
     for (const w of categorizer.warnings) log.warn(w);

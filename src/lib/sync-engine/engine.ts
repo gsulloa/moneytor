@@ -2,6 +2,7 @@
 // Precedencia por movimiento (la primera regla que aplica decide):
 //   0 validación → review · 1 pendiente → skip:pending · 2 cuota > 1 → skip:installment ·
 //   3 ya existe → skip:existing · 3b marcado por el proveedor (reviewReason) → review ·
+//   3s ya guardado por el mismo proveedor con otro id (sameSource; misma cuenta, fecha, monto y glosa; multiconjunto) → skip:existing ·
 //   3c ya importado por otra vía del mismo banco (siblingSources) → skip:existing · 4 calza con uno sin enlazar → link:existing ·
 //   4b adopción entre proveedores (abono de envío Wise ↔ banco destinatario) → link:existing (adoptado, sin escritura);
 //      en Wise, si la llegada ya guardada es la pata `in` de una transferencia → skip:existing (#113) ·
@@ -19,7 +20,7 @@ import type { CategoryDecision } from "./categorize.ts";
 import type { DateRange, ExternalAccount, ExternalMovement } from "./types.ts";
 import { DEFAULT_FX_BANDS, formatRate, fxHistoryMedian, impliedRate, narrowFxBands } from "./fx.ts";
 import type { FxBands, FxHistory } from "./fx.ts";
-import { hasTransferHint, looksLikeWise, sameGlosa } from "./text.ts";
+import { glosaKey, hasTransferHint, looksLikeWise, sameGlosa } from "./text.ts";
 import type { ProviderId } from "./types.ts";
 import { sourceLabel } from "../transaction-source.ts";
 
@@ -190,6 +191,8 @@ export type PlanInput = {
   providerId?: ProviderId;
   /** Orígenes del MISMO banco por otra vía (p. ej. "import:santander-es" para bank-sync:santander-es). Paso 3c. */
   siblingSources?: readonly string[];
+  /** `source` de este proveedor (p. ej. "bank-sync:santander-es") si sus ids no son estables entre sesiones. Paso 3s. */
+  sameSource?: string;
 };
 
 const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
@@ -398,6 +401,56 @@ export function planSync(input: PlanInput): SyncPlan {
       continue;
     }
     pending.push(entry);
+  }
+
+  // Paso 3s: ya guardado por el MISMO proveedor con otro id (ids inestables entre sesiones). Multiconjunto. No escribe.
+  if (input.sameSource) {
+    const batchKeys = new Set(
+      input.items.map(({ account, movement }) => `${account.accountId}|${movement.externalId}`),
+    );
+    const pool = input.windowTxs.filter(
+      (tx) =>
+        tx.source === input.sameSource &&
+        tx.externalId !== null &&
+        !batchKeys.has(`${tx.accountId}|${tx.externalId}`),
+    );
+    type Pair = { entry: Entry; tx: ExistingTx; glosa: boolean };
+    const pairs: Pair[] = [];
+    for (const entry of pending) {
+      const { item } = entry;
+      const itemKey = glosaKey(buildNote(item.movement.description));
+      for (const tx of pool) {
+        if (
+          tx.accountId !== item.account.accountId ||
+          tx.occurredAt !== item.movement.date ||
+          tx.amountMinor !== item.amountMinor ||
+          !compatible(item, tx)
+        ) {
+          continue;
+        }
+        const txKey = glosaKey(tx.note);
+        const glosa = txKey !== "" && txKey === itemKey;
+        if (!glosa && tx.type !== "transfer") continue;
+        pairs.push({ entry, tx, glosa });
+      }
+    }
+    pairs.sort(
+      (a, b) =>
+        Number(b.glosa) - Number(a.glosa) || cmp(a.entry.order, b.entry.order) || cmp(a.tx.id, b.tx.id),
+    );
+    const usedEntries = new Set<Entry>();
+    const usedTxs = new Set<string>();
+    for (const { entry, tx } of pairs) {
+      if (usedEntries.has(entry) || usedTxs.has(tx.id)) continue;
+      usedEntries.add(entry);
+      usedTxs.add(tx.id);
+      decided.set(entry, {
+        kind: "skip:existing",
+        item: entry.item,
+        reason: `Ya está en moneytor (el banco cambió su identificador; mismo movimiento del ${formatIsoDmy(tx.occurredAt)})`,
+      });
+    }
+    pending = pending.filter((e) => !usedEntries.has(e));
   }
 
   // Paso 3c: ya importado por otra vía del mismo banco (siblingSources). No escribe.
