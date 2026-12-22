@@ -6,7 +6,10 @@ import {
   formatRate,
   fxConfigSchema,
   fxPairKey,
+  fxHistoryMedian,
   impliedRate,
+  mapFxHistoryRow,
+  narrowFxBands,
 } from "./fx.ts";
 
 const clp = (n: number) => ({ amountMinor: n, currency: "CLP" });
@@ -69,4 +72,62 @@ test("fxConfigSchema: valida", () => {
 test("formatRate", () => {
   assert.equal(formatRate({ rate: 400000 / 400.00, pair: "CLP/USD" }), "1.000 CLP/USD");
   assert.equal(formatRate({ rate: 0.92, pair: "EUR/USD" }), "0,92 EUR/USD");
+});
+
+test("mapFxHistoryRow: acepta números y strings; descarta lo inválido", () => {
+  assert.deepEqual(mapFxHistoryRow({ lo: "CLP", hi: "EUR", median: "1100.5", n: "4" }), {
+    lo: "CLP",
+    hi: "EUR",
+    median: 1100.5,
+    count: 4,
+  });
+  assert.deepEqual(mapFxHistoryRow({ lo: "CLP", hi: "USD", median: 950, n: 3 }), {
+    lo: "CLP",
+    hi: "USD",
+    median: 950,
+    count: 3,
+  });
+  const bad = [
+    { lo: "clp", hi: "EUR", median: 1, n: 1 },
+    { lo: "EUR", hi: "CLP", median: 1, n: 1 },
+    { lo: "CLP", hi: "CLP", median: 1, n: 1 },
+    { lo: "CLP", hi: "EUR", median: 0, n: 1 },
+    { lo: "CLP", hi: "EUR", median: "abc", n: 1 },
+    { lo: "CLP", hi: "EUR", median: 1, n: 0 },
+    { lo: "CLP", hi: "EUR", median: 1, n: 1.5 },
+    { lo: 1, hi: "EUR", median: 1, n: 1 },
+  ];
+  for (const r of bad) assert.equal(mapFxHistoryRow(r), null, JSON.stringify(r));
+});
+
+test("fxHistoryMedian: orientación de la banda y mínimo de observaciones", () => {
+  const hist = [{ lo: "CLP", hi: "EUR", median: 1100, count: 5 }];
+  assert.equal(fxHistoryMedian(DEFAULT_FX_BANDS, hist, "CLP", "EUR"), 1100);
+  assert.equal(fxHistoryMedian(DEFAULT_FX_BANDS, hist, "EUR", "CLP"), 1100);
+  const inverted = buildFxBands({ "EUR/CLP": { min: 0.0007, max: 0.0013 } });
+  assert.equal(fxHistoryMedian(inverted, hist, "CLP", "EUR"), 1 / 1100);
+  assert.equal(fxHistoryMedian(DEFAULT_FX_BANDS, [{ ...hist[0], count: 2 }], "CLP", "EUR"), null);
+  assert.equal(fxHistoryMedian(DEFAULT_FX_BANDS, undefined, "CLP", "EUR"), null);
+  assert.equal(fxHistoryMedian(DEFAULT_FX_BANDS, hist, "CLP", "USD"), null);
+});
+
+test("narrowFxBands: ±5 % de la mediana, intersectado con la base", () => {
+  const narrowed = narrowFxBands(DEFAULT_FX_BANDS, [
+    { lo: "CLP", hi: "EUR", median: 1100, count: 3 },
+  ]);
+  const band = narrowed.get("CLP|EUR")!;
+  assert.ok(Math.abs(band.min - 1045) < 1e-6);
+  assert.ok(Math.abs(band.max - 1155) < 1e-6);
+  assert.equal(band.pair, "CLP/EUR");
+  // Par sin historial: intacto.
+  assert.deepEqual(narrowed.get("CLP|USD"), DEFAULT_FX_BANDS.get("CLP|USD"));
+  // Mediana en el borde de la base: se intersecta (máx. de la base).
+  const edge = narrowFxBands(DEFAULT_FX_BANDS, [{ lo: "CLP", hi: "EUR", median: 1440, count: 4 }]);
+  assert.equal(edge.get("CLP|EUR")!.max, 1450);
+  // Intersección vacía: se deja la base.
+  const empty = narrowFxBands(DEFAULT_FX_BANDS, [{ lo: "CLP", hi: "EUR", median: 5000, count: 9 }]);
+  assert.deepEqual(empty.get("CLP|EUR"), DEFAULT_FX_BANDS.get("CLP|EUR"));
+  // Historial insuficiente: intacto.
+  const few = narrowFxBands(DEFAULT_FX_BANDS, [{ lo: "CLP", hi: "EUR", median: 1100, count: 2 }]);
+  assert.deepEqual(few.get("CLP|EUR"), DEFAULT_FX_BANDS.get("CLP|EUR"));
 });

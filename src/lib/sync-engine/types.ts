@@ -31,5 +31,11 @@ export type ExternalMovement = {
   counterAmount?: { amountMinor: bigint; currency: string };
   /** Si viene, el motor manda el movimiento a `review` con este motivo (tras validar y descartar existentes). Nunca se persiste. */
   reviewReason?: string;
+  /**
+   * El proveedor sabe que es un traspaso entre cuentas del mismo titular (p. ej. Santander: la
+   * contraparte de la glosa coincide con el titular). Cuenta como glosa de transferencia y, si no
+   * aparece la otra pata, el motor lo manda a revisión (`own_transfer_unmatched`). Nunca se persiste.
+   */
+  ownTransfer?: true;
   raw?: unknown; // solo para --capture; nunca se persiste
 };

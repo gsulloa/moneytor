@@ -106,3 +106,72 @@ const rateFmt = new Intl.NumberFormat("es-CL", { maximumFractionDigits: 2 });
 export function formatRate(r: { rate: number; pair: string }): string {
   return `${rateFmt.format(r.rate)} ${r.pair}`;
 }
+
+export const FX_HISTORY_DAYS = 180;
+export const FX_HISTORY_MIN_COUNT = 3;
+export const FX_HISTORY_TOLERANCE = 0.05;
+/** Mediana de tasas de transferencias confirmadas: unidades de `lo` por 1 `hi` (lo < hi alfabético). */
+export type FxHistoryEntry = { lo: string; hi: string; median: number; count: number };
+export type FxHistory = readonly FxHistoryEntry[];
+
+const CURRENCY_CODE_RE = /^[A-Z]{3}$/;
+
+/** Fila SQL {lo, hi, median, n} → entrada; null si algo no es válido. */
+export function mapFxHistoryRow(r: Record<string, unknown>): FxHistoryEntry | null {
+  const { lo, hi } = r;
+  if (typeof lo !== "string" || typeof hi !== "string") return null;
+  if (!CURRENCY_CODE_RE.test(lo) || !CURRENCY_CODE_RE.test(hi) || lo >= hi) return null;
+  const num = (v: unknown): number =>
+    typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : Number.NaN;
+  const median = num(r.median);
+  const count = num(r.n);
+  if (!Number.isFinite(median) || median <= 0) return null;
+  if (!Number.isInteger(count) || count < 1) return null;
+  return { lo, hi, median, count };
+}
+
+function historyEntry(
+  history: FxHistory | undefined,
+  a: string,
+  b: string,
+): FxHistoryEntry | null {
+  if (!history) return null;
+  const [lo, hi] = [a, b].sort();
+  return history.find((h) => h.lo === lo && h.hi === hi) ?? null;
+}
+
+/**
+ * Mediana orientada como la banda del par (unidades de band.numerator por 1 band.denominator), solo si
+ * count >= FX_HISTORY_MIN_COUNT; null si no hay banda o historial suficiente.
+ */
+export function fxHistoryMedian(
+  bands: FxBands,
+  history: FxHistory | undefined,
+  a: string,
+  b: string,
+): number | null {
+  const band = bands.get(fxPairKey(a, b));
+  if (!band) return null;
+  const entry = historyEntry(history, a, b);
+  if (!entry || entry.count < FX_HISTORY_MIN_COUNT) return null;
+  return band.numerator === entry.lo ? entry.median : 1 / entry.median;
+}
+
+/**
+ * Bandas con el par acotado a ±FX_HISTORY_TOLERANCE de la mediana, intersectado con la banda base; si la
+ * intersección queda vacía (min >= max) se deja la base. Pares sin historial suficiente quedan igual.
+ */
+export function narrowFxBands(bands: FxBands, history: FxHistory | undefined): FxBands {
+  const out = new Map<string, FxBand>();
+  for (const [key, band] of bands) {
+    const m = fxHistoryMedian(bands, history, band.numerator, band.denominator);
+    if (m === null) {
+      out.set(key, band);
+      continue;
+    }
+    const min = Math.max(band.min, m * (1 - FX_HISTORY_TOLERANCE));
+    const max = Math.min(band.max, m * (1 + FX_HISTORY_TOLERANCE));
+    out.set(key, min < max ? { ...band, min, max } : band);
+  }
+  return out;
+}

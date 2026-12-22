@@ -4,7 +4,9 @@
 // `accounts` sueltos siguen siendo supuestos (ver fixtures/SOURCE.md).
 import { displayExponent } from "../../../../src/lib/money.ts";
 import { BankSyncError } from "../../core/errors.ts";
-import { normalizeDescription } from "../../core/text.ts";
+import { holderNameMatches, normalizeDescription } from "../../core/text.ts";
+
+export { holderNameMatches };
 
 export type DetailKind = "activityDetails" | "transfer" | "quote" | "account";
 export type DetailHit = { kind: DetailKind; id: string };
@@ -422,25 +424,6 @@ export function extractRecipient(b: DetailBundle): RecipientInfo | null {
     ownedByCustomer,
     holderName,
   };
-}
-
-/** Tokens de nombre: NFD sin diacríticos, MAYÚSCULAS, solo A-Z/Ñ, tokens de ≥ 2 letras. */
-function nameTokenSet(s: string): string[] {
-  return normalizeDescription(s)
-    .replace(/[^A-ZÑ ]/g, " ")
-    .split(" ")
-    .filter((t) => t.length >= 2);
-}
-
-/** true si los nombres coinciden: mismos tokens, o el más corto (≥ 2 tokens) está contenido en el otro. */
-export function holderNameMatches(a: string, b: string): boolean {
-  const ta = new Set(nameTokenSet(a));
-  const tb = new Set(nameTokenSet(b));
-  if (ta.size === 0 || tb.size === 0) return false;
-  const [short, long] = ta.size <= tb.size ? [ta, tb] : [tb, ta];
-  if (short.size < 2) return false;
-  for (const t of short) if (!long.has(t)) return false;
-  return true;
 }
 
 export type Ownership = "own" | "third_party" | "unknown";

@@ -153,6 +153,32 @@ export function hasTransferHint(description: string): boolean {
   return TRANSFER_HINT_RE.test(normalizeDescription(description));
 }
 
+const WISE_RE = /\bWISE\b/;
+
+/** ¿La glosa nombra a Wise como palabra? (para sugerir correr Wise antes). */
+export function looksLikeWise(description: string): boolean {
+  return WISE_RE.test(normalizeDescription(description));
+}
+
+/** Tokens de nombre: NFD sin diacríticos, MAYÚSCULAS, solo A-Z/Ñ, tokens de ≥ 2 letras. */
+function nameTokenSet(s: string): string[] {
+  return normalizeDescription(s)
+    .replace(/[^A-ZÑ ]/g, " ")
+    .split(" ")
+    .filter((t) => t.length >= 2);
+}
+
+/** true si los nombres coinciden: mismos tokens, o el más corto (≥ 2 tokens) está contenido en el otro. */
+export function holderNameMatches(a: string, b: string): boolean {
+  const ta = new Set(nameTokenSet(a));
+  const tb = new Set(nameTokenSet(b));
+  if (ta.size === 0 || tb.size === 0) return false;
+  const [short, long] = ta.size <= tb.size ? [ta, tb] : [tb, ta];
+  if (short.size < 2) return false;
+  for (const t of short) if (!long.has(t)) return false;
+  return true;
+}
+
 /** Tokens ≥ 3 caracteres, minúsculas sin diacríticos, para comparar nombres de cuentas. */
 export function nameTokens(s: string): string[] {
   return s

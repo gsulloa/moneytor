@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { merchantName } from "./text.ts";
+import { holderNameMatches, looksLikeWise, merchantName } from "./text.ts";
 
 const CASES: [string, string | null][] = [
   ["COMPRA NACIONAL JUMBO LAS CONDES 0012345", "JUMBO"],
@@ -45,4 +45,18 @@ test("es idempotente", () => {
     if (r === null) continue;
     assert.equal(merchantName(r), r, input);
   }
+});
+
+test("looksLikeWise: solo como palabra", () => {
+  assert.equal(looksLikeWise("TRANSFERENCIA INMEDIATA DE WISE EUROPE SA"), true);
+  assert.equal(looksLikeWise("Transferencia de wise, concepto x"), true);
+  assert.equal(looksLikeWise("TRANSFERENCIA DE WISEMAN"), false);
+  assert.equal(looksLikeWise("COMPRA SUPERMERCADO"), false);
+});
+
+test("holderNameMatches: nombres inventados", () => {
+  assert.equal(holderNameMatches("Juana Pérez Soto", "JUANA PEREZ SOTO"), true);
+  assert.equal(holderNameMatches("Juana Pérez Soto", "JUANA PEREZ"), true);
+  assert.equal(holderNameMatches("Juana Pérez Soto", "JUAN EJEMPLO"), false);
+  assert.equal(holderNameMatches("Juana", "JUANA PEREZ"), false);
 });

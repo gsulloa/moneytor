@@ -30,6 +30,7 @@ export const REVIEW_REASON_LABELS: Record<ReviewCode, string> = {
   counterpart_ambiguous: "Varias contrapartes posibles",
   counterpart_manual: "Otra pata manual o de archivo",
   counterpart_contested: "Contraparte disputada",
+  own_transfer_unmatched: "Traspaso propio sin contraparte",
 };
 
 /** Etiqueta es-CL del motivo; un código desconocido se muestra como «Por revisar». */
