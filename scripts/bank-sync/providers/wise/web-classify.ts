@@ -14,6 +14,8 @@ import {
 } from "./web-details.ts";
 import type { DetailBundle, MoneyValue, Ownership, RecipientInfo } from "./web-details.ts";
 import {
+  accrualDirection,
+  activityFields,
   activitySummary,
   activityDirection,
   activityExternalId,
@@ -23,10 +25,14 @@ import {
   describeActivity,
   formatWiseAmount,
   isBalanceDeposit,
+  isAccrualCharge,
   isConversion,
+  isInterbalance,
   isOutgoingTransfer,
   namedJar,
+  normText,
   parseWiseAmount,
+  titleTarget,
 } from "./web-parse.ts";
 import type { WalletAccount, WiseActivity, WiseAmount } from "./web-parse.ts";
 
@@ -68,6 +74,8 @@ export type Classified =
       review?: string;
       /** Nombre del destinatario deducido por heurística (sin detalle). */
       heuristic?: string;
+      /** Aviso de movimiento interno o del saldo remunerado (#19): va a notes y a su contador. */
+      flag?: { kind: "jar_deduced" | "interbalance_review" | "accrual_review"; reason: string };
     };
 
 const ZERO = BigInt(0);
@@ -141,6 +149,50 @@ export function classifyActivity(a: WiseActivity, ctx: ClassifyCtx): Classified 
     ...extra,
   });
 
+  const jarsIn = (cur: string) =>
+    accounts.filter((x) => x.balanceType === "SAVINGS" && x.currency === cur);
+
+  // A0. Cargo o abono del saldo remunerado (#19)
+  if (isAccrualCharge(a)) {
+    const cur = primary.currency;
+    const jarsInCur = jarsIn(cur);
+    const found = namedJar(a, accounts);
+    const nj = found && found.jar.currency === cur ? found : null;
+    const tt = titleTarget(a);
+    const namesMain = normText(tt.name) === normText(cur);
+    const acc = nj ? nj.jar : standardOf(cur);
+    if (!acc) return { kind: "skip", reason: "no_account", currency: cur };
+    const accountSure = !!nj || namesMain || jarsInCur.length === 0;
+    const dir = accrualDirection(a, primary.sign);
+    const direction = dir ?? "out";
+    const motivos: string[] = [];
+    if (!dir) motivos.push("no se pudo saber si es un cobro o un abono (se propone como gasto)");
+    if (!accountSure) {
+      motivos.push(
+        `no se pudo saber si fue en un jar o en el saldo principal ${cur} (se propone el saldo principal)`,
+      );
+    }
+    const reason =
+      motivos.length > 0
+        ? `Cargo del saldo remunerado de Wise (${a.resource?.type ?? a.type ?? "?"}) de ${amountText(a.primaryAmount)}: ${motivos.join("; ")}; revísalo en wise.com`
+        : null;
+    const description = normalizeDescription(
+      `${direction === "in" ? "INTERESES" : "COMISION"} SALDO REMUNERADO${acc.jarName ? ` ${acc.jarName}` : ""}`,
+    );
+    return legs(
+      [
+        mk(acc.ref, {
+          externalId: baseId,
+          amountMinor: primary.minor,
+          direction,
+          description,
+          ...(reason ? { reviewReason: reason } : {}),
+        }),
+      ],
+      reason ? { flag: { kind: "accrual_review", reason } } : {},
+    );
+  }
+
   // A. Carga
   if (isBalanceDeposit(a)) {
     const balanceId = detail ? extractDepositBalanceId(detail) : null;
@@ -188,9 +240,92 @@ export function classifyActivity(a: WiseActivity, ctx: ClassifyCtx): Classified 
     );
   }
 
+  // B0. Movimiento interno saldo principal ↔ jar en la misma moneda (#19)
+  if (isInterbalance(a) && !(secondary && secondary.currency !== primary.currency)) {
+    const cur = primary.currency;
+    const main = standardOf(cur);
+    const jarsInCur = jarsIn(cur);
+    const tt = titleTarget(a);
+    const found = namedJar(a, accounts);
+    let res: { jar: WalletAccount; from: boolean; deduced: boolean } | null = null;
+    if (found && found.jar.currency === cur) {
+      res = { jar: found.jar, from: found.from, deduced: false };
+    } else if (tt.dir && normText(tt.name) === normText(cur) && jarsInCur.length === 1) {
+      res = { jar: jarsInCur[0], from: tt.dir === "to", deduced: false };
+    } else if (tt.dir && jarsInCur.length === 1) {
+      res = { jar: jarsInCur[0], from: tt.dir === "from", deduced: true };
+    }
+    if (res) {
+      const { jar, from, deduced } = res;
+      const description = normalizeDescription(
+        `MOVIMIENTO WISE ${from ? "DESDE" : "A"} ${jar.jarName ?? jar.name}`,
+      );
+      const extra: Partial<Extract<Classified, { kind: "legs" }>> = deduced
+        ? {
+            flag: {
+              kind: "jar_deduced",
+              reason: `movimiento interno sin jar reconocible en el título; se asignó a «${jar.name}», tu único jar en ${cur} (verifícalo)`,
+            },
+          }
+        : {};
+      if (!main) {
+        return legs(
+          [
+            mk(jar.ref, {
+              externalId: baseId,
+              amountMinor: primary.minor,
+              direction: from ? "out" : "in",
+              description,
+            }),
+          ],
+          extra,
+        );
+      }
+      const origin = from ? jar : main;
+      const dest = from ? main : jar;
+      return legs(
+        [
+          mk(origin.ref, {
+            externalId: baseId,
+            amountMinor: primary.minor,
+            direction: "out",
+            description,
+          }),
+          mk(dest.ref, {
+            externalId: baseId,
+            amountMinor: primary.minor,
+            direction: "in",
+            description,
+          }),
+        ],
+        extra,
+      );
+    }
+    if (!main) return { kind: "skip", reason: "no_account", currency: cur };
+    const why =
+      jarsInCur.length === 0
+        ? "no hay jars conocidos en esa moneda; enlázalo con --link"
+        : jarsInCur.length > 1
+          ? "hay varios jars en esa moneda"
+          : "el título no indica la dirección";
+    const reason = `Movimiento interno de Wise (BALANCE_TRANSACTION) de ${amountText(a.primaryAmount)} entre tu saldo ${cur} y un jar que no se pudo identificar (${why}); regístralo como transferencia desde Por revisar`;
+    return legs(
+      [
+        mk(main.ref, {
+          externalId: baseId,
+          amountMinor: primary.minor,
+          direction: tt.dir === "from" ? "in" : "out",
+          description: normalizeDescription(`MOVIMIENTO WISE ENTRE BALANCES ${cur}`),
+          reviewReason: reason,
+        }),
+      ],
+      { flag: { kind: "interbalance_review", reason } },
+    );
+  }
+
   // B. Movimiento entre balances propios
   const nj = namedJar(a, accounts);
-  if (isConversion(a) || (nj !== null && !isCard(a))) {
+  if (isConversion(a) || isInterbalance(a) || (nj !== null && !isCard(a))) {
     const P = primary.currency;
     const S = secondary && secondary.currency !== P ? secondary.currency : P;
     const origin = nj?.from ? nj.jar : standardOf(P);
@@ -460,10 +595,14 @@ export function normalizeActivities(
     noDetail: 0,
     review: 0,
     heuristic: 0,
+    jarDeduced: 0,
+    interbalanceReview: 0,
+    accrualReview: 0,
     bridge: 0,
     balance: 0,
   };
   const noAccount = new Map<string, number>();
+  const noDirectionTypes = new Map<string, number>();
   const unknownOwner = new Set<string>();
   const notes: ProviderNote[] = [];
   const timeZone = opts.timeZone ?? APP_TIME_ZONE;
@@ -511,12 +650,18 @@ export function normalizeActivities(
           reason:
             r.reason === "no_account"
               ? `no hay balance Wise en ${r.currency ?? "?"}`
-              : SKIP_REASON_TEXT[r.reason],
+              : r.reason === "no_direction"
+                ? `dirección no reconocible (${activityFields(a)})`
+                : SKIP_REASON_TEXT[r.reason],
         });
       }
       if (r.reason === "no_amount") c.noAmount++;
       else if (r.reason === "no_date") c.noDate++;
-      else if (r.reason === "no_direction") c.noDirection++;
+      else if (r.reason === "no_direction") {
+        c.noDirection++;
+        const k = `${a.type ?? "?"}/${a.resource?.type ?? "?"}`;
+        noDirectionTypes.set(k, (noDirectionTypes.get(k) ?? 0) + 1);
+      }
       else if (r.reason === "bridge_no_recipient") c.bridgeNoRecipient++;
       else if (r.reason === "bridge_third_party") c.bridgeThirdParty++;
       else if (r.reason === "no_account") {
@@ -543,6 +688,12 @@ export function normalizeActivities(
         reason: `sin detalle de Wise; se asignó a «${r.heuristic}», tu único destinatario propio en esa moneda (verifícalo)`,
       });
     }
+    if (r.flag) {
+      notes.push({ date: noteDate(a), summary: activitySummary(a), reason: r.flag.reason });
+      if (r.flag.kind === "jar_deduced") c.jarDeduced++;
+      else if (r.flag.kind === "interbalance_review") c.interbalanceReview++;
+      else c.accrualReview++;
+    }
     if (r.funding === "external") c.bridge++;
     else if (r.funding === "balance") c.balance++;
     for (const leg of r.legs) {
@@ -565,8 +716,21 @@ export function normalizeActivities(
   if (c.noDate > 0) warnings.push(`Wise: ${c.noDate} actividades sin fecha quedaron fuera.`);
   if (c.noDirection > 0) {
     warnings.push(
-      `Wise: ${c.noDirection} actividades sin dirección reconocible quedaron fuera. Corre con --capture y comparte la captura.`,
+      `Wise: ${c.noDirection} actividades sin dirección reconocible quedaron fuera (${[...noDirectionTypes].map(([k, v]) => `${k} ×${v}`).join(", ")}). El detalle de cada una está en el listado al final; corre con --capture y comparte solo la estructura.`,
     );
+  }
+  if (c.jarDeduced > 0) {
+    warnings.push(
+      `Wise: ${c.jarDeduced} movimientos internos se asignaron a tu único jar en esa moneda por deducción (verifícalos).`,
+    );
+  }
+  if (c.interbalanceReview > 0) {
+    warnings.push(
+      `Wise: ${c.interbalanceReview} movimientos internos entre balances quedaron en revisión porque no se identificó el jar.`,
+    );
+  }
+  if (c.accrualReview > 0) {
+    warnings.push(`Wise: ${c.accrualReview} cargos o abonos del saldo remunerado quedaron en revisión.`);
   }
   if (c.badSecondary > 0) {
     warnings.push(`Wise: ${c.badSecondary} montos secundarios ilegibles se ignoraron.`);
