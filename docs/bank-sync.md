@@ -32,7 +32,7 @@ pnpm bank-sync <proveedor> --help   # incluye los parámetros del proveedor
 | `--headful` | Navegador visible (segundo factor, captcha). |
 | `--save-session` | Guarda la sesión del navegador en `.bank-sync/sessions/<proveedor>.json` (permisos 0600). |
 | `--connect [url]` | Usa tu propio Chrome abierto con `pnpm bank-sync chrome` (por defecto `http://127.0.0.1:9222`; acepta un puerto o una URL local). Abre una pestaña propia y la cierra al terminar. No se combina con `--headful` ni `--save-session`. Ver «Conectarse a tu Chrome». |
-| `--launch-chrome` | Solo `santander-es`. El script abre tu Google Chrome instalado (macOS) con ventana y el perfil dedicado `~/.bank-sync/chrome-launch/<proveedor>`; inicias sesión a mano en esa ventana. No se combina con `--connect`, `--headful` ni `--save-session`. Ver «Santander España → Modo `--launch-chrome`». |
+| `--launch-chrome` | Solo `santander-es` y `wise`. El script abre tu Google Chrome instalado (macOS) con ventana y el perfil dedicado `~/.bank-sync/chrome-launch/<proveedor>`; inicias sesión a mano en esa ventana. No se combina con `--connect`, `--headful` ni `--save-session`. Ver «Santander España → Modo `--launch-chrome`» y «Wise → Con `--launch-chrome` (agendable)». |
 | `--capture <carpeta>` | Guarda respuestas crudas, sin secretos. Contienen datos personales: no las compartas tal cual. |
 | `--json-events` | Emite líneas `BANK_SYNC_EVENT {json}` por **stderr** (`waiting_human`, `result`, `error`; sin glosas ni mensajes libres). Lo usa `pnpm bank-sync:schedule`; la salida normal por stdout no cambia. |
 
@@ -47,7 +47,7 @@ pnpm bank-sync <proveedor> --help   # incluye los parámetros del proveedor
 | 2 | `usage` | Opciones inválidas o no estás en la raíz del repo. |
 | 3 | `config` | Falta configuración (credenciales sin terminal, `rules.json` inválido, etc.). |
 | 4 | `user_not_found` | No existe un usuario con ese `--email`. |
-| 10 | `auth` | Clave o RUT rechazados. |
+| 10 | `auth` | Clave o RUT rechazados. En Wise significa sesión vencida; la agenda no pausa a Wise. |
 | 11 | `blocked` | Clave bloqueada en el banco. |
 | 12 | `second_factor` | No se completó el segundo factor a tiempo (o falta `--headful`). |
 | 13 | `captcha` | El banco pidió captcha. |
@@ -380,8 +380,9 @@ aplican (error de uso si se combinan).
 `pnpm bank-sync:schedule install` instala un LaunchAgent de usuario (`cl.moneytor.bank-sync`) que,
 a ciertas horas, corre **Banco de Chile, Banco Falabella y Santander España** con
 `--commit --save-session --json-events` (Santander España, con `--commit --json-events --launch-chrome`), sin terminal. Ambos bancos corren **con ventana visible** (`--headful`): Falabella porque su sitio bloquea (403) a Chromium sin ventana, y Banco de Chile porque puede pedir un captcha que solo tú puedes resolver. En cada horario aparece una ventana de Chromium un par de minutos y se cierra sola al terminar: tu sesión de macOS debe estar activa (con sesión iniciada y pantalla desbloqueada). Si el banco pide captcha, llega una notificación con sonido y tienes 3 minutos para resolverlo en esa ventana. Si uno falla, el otro sigue. No hay cron ni
-polling en Vercel o Neon: todo corre en tu Mac. Wise no se agenda (necesita
-`--connect` o captcha).
+polling en Vercel o Neon: todo corre en tu Mac.
+
+**Wise** se agenda con `--launch-chrome` (Google Chrome, perfil `~/.bank-sync/chrome-launch/wise`, ventana visible) y siempre en modo navegador. No guarda credenciales ni inicia sesión solo: si no hay sesión o aparece la verificación de Cloudflare, llega una notificación con sonido y tienes 3 minutos para resolverlo tú en esa ventana. Si no llegas a tiempo (`second_factor`) o la sesión vence a mitad de la corrida (`auth`), no se pausa: se reintenta en la próxima corrida. Es opt-in: `pnpm bank-sync:schedule install --providers bancochile,falabella,santander-es,wise --email tu@email.com`. Corre una vez al día por defecto. Primer paso obligatorio: `pnpm bank-sync wise --email tu@email.com --launch-chrome --link` (dry-run). Riesgo: si Turnstile bloquea en bucle a ese Chrome, Wise vuelve a ser manual con `--connect`.
 
 **Santander España** se agenda con `--launch-chrome` y siempre con ventana (Google Chrome con su perfil dedicado; no admite `--headless`). Si la sesión expiró, el script escribe documento y clave **una sola vez** (credenciales del Llavero) y te llega una notificación con sonido para aprobar Santander Key en el teléfono (3 min). Si nadie aprueba, termina con `second_factor`: no pausa ni reintenta hasta la próxima corrida. Clave rechazada (`auth`) o acceso bloqueado (`blocked`) sí pausan la agenda de ese banco. Antes de instalar, haz una corrida manual con `--launch-chrome --link` para enlazar la cuenta. Ejemplo: `pnpm bank-sync:schedule install --providers bancochile,falabella,santander-es --email tu@email.com`. `install` guarda en el Llavero tres campos para Santander: tipo de documento (p. ej. `NIF`), documento y clave.
 
@@ -394,7 +395,8 @@ polling en Vercel o Neon: todo corre en tu Mac. Wise no se agenda (necesita
 | Mac dormido | launchd corre al despertar los horarios perdidos (los junta en una sola corrida). Si el Mac estaba **apagado**, no corre. |
 | Mi Pass | Al empezar a esperar la aprobación llega una notificación con sonido, antes de que corran los 180 s. |
 | Modo del navegador | Por banco, guardado en `schedule.json` (`modes`): `bancochile: headful` y `falabella: headful` por defecto; `schedule.json` guarda solo los cambios respecto del default (`modesVersion: 2`). Un `schedule.json` de una instalación anterior se migra solo: lo que tenía el default de entonces (`bancochile: headless`) pasa al nuevo default sin reinstalar; para seguir sin ventana, `install --headless bancochile`. Se cambia con `install --headful <lista>` / `--headless <lista>` (ids separados por coma); `install --dry-run` y `status` muestran el modo efectivo. |
-| Pausa | `auth` y `blocked` pausan ese banco: las corridas siguientes lo saltan sin reintentar (no se bloquea la clave). `second_factor`, `captcha`, `maintenance`, `antibot`, `network` y `partial` no pausan. |
+| Una vez al día | `install --once-daily <lista\|none>` (por defecto `wise`). Un proveedor de la lista se salta si su última corrida terminó `ok` el mismo día calendario en America/Santiago; si falló, el siguiente horario reintenta. Al saltar no se escribe estado (se conserva el `ok` del día) y `run-now` también lo respeta (`run-now --dry-run` lo muestra). |
+| Pausa | `auth` de Wise no pausa (no hay clave que bloquear). `auth` y `blocked` pausan ese banco: las corridas siguientes lo saltan sin reintentar (no se bloquea la clave). `second_factor`, `captcha`, `maintenance`, `antibot`, `network` y `partial` no pausan. |
 | Ítems en revisión | Se guardan en la base (`sync_reviews`) con `--commit` y se resuelven en la app (`/movimientos/por-revisar`). La notificación sigue disparándose solo con huellas no vistas (`sha256(proveedor\|cuenta\|id)` truncada; no se guardan glosas). |
 | Diferencias de saldo | Igual que los ítems en revisión: huella `sha256(proveedor\|cuenta\|diferencia)` truncada, sin fecha (una diferencia que se mantiene no se re-notifica); se guarda en `seenBalanceDiffs` de `state.json`. |
 | Timeout | 15 min por banco; al vencer se corta el proceso y se notifica. |
@@ -413,7 +415,7 @@ polling en Vercel o Neon: todo corre en tu Mac. Wise no se agenda (necesita
 ### Instalar
 
 ```bash
-pnpm bank-sync:schedule install --email tu@email.com [--at 09:30,21:00] [--providers bancochile,falabella] [--headful bancochile,falabella] [--headless <lista>] [--keep-days 14] [--dry-run]
+pnpm bank-sync:schedule install --email tu@email.com [--at 09:30,21:00] [--providers bancochile,falabella] [--once-daily wise] [--headful bancochile,falabella] [--headless <lista>] [--keep-days 14] [--dry-run]
 ```
 
 `--dry-run` imprime el plist y los comandos de `launchctl` sin escribir nada. Para guardar las
@@ -442,6 +444,8 @@ defecto de Playwright), porque macOS purga esa carpeta por presión de disco (ep
 
 ### Credenciales en el Llavero
 
+Wise no guarda credenciales: inicias sesión en la ventana de Chrome.
+
 Servicios `moneytor.bank-sync.bancochile` y `moneytor.bank-sync.falabella`, cuentas `rut` y
 `password` (el RUT también es dato personal, por eso no queda en archivos). Se leen justo antes de
 cada banco y se inyectan solo al entorno de ese proceso. Revisar (sin `-w`, no imprime el valor):
@@ -469,6 +473,8 @@ Título: `moneytor · <banco>`.
 | Clave rechazada (`auth`) | Agenda pausada para este banco. | sí |
 | Clave bloqueada (`blocked`) | Agenda pausada: desbloquéala y corre a mano. | sí |
 | Segundo factor sin completar | Se reintenta en la próxima corrida. | no |
+| Wise sin sesión (paso manual) | Inicia sesión en Wise en la ventana de Chrome (y resuelve la verificación si aparece). Tienes 3 min. | sí |
+| Sesión de Wise vencida (`auth`) | La sesión de Wise expiró. No se pausa: en la próxima corrida inicia sesión en la ventana de Chrome. | no |
 | Captcha (con ventana) | Resuelve el captcha en la ventana del navegador (tienes 3 min). | sí |
 | Captcha (sin ventana) | Pásalo a con ventana (`install --headful <banco>`) o corre a mano con `--headful --save-session`. | no |
 | Anti-bot (`antibot`, p. ej. Incapsula en Banco de Chile o 403 en Falabella) | El sitio bloqueó el acceso o entregó una página incompleta (posible anti-bot); se reintenta en la próxima corrida (sin pausa). | no |
@@ -891,6 +897,14 @@ pnpm bank-sync wise --email tu@email.com
 Corre headless y reutiliza `.bank-sync/sessions/wise.json`. Si la sesión expiró, el script pide
 repetir con `--connect` (tu Chrome con la sesión de Wise abierta) o con `--headful --save-session`.
 Después de revisar la tabla, agrega `--commit`.
+
+**Con `--launch-chrome` (agendable).** El script abre tu Google Chrome con el perfil dedicado `~/.bank-sync/chrome-launch/wise`, sin credenciales ni login automático. Primer login y enlace de cuentas (dry-run):
+
+```bash
+pnpm bank-sync wise --email tu@email.com --launch-chrome --link
+```
+
+Si no hay sesión, el script avisa y espera hasta 3 minutos a que inicies sesión (y resuelvas la verificación de Cloudflare si aparece) en esa ventana; si no llegas, sale con código 12 (`second_factor`). No se escribe nada en la página ni se interactúa con Turnstile. Si la sesión vence a mitad de la corrida, sale con `auth` y la agenda no pausa a Wise. Con `--mode api`, `--launch-chrome` se ignora.
 
 **Cómo se leen los datos:**
 
