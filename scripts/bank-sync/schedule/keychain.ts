@@ -68,6 +68,8 @@ export const CREDENTIAL_FIELDS: Record<SchedulableProviderId, CredentialField[]>
   bancochile: fields("bancochile", "BANCOCHILE"),
   falabella: fields("falabella", "FALABELLA"),
   "santander-es": SANTANDER_ES_FIELDS,
+  // Wise no guarda credenciales: el usuario inicia sesión en la ventana.
+  wise: [],
 };
 
 /** Qué credenciales guarda `install` por proveedor (para las preguntas). */
@@ -75,6 +77,7 @@ export const CREDENTIAL_SUMMARY: Record<SchedulableProviderId, string> = {
   bancochile: "RUT y clave",
   falabella: "RUT y clave",
   "santander-es": "tipo de documento, documento y clave",
+  wise: "nada (inicias sesión en la ventana de Chrome)",
 };
 
 export function keychainService(p: SchedulableProviderId): string {

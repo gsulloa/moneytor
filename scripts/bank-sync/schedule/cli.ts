@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { todayInTimeZone } from "../../../src/lib/periods.ts";
 import { createInterface } from "node:readline/promises";
 import { findOnPath } from "../../categorize-suggest/core/codex.ts";
 import { BankSyncError, exitCodeFor } from "../core/errors.ts";
@@ -13,11 +14,11 @@ import { buildScheduleHelp, parseScheduleArgs } from "./args.ts";
 import { install, resume, status, uninstall } from "./commands.ts";
 import type { CommandDeps } from "./commands.ts";
 import { readConfig } from "./config.ts";
-import { schedulePaths, SYNC_ENTRY } from "./constants.ts";
+import { ONCE_DAILY_TIME_ZONE, schedulePaths, SYNC_ENTRY } from "./constants.ts";
 import { CREDENTIAL_FIELDS } from "./keychain.ts";
 import { createNotifier, createPrintingNotifier } from "./notify.ts";
 import { formatCmd } from "./plist.ts";
-import { childArgs, runScheduled } from "./run.ts";
+import { childArgs, runScheduled, skipOnceDaily } from "./run.ts";
 import { providerState, readState } from "./state.ts";
 import {
   createChildSpawner,
@@ -97,15 +98,21 @@ async function main(argv: string[]): Promise<number> {
       }
       if (cmd.kind === "run-now" && cmd.dryRun) {
         const state = readState(paths.state);
+        const today = todayInTimeZone(ONCE_DAILY_TIME_ZONE, new Date());
         for (const p of config.providers) {
           const ps = providerState(state, p);
-          out(`${p}: ${ps.paused ? `pausado desde ${ps.paused.since} (${ps.paused.code}); se omitiría` : "se correría"}`);
+          out(
+            `${p}: ${
+              ps.paused
+                ? `pausado desde ${ps.paused.since} (${ps.paused.code}); se omitiría`
+                : skipOnceDaily(config, p, ps, today)
+                  ? "ya terminó bien hoy; se omitiría (una vez al día)"
+                  : "se correría"
+            }`,
+          );
           const env = CREDENTIAL_FIELDS[p].map((f) => `${f.env}=***`).join(" ");
           out(
-            `  ${env} ${formatCmd({
-              cmd: config.nodePath,
-              args: childArgs(config, p),
-            })}`,
+            `  ${[env, formatCmd({ cmd: config.nodePath, args: childArgs(config, p) })].filter(Boolean).join(" ")}`,
           );
         }
         out(`Chromium: se verificaría en ${browsersPath} y, si falta, se instalaría una vez.`);

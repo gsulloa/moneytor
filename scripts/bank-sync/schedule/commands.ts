@@ -4,10 +4,12 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import { BankSyncError } from "../core/errors.ts";
 import { isLockStale, isPidAlive, readLock } from "../core/lock.ts";
-import { effectiveModes, modeFor, modeOverrides, readConfig, writeConfig } from "./config.ts";
+import { effectiveModes, modeFor, modeOverrides, onceDailyFor, readConfig, writeConfig } from "./config.ts";
 import type { ScheduleConfig } from "./config.ts";
 import {
   DEFAULT_KEEP_DAYS,
+  DEFAULT_ONCE_DAILY,
+  DEFAULT_PROVIDERS,
   DEFAULT_TIMES,
   LAUNCH_CHROME_SCHEDULED,
   LAUNCHD_LABEL,
@@ -51,6 +53,8 @@ export type InstallOptions = {
   /** Bancos que se fuerzan a headful / headless en este install (el resto conserva lo previo o el default). */
   headful: SchedulableProviderId[];
   headless: SchedulableProviderId[];
+  /** Proveedores "una vez al día"; null = no se pasó (se conserva lo guardado o el default). */
+  onceDaily: SchedulableProviderId[] | null;
   dryRun: boolean;
 };
 
@@ -90,7 +94,8 @@ export async function install(o: InstallOptions, d: CommandDeps): Promise<number
   if (!z.email().safeParse(email).success) throw usage(`Email inválido: ${email}`);
   const times = parseTimes(o.at ?? existing?.times.join(",") ?? DEFAULT_TIMES);
   if (!times.ok) throw usage(times.error);
-  const providers = o.providers ?? existing?.providers ?? [...SCHEDULABLE_PROVIDERS];
+  const providers = o.providers ?? existing?.providers ?? [...DEFAULT_PROVIDERS];
+  const onceDaily = o.onceDaily ?? existing?.onceDaily ?? [...DEFAULT_ONCE_DAILY];
   const keepDays = o.keepDays ?? existing?.keepDays ?? DEFAULT_KEEP_DAYS;
 
   const modes = effectiveModes(existing);
@@ -100,8 +105,9 @@ export async function install(o: InstallOptions, d: CommandDeps): Promise<number
   // Credenciales en el Llavero.
   const updated: SchedulableProviderId[] = [];
   for (const p of providers) {
-    const label = SCHEDULE_LABELS[p];
     const fields = CREDENTIAL_FIELDS[p];
+    if (fields.length === 0) continue; // sin credenciales (Wise)
+    const label = SCHEDULE_LABELS[p];
     if (o.dryRun) {
       for (const f of fields) {
         out(`(dry-run) se revisaría el Llavero: $ ${formatCmd(findArgs(p, f.account, false))}`);
@@ -149,6 +155,7 @@ export async function install(o: InstallOptions, d: CommandDeps): Promise<number
     times: times.times.map(formatTime),
     modes: modeOverrides(modes),
     modesVersion: 2,
+    onceDaily,
     keepDays,
     nodePath: d.nodePath,
     tsxCli: tsxCliPath(repoRoot),
@@ -174,8 +181,15 @@ export async function install(o: InstallOptions, d: CommandDeps): Promise<number
 
   const modesLine = `Modo del navegador: ${providers.map((p) => `${SCHEDULE_LABELS[p]}: ${LAUNCH_CHROME_SCHEDULED.includes(p) ? "con ventana (Google Chrome, --launch-chrome)" : modes[p] === "headful" ? "con ventana" : "sin ventana"}`).join(", ")}.`;
 
+  const onceList = providers.filter((p) => onceDaily.includes(p));
+  const onceLine =
+    onceList.length > 0
+      ? `Una vez al día: ${onceList.map((p) => SCHEDULE_LABELS[p]).join(", ")} (se salta si ya terminó bien hoy).`
+      : null;
+
   if (o.dryRun) {
     out(modesLine);
+    if (onceLine) out(onceLine);
     out(`--- ${paths.plist} ---`);
     out(plist.replace(/\n$/, ""));
     out(`--- ${paths.config} ---`);
@@ -236,10 +250,16 @@ export async function install(o: InstallOptions, d: CommandDeps): Promise<number
     `Agenda instalada: ${providers.map((p) => SCHEDULE_LABELS[p]).join(", ")}. Horarios: ${config.times.join(", ")}. Próxima corrida: ${describeNextRun(times.times, { hour: now.getHours(), minute: now.getMinutes() })}.`,
   );
   out(modesLine);
+  if (onceLine) out(onceLine);
   out(`Navegador: ${d.chromium.browsersPath} (PLAYWRIGHT_BROWSERS_PATH).`);
   if (providers.some((p) => modes[p] === "headful")) {
     out(
       "Aviso: los bancos con ventana abren Chromium unos 60 s en cada horario; tu sesión de macOS debe estar activa (con la pantalla desbloqueada).",
+    );
+  }
+  if (providers.includes("wise")) {
+    out(
+      `Wise: antes de la primera corrida programada, inicia sesión y enlaza tus cuentas con pnpm bank-sync wise --email ${email} --launch-chrome --link.`,
     );
   }
   out(
@@ -330,6 +350,7 @@ export async function status(d: CommandDeps): Promise<number> {
     d.out(
       `  Navegador: ${LAUNCH_CHROME_SCHEDULED.includes(p) ? "con ventana (Google Chrome, --launch-chrome)" : modeFor(config, p) === "headful" ? "con ventana (headful)" : "sin ventana (headless)"}`,
     );
+    if (onceDailyFor(config).includes(p)) d.out("  Una vez al día: sí");
     if (ps.lastRun) {
       const at = new Date(ps.lastRun.at);
       d.out(
@@ -342,6 +363,10 @@ export async function status(d: CommandDeps): Promise<number> {
       d.out(`  Pausado desde ${ps.paused.since} (${ps.paused.code}).`);
       d.out(`  Corre a mano: pnpm bank-sync ${p} --email ${config.email} ${LAUNCH_CHROME_SCHEDULED.includes(p) ? "--launch-chrome" : "--headful --save-session"}`);
       d.out(`  Luego reanuda: pnpm bank-sync:schedule resume ${p}`);
+    }
+    if (CREDENTIAL_FIELDS[p].length === 0) {
+      d.out("  Credenciales en el Llavero: no usa (inicias sesión en la ventana de Chrome)");
+      continue;
     }
     const has = [];
     for (const f of CREDENTIAL_FIELDS[p]) has.push(await hasCredential(d.runner, p, f.account));

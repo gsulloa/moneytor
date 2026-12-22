@@ -47,7 +47,7 @@ export type CommonArgs = {
   jsonEvents: boolean;
   noSuggest: boolean;
   connect: string | null; // URL CDP normalizada (loopback) o null
-  launchChrome: boolean; // --launch-chrome (solo santander-es)
+  launchChrome: boolean; // --launch-chrome (santander-es y wise)
 };
 export type ParsedCli =
   | { kind: "help"; providerId: ProviderId | null }
@@ -238,8 +238,8 @@ export function buildHelp(
     "  --save-session         Guarda la sesión del navegador en .bank-sync/sessions/ (permisos 0600).",
     "  --connect [url]        Usa TU Chrome abierto con pnpm bank-sync chrome (por defecto http://127.0.0.1:9222; solo direcciones locales).",
     "                         Pestaña propia que se cierra al terminar. No se combina con --headful ni --save-session.",
-    "  --launch-chrome        Solo santander-es: el script abre tu Google Chrome (perfil ~/.bank-sync/chrome-launch/<proveedor>)",
-    "                         e inicias sesión en esa ventana (o el script la inicia con tus credenciales si la sesión expiró y las configuraste; ver docs).",
+    "  --launch-chrome        Solo santander-es y wise: el script abre tu Google Chrome (perfil ~/.bank-sync/chrome-launch/<proveedor>)",
+    "                         e inicias sesión en esa ventana (en santander-es, si la sesión expiró y configuraste credenciales, el script la inicia; ver docs).",
     "                         No se combina con --connect, --headful ni --save-session.",
     "  --capture <carpeta>    Guarda respuestas crudas (sin secretos; con datos personales, no las compartas). Debe estar dentro de .bank-sync/ o fuera del repo.",
     "  --json-events          Emite eventos JSON por stderr (lo usa pnpm bank-sync:schedule).",

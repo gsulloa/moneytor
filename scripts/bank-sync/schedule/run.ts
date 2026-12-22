@@ -8,7 +8,7 @@ import { parseEventLine } from "../core/events.ts";
 import type { RunSummary } from "../core/events.ts";
 import { createSecretScrubber } from "../core/secrets.ts";
 import { todayInTimeZone } from "../../../src/lib/periods.ts";
-import { modeFor } from "./config.ts";
+import { modeFor, onceDailyFor } from "./config.ts";
 import type { ScheduleConfig } from "./config.ts";
 import { chromiumFailedNotification, ensureChromium } from "./chromium.ts";
 import type { ChromiumProbe } from "./chromium.ts";
@@ -16,6 +16,7 @@ import {
   CHILD_TIMEOUT_MS,
   CHROMIUM_INSTALL_TIMEOUT_MS,
   LAUNCH_CHROME_SCHEDULED,
+  ONCE_DAILY_TIME_ZONE,
   playwrightCliPath,
   schedulePaths,
   SYNC_ENTRY,
@@ -25,7 +26,7 @@ import { logFileName, openRunLog, rotateLogs } from "./logs.ts";
 import type { Notification } from "./notify.ts";
 import { decideOutcome, preflightNotification, waitingNotification } from "./outcome.ts";
 import { providerState, readState, writeState } from "./state.ts";
-import type { ScheduleState } from "./state.ts";
+import type { ProviderState, ScheduleState } from "./state.ts";
 import type { SchedulableProviderId } from "./constants.ts";
 import type { SpawnChild, SystemRunner } from "./system.ts";
 
@@ -52,18 +53,35 @@ export type ScheduledRunDeps = {
 
 /**
  * Argumentos del hijo `pnpm bank-sync <p>`; `--headful` solo si el banco está configurado con ventana.
- * Los proveedores con --launch-chrome (Santander España) usan su propio Chrome con ventana: sin --save-session ni --headful.
+ * Los proveedores con --launch-chrome (Santander España y Wise) usan su propio Chrome con ventana: sin --save-session ni --headful.
+ * Wise va siempre en modo navegador (nunca API).
  */
 export function childArgs(config: ScheduleConfig, p: SchedulableProviderId): string[] {
   if (LAUNCH_CHROME_SCHEDULED.includes(p)) {
-    return [config.tsxCli, SYNC_ENTRY, p, "--email", config.email, "--commit", "--json-events", "--launch-chrome"];
+    const args = [config.tsxCli, SYNC_ENTRY, p, "--email", config.email, "--commit", "--json-events", "--launch-chrome"];
+    if (p === "wise") args.push("--mode", "browser");
+    return args;
   }
   const args = [config.tsxCli, SYNC_ENTRY, p, "--email", config.email, "--commit", "--save-session", "--json-events"];
   if (modeFor(config, p) === "headful") args.push("--headful");
   return args;
 }
 
-const CREDENTIAL_ENV_RE = /^(BANCOCHILE|FALABELLA|SANTANDER_ES)_/;
+const CREDENTIAL_ENV_RE = /^(BANCOCHILE|FALABELLA|SANTANDER_ES|WISE)_/;
+
+/** true si p es "una vez al día" y ya terminó ok hoy (America/Santiago). */
+export function skipOnceDaily(
+  config: Pick<ScheduleConfig, "onceDaily">,
+  p: SchedulableProviderId,
+  ps: Pick<ProviderState, "lastRun">,
+  today: string, // YYYY-MM-DD en America/Santiago
+): boolean {
+  if (!onceDailyFor(config).includes(p)) return false;
+  if (ps.lastRun?.code !== "ok") return false;
+  const finished = new Date(ps.lastRun.finishedAt);
+  if (Number.isNaN(finished.getTime())) return false;
+  return todayInTimeZone(ONCE_DAILY_TIME_ZONE, finished) === today;
+}
 
 export async function runScheduled(
   trigger: "scheduled" | "run-now",
@@ -72,7 +90,7 @@ export async function runScheduled(
   const { config, repoRoot, runner, notify } = deps;
   const paths = schedulePaths(repoRoot, deps.home);
   const startedAt = deps.now();
-  const today = todayInTimeZone("America/Santiago", startedAt);
+  const today = todayInTimeZone(ONCE_DAILY_TIME_ZONE, startedAt);
   rotateLogs(paths.logsDir, today, config.keepDays);
   const rotatedDiag = rotateDiagnostics(repoRoot, today, config.keepDays);
 
@@ -198,6 +216,11 @@ export async function runScheduled(
         );
         record("paused", "Pausado", null);
         continue;
+      }
+
+      if (skipOnceDaily(config, p, ps, today)) {
+        say(p, "Ya terminó bien hoy; se omite (una vez al día).");
+        continue; // sin record(): conservar el lastRun ok del día
       }
 
       const creds = await readCredentials(runner, p);

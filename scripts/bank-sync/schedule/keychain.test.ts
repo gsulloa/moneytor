@@ -91,6 +91,12 @@ test("hasCredential", async () => {
   );
 });
 
+test("wise no lee el Llavero", async () => {
+  const runner = createFakeRunner();
+  assert.deepEqual(await readCredentials(runner, "wise"), { ok: true, env: {}, secrets: [] });
+  assert.equal(runner.runs.length, 0);
+});
+
 test("santander-es guarda tipo de documento, documento y clave", async () => {
   assert.deepEqual(
     CREDENTIAL_FIELDS["santander-es"].map((f) => f.account),

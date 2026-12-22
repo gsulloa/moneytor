@@ -98,6 +98,13 @@ export function waitingNotification(
   if (kind === "captcha") {
     return note(provider, `Resuelve el captcha en la ventana del navegador (tienes ${min} min).`, true);
   }
+  if (provider === "wise") {
+    return note(
+      provider,
+      `Inicia sesión en Wise en la ventana de Chrome (y resuelve la verificación si aparece). Tienes ${min} min.`,
+      true,
+    );
+  }
   return note(provider, `El banco pide un paso manual (tienes ${min} min).`, true);
 }
 
@@ -159,6 +166,19 @@ export function decideOutcome(
       return { ...base, notifications, summary };
     }
     case "auth":
+      if (p === "wise") {
+        return {
+          ...base,
+          notifications: [
+            note(
+              p,
+              "La sesión de Wise expiró. No se pausa: en la próxima corrida inicia sesión en la ventana de Chrome.",
+              false,
+            ),
+          ],
+          summary: "Sesión de Wise vencida",
+        };
+      }
       return {
         ...base,
         notifications: [
@@ -228,13 +248,15 @@ export function decideOutcome(
         notifications: [
           note(
             p,
-            p === "santander-es"
-              ? "No se aprobó Santander Key a tiempo. No se pausa: se reintenta en la próxima corrida."
-              : "No se completó el segundo factor. Se reintenta en la próxima corrida, o corre a mano con --headful --save-session.",
+            p === "wise"
+              ? "No se inició sesión en Wise a tiempo. No se pausa: se reintenta en la próxima corrida."
+              : p === "santander-es"
+                ? "No se aprobó Santander Key a tiempo. No se pausa: se reintenta en la próxima corrida."
+                : "No se completó el segundo factor. Se reintenta en la próxima corrida, o corre a mano con --headful --save-session.",
             false,
           ),
         ],
-        summary: "Segundo factor sin completar",
+        summary: p === "wise" ? "Sin inicio de sesión en Wise" : "Segundo factor sin completar",
       };
     case "captcha":
       return {

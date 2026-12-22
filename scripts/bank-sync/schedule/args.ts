@@ -1,7 +1,7 @@
 // Parseo de subcomandos de pnpm bank-sync:schedule. Lanza BankSyncError("usage").
 import { parseArgs } from "node:util";
 import { BankSyncError } from "../core/errors.ts";
-import { isSchedulableProvider, SCHEDULABLE_PROVIDERS } from "./constants.ts";
+import { isSchedulableProvider, LAUNCH_CHROME_SCHEDULED, SCHEDULABLE_PROVIDERS } from "./constants.ts";
 import type { SchedulableProviderId } from "./constants.ts";
 import type { InstallOptions } from "./commands.ts";
 
@@ -60,6 +60,7 @@ export function parseScheduleArgs(argv: string[]): ScheduleCommand {
         providers: { type: "string" },
         headful: { type: "string" },
         headless: { type: "string" },
+        "once-daily": { type: "string" },
         "keep-days": { type: "string" },
         "dry-run": { type: "boolean" },
       });
@@ -84,11 +85,19 @@ export function parseScheduleArgs(argv: string[]): ScheduleCommand {
         values.headful !== undefined ? parseProviderList(values.headful, "--headful") : [];
       const headless =
         values.headless !== undefined ? parseProviderList(values.headless, "--headless") : [];
-      if (headless.includes("santander-es")) {
+      const launch = headless.filter((p) => LAUNCH_CHROME_SCHEDULED.includes(p));
+      if (launch.length > 0) {
         throw usage(
-          "santander-es corre siempre con ventana (Google Chrome con --launch-chrome); no admite --headless.",
+          `«${launch.join(", ")}» corre siempre con ventana (Google Chrome con --launch-chrome); no admite --headless.`,
         );
       }
+      const onceDailyRaw = values["once-daily"];
+      const onceDaily =
+        onceDailyRaw === undefined
+          ? null
+          : onceDailyRaw.trim() === "none"
+            ? []
+            : parseProviderList(onceDailyRaw, "--once-daily");
       const both = headful.filter((p) => headless.includes(p));
       if (both.length > 0) {
         throw usage(`«${both.join(", ")}» está en --headful y en --headless a la vez.`);
@@ -110,6 +119,7 @@ export function parseScheduleArgs(argv: string[]): ScheduleCommand {
           keepDays,
           headful,
           headless,
+          onceDaily,
           dryRun: values["dry-run"] === true,
         },
       };
@@ -167,13 +177,14 @@ export function buildScheduleHelp(): string {
   return [
     "Uso: pnpm bank-sync:schedule <subcomando> [opciones]",
     "",
-    "Agenda corridas recurrentes de bank-sync (Banco de Chile, Banco Falabella y Santander España) en macOS con un LaunchAgent.",
+    "Agenda corridas recurrentes de bank-sync (Banco de Chile, Banco Falabella, Santander España y Wise) en macOS con un LaunchAgent.",
     "",
     "Subcomandos:",
     "  install     Guarda las credenciales en el Llavero e instala el LaunchAgent.",
     "              --email <email>        Email de tu usuario de moneytor (obligatorio la primera vez).",
     "              --at <HH:MM,HH:MM>     Horarios (máximo 4). Por defecto 09:30,21:00.",
-    "              --providers <lista>    bancochile,falabella,santander-es (por defecto, todos).",
+    "              --providers <lista>    bancochile,falabella,santander-es,wise (por defecto, todos menos wise).",
+    "              --once-daily <lista>   Proveedores que corren como máximo una vez al día (por defecto: wise; none = ninguno).",
     "              --headful <lista>      Bancos que corren con ventana visible (por defecto: todos).",
     "              --headless <lista>     Bancos que corren sin ventana (por defecto: ninguno).",
     "              --keep-days <n>        Días de logs que se conservan (1-90, por defecto 14).",

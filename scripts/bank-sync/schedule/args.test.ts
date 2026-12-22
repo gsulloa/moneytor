@@ -50,6 +50,7 @@ test("install: opciones", () => {
         keepDays: 7,
         headful: [],
         headless: [],
+        onceDaily: null,
         dryRun: true,
       },
     },
@@ -60,11 +61,11 @@ test("install: opciones", () => {
 
 test("errores de uso", () => {
   assert.throws(() => parseScheduleArgs(["nada"]), usageErr);
-  assert.throws(() => parseScheduleArgs(["resume", "wise"]), usageErr);
+  assert.throws(() => parseScheduleArgs(["resume", "nope"]), usageErr);
   assert.throws(() => parseScheduleArgs(["resume"]), usageErr);
   assert.throws(() => parseScheduleArgs(["install", "--keep-days", "0"]), usageErr);
   assert.throws(() => parseScheduleArgs(["install", "--keep-days", "91"]), usageErr);
-  assert.throws(() => parseScheduleArgs(["install", "--providers", "wise"]), usageErr);
+  assert.throws(() => parseScheduleArgs(["install", "--providers", "nope"]), usageErr);
   assert.throws(() => parseScheduleArgs(["status", "--nope"]), usageErr);
 });
 
@@ -83,7 +84,7 @@ test("install: --headful / --headless", () => {
   }
   const h = parseScheduleArgs(["install", "--headless", "falabella"]);
   if (h.kind === "install") assert.deepEqual(h.options.headless, ["falabella"]);
-  assert.throws(() => parseScheduleArgs(["install", "--headful", "wise"]), usageErr);
+  assert.throws(() => parseScheduleArgs(["install", "--headful", "nope"]), usageErr);
   assert.throws(() => parseScheduleArgs(["install", "--headless", ""]), usageErr);
   assert.throws(
     () => parseScheduleArgs(["install", "--headful", "falabella", "--headless", "falabella"]),
@@ -95,4 +96,18 @@ test("install: santander-es agendable pero no admite --headless", () => {
   const ok = parseScheduleArgs(["install", "--providers", "santander-es"]);
   assert.ok(ok.kind === "install" && ok.options.providers?.[0] === "santander-es");
   assert.throws(() => parseScheduleArgs(["install", "--headless", "santander-es"]), usageErr);
+});
+
+test("install: wise agendable, --once-daily y sin --headless", () => {
+  const onceDaily = (args: string[]) => {
+    const r = parseScheduleArgs(["install", ...args]);
+    return r.kind === "install" ? r.options.onceDaily : undefined;
+  };
+  assert.deepEqual(onceDaily(["--once-daily", "wise"]), ["wise"]);
+  assert.deepEqual(onceDaily(["--once-daily", "none"]), []);
+  assert.equal(onceDaily([]), null);
+  assert.throws(() => parseScheduleArgs(["install", "--once-daily", "nope"]), usageErr);
+  const ok = parseScheduleArgs(["install", "--providers", "wise"]);
+  assert.ok(ok.kind === "install" && ok.options.providers?.[0] === "wise");
+  assert.throws(() => parseScheduleArgs(["install", "--headless", "wise"]), usageErr);
 });

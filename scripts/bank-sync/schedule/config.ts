@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { BankSyncError } from "../core/errors.ts";
-import { DEFAULT_MODES, LEGACY_DEFAULT_MODES, SCHEDULABLE_PROVIDERS } from "./constants.ts";
+import { DEFAULT_MODES, DEFAULT_ONCE_DAILY, LEGACY_DEFAULT_MODES, SCHEDULABLE_PROVIDERS } from "./constants.ts";
 import type { BrowserMode, SchedulableProviderId } from "./constants.ts";
 import { writeJsonAtomic } from "./state.ts";
 import { parseTimes } from "./times.ts";
@@ -16,6 +16,11 @@ export type ScheduleConfig = {
   modes?: Partial<Record<SchedulableProviderId, BrowserMode>>;
   /** 2 = `modes` guarda solo overrides. Ausente = formato #63 (mapa completo con defaults). */
   modesVersion?: 2;
+  /**
+   * Proveedores que corren como máximo una vez al día (se saltan si ya terminaron ok hoy en
+   * America/Santiago). Ausente = DEFAULT_ONCE_DAILY.
+   */
+  onceDaily?: SchedulableProviderId[];
   keepDays: number;
   nodePath: string;
   tsxCli: string;
@@ -38,11 +43,21 @@ export const scheduleConfigSchema = z.object({
     .strict()
     .optional(),
   modesVersion: z.literal(2).optional(),
+  onceDaily: z
+    .array(z.enum(SCHEDULABLE_PROVIDERS))
+    .refine((l) => new Set(l).size === l.length)
+    .optional(),
   keepDays: z.number().int().min(1).max(90),
   nodePath: z.string().min(1),
   tsxCli: z.string().min(1),
   installedAt: z.string(),
 });
+
+export function onceDailyFor(
+  config: Pick<ScheduleConfig, "onceDaily">,
+): readonly SchedulableProviderId[] {
+  return config.onceDaily ?? DEFAULT_ONCE_DAILY;
+}
 
 export function modeFor(
   config: Pick<ScheduleConfig, "modes" | "modesVersion">,

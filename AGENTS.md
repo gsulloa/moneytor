@@ -161,8 +161,10 @@ Reglas para scrapers e inspección de bancos. Detalle en `docs/bank-sync.md`.
   Keychain de macOS (ejecuciones programadas).
 - Programación (`pnpm bank-sync:schedule`, launchd 09:30 y 21:00): Banco de Chile y
   Falabella corren headful (Banco de Chile puede pedir captcha, que resuelve el usuario en la
-  ventana). Wise es manual con `--connect` y Santander España
-  usa el import web de `.xls`.
+  ventana). Santander España y Wise corren con `--launch-chrome` (Google Chrome con perfil
+  dedicado): Santander inicia sesión con credenciales del Llavero y Santander Key; Wise no guarda
+  credenciales y el usuario inicia sesión en la ventana si hace falta. Wise corre una vez al día.
+  Sin evasión de Turnstile: si bloquea, Wise vuelve a `--connect`.
 
 ## Límites de capa gratuita
 

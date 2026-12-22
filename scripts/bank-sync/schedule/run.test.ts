@@ -6,7 +6,7 @@ import { EMPTY_COUNTS, formatEvent } from "../core/events.ts";
 import { acquireLock } from "../core/lock.ts";
 import type { ScheduleConfig } from "./config.ts";
 import type { Notification } from "./notify.ts";
-import { childArgs, runScheduled } from "./run.ts";
+import { childArgs, runScheduled, skipOnceDaily } from "./run.ts";
 import type { ScheduledRunDeps } from "./run.ts";
 import { emptyState, providerState, readState, setPause, writeState } from "./state.ts";
 import { createFakeChromium, createFakeRunner, createFakeSpawner, tmpDir } from "./test-helpers.ts";
@@ -327,4 +327,92 @@ test("childArgs santander-es: --launch-chrome, sin --save-session ni --headful",
     "--json-events",
     "--launch-chrome",
   ]);
+});
+
+test("childArgs wise: --launch-chrome en modo navegador", () => {
+  assert.deepEqual(childArgs(config, "wise"), [
+    config.tsxCli,
+    "scripts/bank-sync/cli.ts",
+    "wise",
+    "--email",
+    config.email,
+    "--commit",
+    "--json-events",
+    "--launch-chrome",
+    "--mode",
+    "browser",
+  ]);
+});
+
+test("wise: el hijo no hereda WISE_* y no se lee el Llavero", async () => {
+  const spawner = createFakeSpawner(() => ({}));
+  const runner = createFakeRunner();
+  const { deps } = setup({
+    spawnChild: spawner,
+    runner,
+    config: { ...config, providers: ["wise"] },
+    env: { NODE_ENV: "test", WISE_MODE: "api", WISE_API_TOKEN: "x", PATH: "/bin" },
+  });
+  await runScheduled("scheduled", deps);
+  const wise = spawner.calls.find((c) => providerOf(c) === "wise");
+  assert.ok(wise);
+  assert.equal(wise.env.WISE_MODE, undefined);
+  assert.equal(wise.env.WISE_API_TOKEN, undefined);
+  assert.equal(runner.runs.length, 0);
+});
+
+const okRun = (code: string, finishedAt: string) => ({
+  at: finishedAt,
+  finishedAt,
+  trigger: "scheduled" as const,
+  exitCode: 0,
+  code,
+  summary: "x",
+});
+
+async function runWiseWith(lastRun: ReturnType<typeof okRun>, over: Partial<ScheduleConfig> = {}) {
+  const spawner = createFakeSpawner(() => ({}));
+  const s = setup({
+    spawnChild: spawner,
+    config: { ...config, providers: ["wise"], ...over },
+    now: () => new Date("2026-11-10T23:30:00.000Z"),
+  });
+  const statePath = join(s.dir, ".bank-sync", "state.json");
+  mkdirSync(join(s.dir, ".bank-sync"), { recursive: true });
+  writeState(statePath, {
+    ...emptyState(),
+    providers: { wise: { paused: null, lastRun, seenReviews: [] } },
+  });
+  const code = await runScheduled("scheduled", s.deps);
+  return { spawner, code, state: readState(statePath), dir: s.dir };
+}
+
+test("una vez al día: salta si ya terminó ok hoy", async () => {
+  const lastRun = okRun("ok", "2026-11-10T11:00:00.000Z");
+  const r = await runWiseWith(lastRun);
+  assert.equal(r.spawner.calls.length, 0);
+  assert.equal(providerState(r.state, "wise").lastRun?.finishedAt, lastRun.finishedAt);
+  assert.ok(logOf(r.dir).includes("una vez al día"));
+  assert.equal(r.code, 0);
+});
+
+test("una vez al día: reintenta si falló", async () => {
+  const r = await runWiseWith(okRun("second_factor", "2026-11-10T11:00:00.000Z"));
+  assert.deepEqual(r.spawner.calls.map(providerOf), ["wise"]);
+});
+
+test("sin onceDaily en la lista no salta", async () => {
+  const r = await runWiseWith(okRun("ok", "2026-11-10T11:00:00.000Z"), { onceDaily: [] });
+  assert.deepEqual(r.spawner.calls.map(providerOf), ["wise"]);
+});
+
+test("skipOnceDaily: borde de día en Santiago y fecha inválida", () => {
+  const c = { onceDaily: ["wise" as const] };
+  // 02:30Z del 10-nov son las 23:30 del 9-nov en Santiago (UTC-3).
+  const prev = { lastRun: okRun("ok", "2026-11-10T02:30:00.000Z") };
+  assert.equal(skipOnceDaily(c, "wise", prev, "2026-11-10"), false);
+  assert.equal(skipOnceDaily(c, "wise", prev, "2026-11-09"), true);
+  assert.equal(skipOnceDaily(c, "wise", { lastRun: okRun("ok", "no-fecha") }, "2026-11-10"), false);
+  assert.equal(skipOnceDaily(c, "bancochile", prev, "2026-11-09"), false);
+  assert.equal(skipOnceDaily(c, "wise", { lastRun: null }, "2026-11-10"), false);
 });

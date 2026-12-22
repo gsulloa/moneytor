@@ -151,6 +151,12 @@ test("sin flags de evasión en ningún modo", () => {
     "scripts/bank-sync/providers/santander-es/ui.ts",
     "scripts/bank-sync/providers/santander-es/login.ts",
     "scripts/bank-sync/providers/santander-es/login-ui.ts",
+    "scripts/bank-sync/providers/wise/index.ts",
+    "scripts/bank-sync/providers/wise/web.ts",
+    "scripts/bank-sync/providers/wise/web-parse.ts",
+    "scripts/bank-sync/providers/wise/web-details.ts",
+    "scripts/bank-sync/providers/wise/web-classify.ts",
+    "scripts/bank-sync/providers/wise/connect.ts",
   ]) {
     const src = readFileSync(file, "utf8");
     for (const bad of [
