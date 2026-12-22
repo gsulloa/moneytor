@@ -1197,6 +1197,10 @@ con `--connect` el script nunca escribe y, sin sesión, falla con `auth`). Un in
   evasión de antibots. No reintenta nunca.
 - **Tipo de documento verificado.** Tras elegirlo se lee la opción seleccionada; si no coincide con la
   pedida o no se puede leer, no se escribe ni se envía la clave (`provider`, diagnóstico `login-doc-type`).
+  Si el formulario ya trae el tipo preseleccionado, no se abre el desplegable. La lectura usa primero el nombre
+  accesible del combobox («Documento seleccionado NIE») y, de respaldo, solo el texto visible del valor (nunca
+  el `textContent`, que incluye las opciones ocultas); una lectura que nombra varias opciones no se verifica. El
+  diagnóstico `login-doc-type` incluye `want`, `got` y `source` (`aria-name`, `inner-text`, `select` o `input`).
 - **Después de enviar** vigila en paralelo la posición global (éxito), un mensaje de error o bloqueo dentro
   del formulario y el tiempo de Santander Key (hasta 3 min; en la agenda llega una notificación con
   sonido). Sin aprobación: `second_factor` (diagnóstico `login-timeout`). Texto de clave o documento incorrectos: `auth`
@@ -1231,6 +1235,10 @@ Si la detención es anómala y no se llegó a la fecha desde, sale un aviso (`AV
 `warnings` del evento `result` de la agenda).
 
 ### Aviso publicitario no cerrado solo
+
+El aviso entra con animación: tras detectarlo, el cierre espera a que el botón «Cerrar» del diálogo esté visible
+y estable y reintenta (rol, luego geometría) cada ~500 ms hasta 6 s antes de pedirte ayuda. Nunca se clica la
+oferta ni «Cerrar sesión».
 
 Si el aviso no se cierra solo y lo cierras tú, la corrida sigue, pero se guarda el diagnóstico local
 `promo-not-closed` (ARIA y HTML saneado del aviso) para poder arreglar el cierre automático.

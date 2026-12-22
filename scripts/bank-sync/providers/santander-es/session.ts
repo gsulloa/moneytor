@@ -121,6 +121,8 @@ export interface SanUi {
   installPromoHandler(): Promise<void>;
   removePromoHandler(): Promise<void>;
   ariaSnapshot(): Promise<string>;
+  /** Espera ms (pausa entre reintentos). */
+  wait(ms: number): Promise<void>;
 }
 
 export class SanNavFailure extends Error {
@@ -143,6 +145,8 @@ export async function dismissPromoWith(
     log: Logger;
     appearMs?: number;
     hideMs?: number;
+    /** Ventana de reintentos del cierre (por defecto SAN_TIMEOUTS.promoRetry); 0 = un solo intento. */
+    retryMs?: number;
     humanMs?: number;
     waitHuman?: (message: string, done: () => Promise<boolean>, timeoutMs: number) => Promise<void>;
   },
@@ -151,12 +155,26 @@ export async function dismissPromoWith(
   try {
     if (!(await ui.waitPromoVisible(opts.appearMs ?? SAN_TIMEOUTS.promoAppear))) return "none";
     seen = true;
+    // El aviso puede entrar con animación: se reintenta el cierre (rol → geometría) en una ventana acotada.
     await ui.snapshot("promo");
-    const r = await ui.clickPromoClose();
-    if (r.startsWith("clicked_") && (await ui.waitPromoHidden(opts.hideMs ?? SAN_TIMEOUTS.promoHide))) {
-      opts.log.info("Santander: se cerró un aviso publicitario.");
-      return "closed";
+    const end = Date.now() + (opts.retryMs ?? SAN_TIMEOUTS.promoRetry);
+    for (let first = true; ; first = false) {
+      if (!first && !(await ui.promoVisible())) {
+        opts.log.info("Santander: se cerró un aviso publicitario.");
+        return "closed";
+      }
+      const r = await ui.clickPromoClose();
+      if (r.startsWith("clicked_")) {
+        if (await ui.waitPromoHidden(opts.hideMs ?? SAN_TIMEOUTS.promoHide)) {
+          opts.log.info("Santander: se cerró un aviso publicitario.");
+          return "closed";
+        }
+        break;
+      }
+      if (Date.now() >= end) break;
+      await ui.wait(SAN_TIMEOUTS.promoPoll);
     }
+    await ui.snapshot("promo"); // de nuevo, con el aviso ya asentado
     if (opts.waitHuman) {
       try {
         await opts.waitHuman(

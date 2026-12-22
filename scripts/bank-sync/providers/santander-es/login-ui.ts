@@ -4,7 +4,13 @@
 import type { Locator, Page } from "playwright";
 import { SAN_LOGIN, SAN_TIMEOUTS } from "./config.ts";
 import { glosaKey } from "../../../../src/lib/sync-engine/text.ts";
-import { docTypeFromAccessibleName, pickOption } from "./login.ts";
+import {
+  ariaComboboxChildTexts,
+  docOptionsIn,
+  docTypeFromAccessibleName,
+  mentionsManyDocTypes,
+  pickOption,
+} from "./login.ts";
 import type { SanLoginField, SanLoginUi } from "./login.ts";
 
 /** Roles probados (en orden) dentro de un popup identificado como tal. */
@@ -65,22 +71,111 @@ export function createSanLoginUi(page: Page): SanLoginUi {
     submit: page.getByRole("button", { name: SAN_LOGIN.submit }).first(),
   };
 
-  /** Tipo elegido: sufijo del nombre accesible («Documento seleccionado NIF») o, si no, el texto/valor. */
+  let lastSource: string | null = null;
+  let lastAriaName: string | null = null;
+  let lastRendered: string | null = null;
+
+  /**
+   * Tipo elegido, sin abrirlo. Fuentes en orden: select/input nativos; `aria-children` (textos de los hijos
+   * directos del combobox en su snapshot ARIA: es lo que coincide con la pantalla aunque el nombre accesible
+   * quede desactualizado); `rendered-text` (nodos con texto realmente renderizado y expuesto: sin aria-hidden,
+   * visibles, no recortados, dentro del viewport); `aria-name` (sufijo tras «Documento seleccionado»). Solo
+   * cuentan textos que calzan con las opciones conocidas; con varias opciones distintas en una fuente no se
+   * verifica (null). Si las fuentes discrepan gana la primera disponible; las demás lecturas quedan registradas.
+   */
   async function readDocType(): Promise<string | null> {
+    lastSource = null;
+    lastAriaName = null;
+    lastRendered = null;
+    const done = (value: string | null, source: string): string | null => {
+      if (value === null || value.trim() === "" || mentionsManyDocTypes(value)) return null;
+      lastSource = source;
+      return value.trim();
+    };
     try {
-      const snap = await loc.docType.ariaSnapshot({ timeout: SAN_TIMEOUTS.aria }).catch(() => "");
-      const name = /^\s*- combobox "((?:[^"\\]|\\.)*)"/.exec(snap)?.[1];
-      const fromName = name ? docTypeFromAccessibleName(name.replace(/\\(.)/g, "$1")) : null;
-      if (fromName) return fromName;
-      return await loc.docType.evaluate(
+      // Con varios nodos candidatos, prioriza el de rol combobox.
+      const combo = page.getByRole("combobox", { name: SAN_LOGIN.docType });
+      const target = (await combo.count().catch(() => 0)) > 0 ? combo.first() : loc.docType;
+      const own = await target.evaluate(
         (el) => {
-          if (el instanceof HTMLSelectElement) return el.selectedOptions[0]?.textContent ?? null;
-          if (el instanceof HTMLInputElement) return el.value || null;
-          return el.textContent?.trim() || null;
+          if (el instanceof HTMLSelectElement) return { native: { v: el.selectedOptions[0]?.textContent ?? "", s: "select" }, texts: [] as string[] };
+          if (el instanceof HTMLInputElement) return { native: { v: el.value, s: "input" }, texts: [] as string[] };
+          // Sin helpers con nombre: tsx inyecta `__name`, que no existe en la página.
+          const texts: string[] = [];
+          const vw = window.innerWidth;
+          const vh = window.innerHeight;
+          for (const c of Array.from(el.querySelectorAll("*"))) {
+            const t = Array.from(c.childNodes)
+              .filter((n) => n.nodeType === 3)
+              .map((n) => n.textContent ?? "")
+              .join(" ")
+              .replace(/\s+/g, " ")
+              .trim();
+            if (t === "") continue;
+            let ok = true;
+            // El propio combobox no cuenta como ancestro; el candidato sí.
+            for (let p: Element | null = c; p && p !== el; p = p.parentElement) {
+              const cs = getComputedStyle(p);
+              const rp = p.getBoundingClientRect();
+              if (
+                p.matches('[role="listbox"], [role="menu"], [role="dialog"], [aria-hidden="true"], ul, ol') ||
+                (cs.clip !== "auto" && cs.position !== "static" && cs.position !== "relative") ||
+                (cs.clipPath !== "none" && cs.clipPath !== "") ||
+                (cs.overflow !== "visible" && (rp.width <= 1 || rp.height <= 1))
+              ) {
+                ok = false;
+                break;
+              }
+            }
+            if (!ok) continue;
+            const visible = (c as HTMLElement).checkVisibility({
+              opacityProperty: true,
+              visibilityProperty: true,
+              contentVisibilityAuto: true,
+            });
+            const r = c.getBoundingClientRect();
+            if (!visible || r.width < 4 || r.height < 4) continue;
+            if (r.right <= 0 || r.bottom <= 0 || r.left >= vw || r.top >= vh) continue;
+            texts.push(t);
+          }
+          return { native: null, texts };
         },
         undefined,
         { timeout: SAN_TIMEOUTS.loginField },
       );
+      const attrName = await target
+        .evaluate(
+          (el) => {
+            const label = el.getAttribute("aria-label");
+            if (label) return label;
+            const ids = (el.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean);
+            const root = el.getRootNode() as Document | ShadowRoot;
+            return ids
+              .map((id) => root.getElementById?.(id)?.textContent ?? "")
+              .join(" ")
+              .replace(/\s+/g, " ")
+              .trim();
+          },
+          undefined,
+          { timeout: SAN_TIMEOUTS.loginField },
+        )
+        .catch(() => "");
+      const snap = own.native ? "" : await target.ariaSnapshot({ timeout: SAN_TIMEOUTS.aria }).catch(() => "");
+      let fromName = attrName ? docTypeFromAccessibleName(attrName) : null;
+      if (!fromName) {
+        const name = /^\s*- combobox "((?:[^"\\]|\\.)*)"/.exec(snap)?.[1];
+        fromName = name ? docTypeFromAccessibleName(name.replace(/\\(.)/g, "$1")) : null;
+      }
+      lastAriaName = fromName?.trim() || null;
+      if (own.native) return done(own.native.v, own.native.s);
+      const byAria = docOptionsIn(ariaComboboxChildTexts(snap));
+      const byRender = docOptionsIn(own.texts);
+      if (byRender.length > 0) lastRendered = byRender.join("|");
+      if (byAria.length > 1) return null;
+      if (byAria.length === 1) return done(byAria[0], "aria-children");
+      if (byRender.length > 1) return null;
+      if (byRender.length === 1) return done(byRender[0], "rendered-text");
+      return done(fromName, "aria-name");
     } catch {
       return null;
     }
@@ -173,6 +268,46 @@ export function createSanLoginUi(page: Page): SanLoginUi {
 
     async selectedDocType() {
       return readDocType();
+    },
+
+    docTypeSource() {
+      return lastSource;
+    },
+
+    docTypeAriaName() {
+      return lastAriaName;
+    },
+
+    docTypeRenderedText() {
+      return lastRendered;
+    },
+
+    async comboHtml() {
+      try {
+        // Solo estructura: sin scripts, sin valores y los inputs reducidos a tag/type/name. Máx. 4 KB.
+        return await loc.docType.evaluate(
+          (el) => {
+            const c = el.cloneNode(true) as Element;
+            for (const x of Array.from(c.querySelectorAll("script, style, textarea"))) x.remove();
+            const all = [c, ...Array.from(c.querySelectorAll("*"))];
+            for (const e of all) {
+              if (e.tagName === "INPUT") {
+                const type = e.getAttribute("type");
+                const name = e.getAttribute("name");
+                for (const a of e.getAttributeNames()) e.removeAttribute(a);
+                if (type) e.setAttribute("type", type);
+                if (name) e.setAttribute("name", name);
+              }
+              e.removeAttribute("value");
+            }
+            return c.outerHTML.slice(0, 4096);
+          },
+          undefined,
+          { timeout: 1_000 },
+        );
+      } catch {
+        return "";
+      }
     },
 
     async typeInto(field, value, timeoutMs) {

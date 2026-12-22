@@ -17,6 +17,14 @@ export interface SanLoginUi {
   selectDocType(value: string, timeoutMs: number): Promise<boolean>;
   /** Texto de la opción seleccionada ahora en el selector del tipo de documento; null si no se puede leer. Nunca lanza. */
   selectedDocType(): Promise<string | null>;
+  /** Fuente de la última lectura de selectedDocType (aria-children | rendered-text | aria-name | select | input). Opcional. */
+  docTypeSource?(): string | null;
+  /** Tipo según el nombre accesible en la última lectura (puede estar desactualizado); null si no hay. Opcional. */
+  docTypeAriaName?(): string | null;
+  /** Tipo según el texto renderizado y expuesto del combobox en la última lectura; null si no hay. Opcional. */
+  docTypeRenderedText?(): string | null;
+  /** HTML saneado (sin valores, máx. 4 KB) del combobox del tipo de documento. Opcional; nunca lanza. */
+  comboHtml?(): Promise<string>;
   /** click + pressSequentially(value, { delay: 90 }). Nunca lanza; false si no pudo. */
   typeInto(field: "document" | "password", value: string, timeoutMs: number): Promise<boolean>;
   /** Un único clic en el botón de acceso. Nunca lanza; false si no pudo. */
@@ -57,6 +65,46 @@ export function docTypeFromAccessibleName(name: string): string | null {
   if (!SAN_LOGIN.docTypeSelectedPrefix.test(name)) return null;
   const rest = name.replace(SAN_LOGIN.docTypeSelectedPrefix, "").trim();
   return rest === "" ? null : rest;
+}
+
+/**
+ * Textos de los hijos directos del combobox en un snapshot ARIA (`- paragraph: X`, `- text: X`, `- generic: X`
+ * o `- paragraph "X"`). Ignora la línea del propio combobox (su nombre) y cualquier otro rol.
+ */
+export function ariaComboboxChildTexts(snapshot: string): string[] {
+  const lines = snapshot.split("\n");
+  const start = lines.findIndex((l) => /^\s*- combobox\b/.test(l));
+  if (start < 0) return [];
+  const base = /^(\s*)/.exec(lines[start])?.[1].length ?? 0;
+  const out: string[] = [];
+  for (const line of lines.slice(start + 1)) {
+    if (line.trim() === "") continue;
+    const indent = /^(\s*)/.exec(line)?.[1].length ?? 0;
+    if (indent <= base) break;
+    if (indent !== base + 2) continue;
+    const m = /^\s*- (?:paragraph|text|generic)\b(?:\s+"((?:[^"\\]|\\.)*)")?(?:\s+\[[^\]]*\])*\s*:?\s*(.*)$/.exec(line);
+    if (!m) continue;
+    const raw = m[1] ?? m[2].replace(/^"(.*)"$/, "$1");
+    const text = raw.replace(/\\(.)/g, "$1").replace(/\s+/g, " ").trim();
+    if (text !== "") out.push(text);
+  }
+  return out;
+}
+
+/** Textos que calzan exactamente (normalizados) con una opción conocida, sin repetidos. */
+export function docOptionsIn(texts: string[]): string[] {
+  const seen = new Map<string, string>();
+  for (const t of texts) {
+    const k = glosaKey(t);
+    if (SAN_LOGIN.docOptions.some((o) => glosaKey(o) === k) && !seen.has(k)) seen.set(k, t.trim());
+  }
+  return [...seen.values()];
+}
+
+/** ¿La lectura nombra varios tipos de documento conocidos (p. ej. incluye las opciones ocultas del desplegable)? */
+export function mentionsManyDocTypes(text: string): boolean {
+  const k = ` ${glosaKey(text)} `;
+  return SAN_LOGIN.docOptions.filter((o) => k.includes(` ${glosaKey(o)} `)).length > 1;
 }
 
 /** Minúsculas y sin tildes (para los patrones de ayuda). */
@@ -117,13 +165,23 @@ export async function loginWithCredentials(
     for (const v of [creds.password, creds.document]) if (v) out = out.split(v).join("***");
     return out;
   };
-  const diag = async (name: string, withShot: boolean, meta: DiagnosticMeta, withHtml = false) =>
-    deps.saveDiag(name, {
+  const diag = async (
+    name: string,
+    withShot: boolean,
+    meta: DiagnosticMeta,
+    htmlParts: ("popup" | "combo")[] = [],
+  ) => {
+    const parts: string[] = [];
+    if (htmlParts.includes("popup") && ui.popupHtml) parts.push(await ui.popupHtml());
+    if (htmlParts.includes("combo") && ui.comboHtml) parts.push(await ui.comboHtml());
+    const html = redact(parts.filter((p) => p !== "").join("\n"));
+    return deps.saveDiag(name, {
       aria: redact(await ui.ariaSnapshot()),
-      ...(withHtml && ui.popupHtml ? { html: redact(await ui.popupHtml()) } : {}),
+      ...(html !== "" ? { html } : {}),
       screenshot: withShot ? await ui.screenshot() : null,
       meta: { ...meta, path: safeUrlPath(ui.url()) },
     });
+  };
   const formMissing = async (step: string, withShot: boolean, found?: string[]): Promise<never> => {
     const path = await diag("login-form-missing", withShot, { step, found: found ?? [] });
     throw new BankSyncError(
@@ -145,13 +203,31 @@ export async function loginWithCredentials(
   const selected = await ui.selectDocType(creds.docType, T.loginField);
   const want = glosaKey(creds.docType);
   const got = selected ? glosaKey((await ui.selectedDocType()) ?? "") : "";
+  const ariaName = selected ? (ui.docTypeAriaName?.() ?? null) : null;
+  const renderedText = selected ? (ui.docTypeRenderedText?.() ?? null) : null;
+  if (ariaName !== null && got !== "" && glosaKey(ariaName) !== got) {
+    deps.log.info("Santander: el nombre accesible del selector no coincide con el valor mostrado; se usa el mostrado.");
+  }
   if (!selected) {
     // El popup queda abierto: el ARIA (con documento/clave redactados) muestra qué opciones hay.
-    await diag("login-doc-options", true, { step: "docType" }, true);
+    await diag("login-doc-options", true, { step: "docType" }, ["popup", "combo"]);
     throw new BankSyncError("provider", SAN_MSG.loginDocType);
   }
   if (got === "" || want === "" || got !== want) {
-    await diag("login-doc-type", true, { step: "docType-verify", verified: got !== "" });
+    await diag(
+      "login-doc-type",
+      true,
+      {
+        step: "docType-verify",
+        verified: got !== "",
+        want,
+        got,
+        source: ui.docTypeSource?.() ?? "",
+        ...(ariaName !== null ? { ariaName: glosaKey(ariaName) } : {}),
+        ...(renderedText !== null ? { renderedText: renderedText.split("|").map(glosaKey).join("|") } : {}),
+      },
+      ["combo"],
+    );
     throw new BankSyncError("provider", SAN_MSG.loginDocTypeUnverified);
   }
   await deps.pause();
