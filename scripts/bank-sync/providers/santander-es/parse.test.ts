@@ -12,7 +12,8 @@ import {
   topLevelKeys,
   amountToMinor,
   counterpartyOf,
-  filterRange,
+  isIncompleteStop,
+  splitRange,
   normalizeMovements,
   oldestDate,
   parseAccountHolder,
@@ -22,6 +23,7 @@ import {
   scrubCapture,
   toExternalAccount,
 } from "./parse.ts";
+import type { ExternalMovement } from "../../core/provider.ts";
 import type { SanRow } from "./parse.ts";
 
 const IBAN = "ES0000000000000000004242";
@@ -158,7 +160,7 @@ test("normalizeMovements descarta inválidos", () => {
 
 test("filterRange y oldestDate", () => {
   const { movements } = normalizeMovements(rows("transactions-p1.json"), "EUR");
-  assert.equal(filterRange(movements, { from: "2026-10-28", to: "2026-10-30" }).length, 3);
+  assert.equal(splitRange(movements, { from: "2026-10-28", to: "2026-10-30" }).inRange.length, 3);
   assert.equal(oldestDate(rows("transactions-p1.json")), "2026-10-26");
   assert.equal(oldestDate([]), null);
 });
@@ -266,6 +268,30 @@ test("SAN_NAV.productsGroup", () => {
   for (const n of ["1 Tarjeta", "Cuentas", "Tu dinero", "Produto"]) {
     assert.ok(!SAN_NAV.productsGroup.test(n), n);
   }
+});
+
+test("splitRange cuenta anteriores y posteriores (bordes incluidos)", () => {
+  const m = (date: string) => ({ date }) as ExternalMovement;
+  const r = splitRange(
+    [m("2026-10-01"), m("2026-10-02"), m("2026-10-05"), m("2026-10-06")],
+    { from: "2026-10-02", to: "2026-10-05" },
+  );
+  assert.equal(r.inRange.length, 2);
+  assert.equal(r.before, 1);
+  assert.equal(r.after, 1);
+});
+
+test("normalizeMovements cuenta duplicados entre páginas", () => {
+  const p1 = rows("transactions-p1.json");
+  const r = normalizeMovements([...p1, ...p1], "EUR");
+  assert.equal(r.duplicates, p1.length);
+});
+
+test("isIncompleteStop", () => {
+  for (const s of ["max_pages", "no_offset", "no_link", "page_timeout"] as const) {
+    assert.equal(isIncompleteStop(s), true, s);
+  }
+  for (const s of ["reached_from", "no_more_pages"] as const) assert.equal(isIncompleteStop(s), false, s);
 });
 
 test("normalizeMovements: marca ownTransfer cuando la contraparte es el titular", () => {

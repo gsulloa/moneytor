@@ -36,6 +36,8 @@ export function createProviderContext(opts: {
   diagnostics?: Diagnostics;
   scrubber: SecretScrubber;
   emit?: (e: BankSyncEvent) => void;
+  promptHidden?: (question: string) => Promise<string>;
+  promptText?: (question: string) => Promise<string>;
 }): {
   ctx: ProviderContext;
   dispose(opts: { success: boolean }): Promise<void>;
@@ -65,6 +67,8 @@ export function createProviderContext(opts: {
     log: opts.log,
     capture: opts.capture,
     secret: (...values) => opts.scrubber.addSecret(...values),
+    ...(opts.promptHidden ? { promptHidden: opts.promptHidden } : {}),
+    ...(opts.promptText ? { promptText: opts.promptText } : {}),
     async browser() {
       if (!handle) {
         switch (mode) {

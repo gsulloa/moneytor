@@ -5,28 +5,76 @@ import type { Cmd } from "./plist.ts";
 import type { SystemRunner } from "./system.ts";
 
 export type CredentialField = {
-  account: "rut" | "password";
+  account: "rut" | "password" | "doc_type" | "document";
   env: string;
   label: string;
   secret: boolean;
+  /** «el RUT», «la clave»… para los mensajes de error. */
+  what: string;
+  /** Línea que `install` imprime antes de llamar a `security` para este campo. */
+  hint: string;
 };
 
 function fields(p: SchedulableProviderId, envPrefix: string): CredentialField[] {
   const name = SCHEDULE_LABELS[p];
   return [
-    { account: "rut", env: `${envPrefix}_RUT`, label: `moneytor bank-sync · ${name} (RUT)`, secret: false },
+    {
+      account: "rut",
+      env: `${envPrefix}_RUT`,
+      label: `moneytor bank-sync · ${name} (RUT)`,
+      secret: false,
+      what: "el RUT",
+      hint: "Escribe el RUT cuando security pida «password data for new item» (dos veces).",
+    },
     {
       account: "password",
       env: `${envPrefix}_PASSWORD`,
       label: `moneytor bank-sync · ${name} (clave)`,
       secret: true,
+      what: "la clave",
+      hint: "Ahora escribe la clave (dos veces).",
     },
   ];
 }
 
+const SANTANDER_ES_FIELDS: CredentialField[] = [
+  {
+    account: "doc_type",
+    env: "SANTANDER_ES_DOC_TYPE",
+    label: "moneytor bank-sync · Santander España (tipo de documento)",
+    secret: false,
+    what: "el tipo de documento",
+    hint: "Escribe el tipo de documento tal como aparece en el login de Santander (p. ej. NIF) cuando security pida «password data for new item» (dos veces).",
+  },
+  {
+    account: "document",
+    env: "SANTANDER_ES_DOCUMENT",
+    label: "moneytor bank-sync · Santander España (documento)",
+    secret: false,
+    what: "el documento",
+    hint: "Ahora escribe el número de documento (dos veces).",
+  },
+  {
+    account: "password",
+    env: "SANTANDER_ES_PASSWORD",
+    label: "moneytor bank-sync · Santander España (clave)",
+    secret: true,
+    what: "la clave",
+    hint: "Ahora escribe la clave de acceso (dos veces).",
+  },
+];
+
 export const CREDENTIAL_FIELDS: Record<SchedulableProviderId, CredentialField[]> = {
   bancochile: fields("bancochile", "BANCOCHILE"),
   falabella: fields("falabella", "FALABELLA"),
+  "santander-es": SANTANDER_ES_FIELDS,
+};
+
+/** Qué credenciales guarda `install` por proveedor (para las preguntas). */
+export const CREDENTIAL_SUMMARY: Record<SchedulableProviderId, string> = {
+  bancochile: "RUT y clave",
+  falabella: "RUT y clave",
+  "santander-es": "tipo de documento, documento y clave",
 };
 
 export function keychainService(p: SchedulableProviderId): string {

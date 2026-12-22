@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { holderNameMatches, looksLikeWise, merchantName } from "./text.ts";
+import { glosaKey, holderNameMatches, looksLikeWise, merchantName, sameGlosa } from "./text.ts";
 
 const CASES: [string, string | null][] = [
   ["COMPRA NACIONAL JUMBO LAS CONDES 0012345", "JUMBO"],
@@ -45,6 +45,22 @@ test("es idempotente", () => {
     if (r === null) continue;
     assert.equal(merchantName(r), r, input);
   }
+});
+
+test("sameGlosa ignora acentos, mayúsculas y puntuación", () => {
+  assert.equal(sameGlosa("Café  Bar, Centro.", "CAFE BAR CENTRO"), true);
+  assert.equal(glosaKey(null), "");
+});
+
+test("sameGlosa: vacía nunca coincide", () => {
+  assert.equal(sameGlosa("", ""), false);
+  assert.equal(sameGlosa(null, "ALGO"), false);
+});
+
+test("sameGlosa: prefijo de 16+ caracteres coincide, uno corto no", () => {
+  assert.equal(sameGlosa("SUPERMERCADO CENTRAL", "SUPERMERCADO CENTRAL SUCURSAL 12"), true);
+  assert.equal(sameGlosa("BAR", "BAR CENTRAL"), false);
+  assert.equal(sameGlosa("TIENDA UNO", "FARMACIA DOS"), false);
 });
 
 test("looksLikeWise: solo como palabra", () => {

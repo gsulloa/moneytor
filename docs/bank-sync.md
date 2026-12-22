@@ -107,6 +107,7 @@ Para cada movimiento decide la primera regla que aplica:
 | 2 | Cuota `n > 1` | `skip:installment` |
 | 3 | `(cuenta, external_id)` ya existe | `skip:existing` (un id repetido en el mismo lote va a `review`) |
 | 3b | El proveedor marcó el movimiento para revisión (`reviewReason`, p. ej. Wise sin detalle). Se evalúa después de `skip:existing`, así que lo ya importado no reaparece | `review` |
+| 3c | Ya importado por otra vía del mismo banco (`siblingSources`; hoy solo `bank-sync:santander-es` ↔ `import:santander-es`): misma cuenta de moneytor, monto exacto, tipo compatible y ±3 días; glosa normalizada igual, o glosa distinta si el movimiento del archivo está dentro del rango. Asignación 1 a 1 (primero glosa, luego menor diferencia de días) | `skip:existing` (no escribe). El resumen dice cuántos se omitieron por fuente y por criterio |
 | 4 | Un movimiento **sin enlazar** de la misma cuenta, mismo monto, mismo tipo y ±3 días | `link:existing` (si hay varios candidatos, o varios movimientos reclaman el mismo, `review`) |
 | 4b | Entrada que coincide, en la misma cuenta de moneytor, con monto exacto y ±3 días, con un movimiento ya guardado por otro proveedor en el caso del envío puente de Wise (Santander contra la pata `:target` de Wise, o Wise en un destinatario contra lo guardado por **cualquier otro origen**: bank-sync de otro banco, import de archivo como `import:santander-es`, o manual con `external_id`) | `link:existing` **adoptado**: no se escribe nada y se cuenta como «adoptados». En Wise, si la llegada ya es la pata `in` de una transferencia: `skip:existing`. Si hay varios candidatos, `review` |
 | 5 | Otra pata de transferencia dentro del lote (ver abajo): explícita, monto exacto (misma moneda, o monto exacto entre monedas informado por el proveedor: `counterAmount`) o entre monedas con tasa en banda (la salida puede ser hasta 7 días antes o 1 día después de la llegada; si recibe una tarjeta de crédito, ±3; desempate por fecha y por tasa cercana a la mediana del historial) | `transfer` |
@@ -343,7 +344,7 @@ aplican (error de uso si se combinan).
   la web» y otro marcador: «Hola», «MIS PRODUCTOS», «Transferir»). Si la verificación termina en la home
   pública, se hace **un** clic en «Mi Cuenta» (sin tipear nada) y se vuelve a esperar; si aparece el
   formulario de login, se hace el login normal (1 intento).
-- Santander España: obligatorio (o `--launch-chrome`). Abre el inicio y llega a Cuentas por la barra superior (o «Tus productos»); no espera el login: si no hay sesión, falla con «Inicia sesión en Santander (y confirma la SCA)…».
+- Santander España: obligatorio (o `--launch-chrome`). Abre el inicio y llega a Cuentas por la barra superior (o «Tus productos»); con `--connect` no espera el login: si no hay sesión, falla con «Inicia sesión en Santander (y confirma la SCA)…».
 - Captcha o segundo factor: el script espera a que los completes en esa pestaña.
 - RUT y clave se piden igual, por si la sesión no está abierta.
 
@@ -377,10 +378,12 @@ aplican (error de uso si se combinan).
 ### Qué hace
 
 `pnpm bank-sync:schedule install` instala un LaunchAgent de usuario (`cl.moneytor.bank-sync`) que,
-a ciertas horas, corre **Banco de Chile y después Banco Falabella** con
-`--commit --save-session --json-events`, sin terminal. Ambos bancos corren **con ventana visible** (`--headful`): Falabella porque su sitio bloquea (403) a Chromium sin ventana, y Banco de Chile porque puede pedir un captcha que solo tú puedes resolver. En cada horario aparece una ventana de Chromium un par de minutos y se cierra sola al terminar: tu sesión de macOS debe estar activa (con sesión iniciada y pantalla desbloqueada). Si el banco pide captcha, llega una notificación con sonido y tienes 3 minutos para resolverlo en esa ventana. Si uno falla, el otro sigue. No hay cron ni
-polling en Vercel o Neon: todo corre en tu Mac. Wise y Santander España no se agendan (necesitan
+a ciertas horas, corre **Banco de Chile, Banco Falabella y Santander España** con
+`--commit --save-session --json-events` (Santander España, con `--commit --json-events --launch-chrome`), sin terminal. Ambos bancos corren **con ventana visible** (`--headful`): Falabella porque su sitio bloquea (403) a Chromium sin ventana, y Banco de Chile porque puede pedir un captcha que solo tú puedes resolver. En cada horario aparece una ventana de Chromium un par de minutos y se cierra sola al terminar: tu sesión de macOS debe estar activa (con sesión iniciada y pantalla desbloqueada). Si el banco pide captcha, llega una notificación con sonido y tienes 3 minutos para resolverlo en esa ventana. Si uno falla, el otro sigue. No hay cron ni
+polling en Vercel o Neon: todo corre en tu Mac. Wise no se agenda (necesita
 `--connect` o captcha).
+
+**Santander España** se agenda con `--launch-chrome` y siempre con ventana (Google Chrome con su perfil dedicado; no admite `--headless`). Si la sesión expiró, el script escribe documento y clave **una sola vez** (credenciales del Llavero) y te llega una notificación con sonido para aprobar Santander Key en el teléfono (3 min). Si nadie aprueba, termina con `second_factor`: no pausa ni reintenta hasta la próxima corrida. Clave rechazada (`auth`) o acceso bloqueado (`blocked`) sí pausan la agenda de ese banco. Antes de instalar, haz una corrida manual con `--launch-chrome --link` para enlazar la cuenta. Ejemplo: `pnpm bank-sync:schedule install --providers bancochile,falabella,santander-es --email tu@email.com`. `install` guarda en el Llavero tres campos para Santander: tipo de documento (p. ej. `NIF`), documento y clave.
 
 ### Decisiones
 
@@ -1161,7 +1164,7 @@ Alternativa: `pnpm bank-sync santander-es --email tu@email.com --launch-chrome` 
   viewport o idioma). Solo macOS.
 - **Cómo correrlo.** `pnpm bank-sync santander-es --email tu@email.com --launch-chrome` (dry-run; sin
   `--commit`). Si pide login, inicias sesión y confirmas Santander Key en esa ventana (hasta 3 min).
-  El script no escribe tu clave. Luego cierra el aviso publicitario (si hay; si no puede, te pide cerrarlo tú en la ventana, hasta 90 s), abre Cuentas por la barra superior (o «Tus productos») y lee las respuestas.
+  Sin credenciales configuradas, el script no escribe tu clave (ver «Login automático»). Luego cierra el aviso publicitario (si hay; si no puede, te pide cerrarlo tú en la ventana, hasta 90 s), abre Cuentas por la barra superior (o «Tus productos») y lee las respuestas.
 - **Resultado.** Si llegan los datos, verás el plan del dry-run. Si falla, el mensaje termina en
   `Paso: <modal|menu|gp|accounts|transactions>.`: `modal` (el aviso no se cerró a tiempo, sin intentar navegar) y `menu` (no se llegó a Cuentas) salen con
   `provider` (salida 20); `gp`, `accounts` y `transactions` (no llegaron los datos en 45 s) con
@@ -1171,14 +1174,70 @@ Alternativa: `pnpm bank-sync santander-es --email tu@email.com --launch-chrome` 
   `aria-promo.yml` (con el aviso abierto), `aria-nav.yml` (con el desplegable abierto), `section.html`
   (HTML del aviso, saneado) y `screenshot.png`.
   **No reintenta.** Si vence la espera del login, `second_factor` (salida 12).
-- **Reglas.** Un solo intento manual; no se agenda (SCA obligatoria); no relances contra el banco si
-  bloquea.
+- **Reglas.** Un solo intento por corrida (login incluido); no relances contra el banco si bloquea. Se
+  puede agendar (ver «Corridas programadas»): Santander Key la apruebas tú en el teléfono.
 - **Siguiente paso si falla.** Opción B (a decidir por el usuario): permitir el flag de Blink de
   automatización solo para Santander España, en un intento. Si también falla, queda el import `.xls`.
 
+### Login automático (`--launch-chrome`)
+
+Solo con `--launch-chrome` y **solo si la sesión expiró** (con sesión viva nunca se pide ni se escribe nada;
+con `--connect` el script nunca escribe y, sin sesión, falla con `auth`). Un intento por corrida:
+
+- **Credenciales.** `--doc-type`, `--document` y `--password` (o `SANTANDER_ES_DOC_TYPE`,
+  `SANTANDER_ES_DOCUMENT` y `SANTANDER_ES_PASSWORD`; la agenda las toma del Llavero). Si el tipo de documento
+  falta, se deduce del formato (X/Y/Z + 7 dígitos + letra → NIE; 8 dígitos + letra → NIF); si no se puede
+  deducir (p. ej. pasaporte) se pregunta por prompt en terminal, y sin terminal falla sin enviar nada. Si el
+  tipo explícito contradice la deducción (NIE vs NIF), avisa pero respeta el explícito. Si faltan documento o clave y hay terminal,
+  se piden en ese momento con prompt oculto; si los dejas vacíos o no hay terminal, inicias sesión a mano en
+  la ventana como antes. El documento no es secreto (se ve en logs locales); la clave se registra en el
+  scrubber y nunca se loguea ni se guarda en diagnósticos.
+- **Cómo escribe.** Con `pressSequentially` en documento y clave y un clic en el botón de acceso (los campos
+  se encuentran por rol y nombre accesible, atravesando el shadow DOM). Sin teclado, sin pegar valores y sin
+  evasión de antibots. No reintenta nunca.
+- **Tipo de documento verificado.** Tras elegirlo se lee la opción seleccionada; si no coincide con la
+  pedida o no se puede leer, no se escribe ni se envía la clave (`provider`, diagnóstico `login-doc-type`).
+- **Después de enviar** vigila en paralelo la posición global (éxito), un mensaje de error o bloqueo dentro
+  del formulario y el tiempo de Santander Key (hasta 3 min; en la agenda llega una notificación con
+  sonido). Sin aprobación: `second_factor` (diagnóstico `login-timeout`). Texto de clave o documento incorrectos: `auth`
+  (termina de inmediato, diagnóstico `login-rejected`; la agenda pausa ese banco). Acceso bloqueado: `blocked` (también pausa).
+- **Diagnósticos locales** (`.bank-sync/diagnostics/`): `login-form-missing` (no se encontró el formulario;
+  ARIA y captura, sin haber escrito nada) y `login-doc-type` (no existe el tipo de documento pedido; revisa
+  `SANTANDER_ES_DOC_TYPE` tal como aparece en el selector, p. ej. `NIF`). En ambos no se envió la clave. Los diagnósticos
+  de login reemplazan el valor del documento y la clave en el ARIA.
+
+### Ventana por defecto
+
+Sin `--from`, la ventana va desde el último movimiento importado de la cuenta enlazada (por esta CLI o por el
+`.xls`) menos 3 días, con tope de 365 días; sin movimientos, los últimos 30 días. `--from` explícito manda.
+La CLI imprime `Ventana: dd-mm-aaaa a dd-mm-aaaa (motivo)`.
+
+### Paginación
+
+Para paginar se pulsa «Ver más movimientos» (link o botón; tolera «Ver más», «Cargar más» y acentos). Al terminar,
+la CLI imprime una línea como `N página(s), M movimientos leídos (del … al …); detención: <motivo>. En el
+rango: X; fuera del rango (se descartan): A anteriores al … y B posteriores al …`.
+
+| Motivo de detención | Significado |
+|---|---|
+| se alcanzó la fecha desde | Se leyó más antiguo que `--from`: normal |
+| el banco no tiene más páginas | La API no trae siguiente página: normal |
+| tope de 40 páginas | Se cortó por el tope; hay movimientos más antiguos sin leer (aviso) |
+| el banco indicó más páginas sin un `_offset` válido | Respuesta anómala (aviso) |
+| no se encontró «Ver más movimientos» | La API dice que hay más pero no está el control; se guarda el diagnóstico `pagination-no-link` (aviso) |
+| la página siguiente no llegó a tiempo | Timeout tras el clic (aviso) |
+
+Si la detención es anómala y no se llegó a la fecha desde, sale un aviso (`AVISO:` en el resumen y en
+`warnings` del evento `result` de la agenda).
+
+### Aviso publicitario no cerrado solo
+
+Si el aviso no se cierra solo y lo cierras tú, la corrida sigue, pero se guarda el diagnóstico local
+`promo-not-closed` (ARIA y HTML saneado del aviso) para poder arreglar el cierre automático.
+
 ### SCA y sesión
 
-La SCA la confirmas siempre tú. Si la API pide una SCA adicional (`scaInfo` no nulo), el script se
+La SCA la confirmas siempre tú (con el login automático, aprobando Santander Key en tu teléfono). Si la API pide una SCA adicional (`scaInfo` no nulo), el script se
 detiene con un aviso y no escribe nada. La sesión expira: hay que iniciarla de nuevo.
 
 ### Qué se sincroniza
@@ -1218,6 +1277,12 @@ Transferir, Bizum, Pagar, «Financia tu recibo», Apagar, Bloquear, Cancelar, «
 
 - `external_id` = `transactionId` (hex de 50 caracteres, igual a `hash`). Si falta, un hash estable
   `san:…` de fecha, monto, glosa, saldo posterior e índice entre iguales.
+- Los `external_id` del scraper (`transactionId`/`san:…`) y los del `.xls` (`ses:…`, de la fecha de operación)
+  **no coinciden**. Para no duplicar, el paso 3c del motor empareja cada movimiento del banco con lo ya
+  importado por `import:santander-es` (misma cuenta, monto exacto, tipo compatible, ±3 días y glosa normalizada
+  igual, o glosa distinta si el del `.xls` está dentro del rango) y lo omite sin escribir. El resumen dice
+  «Omitidos por existir desde Santander España (archivo): N (…)». El camino inverso (importar un `.xls` después de
+  que la CLI escribió esos movimientos) todavía puede duplicar.
 - La fecha es `accountingDate` cortada a `YYYY-MM-DD` según la zona del propio string (sin pasar por
   UTC).
 - Los montos vienen como `number` con signo; se convierten a unidades menores desde el string
@@ -1277,7 +1342,12 @@ Detalles:
 ### Errores frecuentes
 
 - «Santander España requiere --connect o --launch-chrome»: falta uno de los dos (no se abre ningún navegador).
-- «Inicia sesión en Santander (y confirma la SCA)…»: no hay sesión en tu Chrome.
+- «Inicia sesión en Santander (y confirma la SCA)…»: no hay sesión en tu Chrome (`--connect`).
+- «No se encontró el formulario de acceso de Santander…»: la página cambió; revisa el diagnóstico `login-form-missing` o inicia sesión a mano con `--launch-chrome` sin credenciales. No se envió la clave.
+- «No se encontró el tipo de documento indicado…»: revisa `SANTANDER_ES_DOC_TYPE` tal como aparece en el selector (p. ej. `NIF`).
+- «Santander rechazó el documento o la clave…» (`auth`): no se reintenta; corrige las credenciales (en la agenda, `resume santander-es`).
+- «Santander indica que tu acceso está bloqueado» (`blocked`): desbloquéalo en el banco.
+- «Santander: credenciales enviadas. Aprueba el acceso en Santander Key…»: aprueba en el teléfono; si vence, `second_factor`.
 - «Santander pide una confirmación adicional (SCA)…»: confírmala en la app o por SMS y repite.
 - «No se pudo llegar a «Cuentas» en Santander…»: la página cambió o un aviso la tapa; abre «Cuentas» en tu Chrome y repite (con `--launch-chrome`, revisa el diagnóstico local).
 - «Un aviso publicitario de Santander sigue tapando la página y no se cerró a tiempo»: ciérralo con su «X» en Chrome (no pulses el botón de la oferta) y repite.

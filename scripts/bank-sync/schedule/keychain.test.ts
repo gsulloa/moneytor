@@ -90,3 +90,26 @@ test("hasCredential", async () => {
     "error",
   );
 });
+
+test("santander-es guarda tipo de documento, documento y clave", async () => {
+  assert.deepEqual(
+    CREDENTIAL_FIELDS["santander-es"].map((f) => f.account),
+    ["doc_type", "document", "password"],
+  );
+  const vals: Record<string, string> = { doc_type: "NIF\n", document: "00000000T\n", password: "clave-de-prueba\n" };
+  const ok = await readCredentials(createFakeRunner((c) => ({ stdout: vals[c.args[4]] ?? "" })), "santander-es");
+  assert.deepEqual(ok, {
+    ok: true,
+    env: {
+      SANTANDER_ES_DOC_TYPE: "NIF",
+      SANTANDER_ES_DOCUMENT: "00000000T",
+      SANTANDER_ES_PASSWORD: "clave-de-prueba",
+    },
+    secrets: ["clave-de-prueba"],
+  });
+  const missing = await readCredentials(
+    createFakeRunner((c) => (c.args[4] === "document" ? { code: 44 } : { stdout: vals[c.args[4]] ?? "" })),
+    "santander-es",
+  );
+  assert.deepEqual(missing, { ok: false, reason: "missing", missing: ["document"] });
+});

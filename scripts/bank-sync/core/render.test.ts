@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { planSync } from "./engine.ts";
 import type { LinkedAccount } from "./engine.ts";
-import { renderPlanTable, renderProviderNotes, renderSummary, renderUncategorizedHint, renderUnlinked } from "./render.ts";
+import { renderPlanTable, renderProviderNotes, renderSiblingSkips, renderSummary, renderUncategorizedHint, renderUnlinked } from "./render.ts";
 
 const A: LinkedAccount = {
   externalRef: "ref-A",
@@ -100,4 +100,33 @@ test("renderSummary agrega adoptados solo si hay", () => {
   };
   assert.ok(!renderSummary(base, false).includes("adoptados"));
   assert.ok(renderSummary({ ...base, adopted: 2 }, true).endsWith("2 adoptados (ya guardados por otro proveedor; no se escribe)"));
+});
+
+test("renderSiblingSkips cuenta por fuente y motivo", () => {
+  const item = (id: string) => ({
+    account: A,
+    movement: {
+      externalId: id,
+      date: "2026-10-20",
+      amountMinor: BigInt(1000),
+      direction: "out" as const,
+      description: "COMPRA X",
+      status: "posted" as const,
+    },
+    amountMinor: 1000,
+  });
+  const sib = (by: "glosa" | "monto") => ({ source: "import:santander-es", by });
+  const plan = {
+    actions: [
+      { kind: "skip:existing", item: item("a"), reason: "r", sibling: sib("glosa") },
+      { kind: "skip:existing", item: item("b"), reason: "r", sibling: sib("glosa") },
+      { kind: "skip:existing", item: item("c"), reason: "r", sibling: sib("monto") },
+      { kind: "skip:existing", item: item("d"), reason: "r" },
+    ],
+  } as unknown as Parameters<typeof renderSiblingSkips>[0];
+  assert.equal(
+    renderSiblingSkips(plan),
+    "Omitidos por existir desde Santander España (archivo): 3 (2 por glosa; 1 por monto y fecha con glosa distinta).",
+  );
+  assert.equal(renderSiblingSkips({ actions: [] } as unknown as Parameters<typeof renderSiblingSkips>[0]), "");
 });

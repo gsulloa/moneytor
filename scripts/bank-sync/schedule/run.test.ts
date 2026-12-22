@@ -315,3 +315,16 @@ test("preflight: todos pausados no verifica Chromium", async () => {
   assert.equal(spawner.calls.length, 0);
   assert.equal(notes.filter((n) => n.message.includes("Chromium")).length, 0);
 });
+
+test("childArgs santander-es: --launch-chrome, sin --save-session ni --headful", () => {
+  assert.deepEqual(childArgs(config, "santander-es"), [
+    config.tsxCli,
+    "scripts/bank-sync/cli.ts",
+    "santander-es",
+    "--email",
+    config.email,
+    "--commit",
+    "--json-events",
+    "--launch-chrome",
+  ]);
+});

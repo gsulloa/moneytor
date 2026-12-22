@@ -255,3 +255,18 @@ test("sincronización parcial con diferencias nuevas incluye el aviso de saldo",
     d.notifications.some((n) => n.message.startsWith("Saldo distinto al del banco en 2 cuentas.")),
   );
 });
+
+test("santander-es: notificaciones de Santander Key", () => {
+  assert.deepEqual(waitingNotification("santander-es", "second_factor", 180), {
+    title: "moneytor · Santander España",
+    message: "Aprueba el acceso en Santander Key en tu teléfono (tienes 3 min).",
+    sound: true,
+  });
+  const d = decideOutcome(
+    outcome({ provider: "santander-es", exitCode: 12, errorCode: "second_factor" }),
+    [],
+    ctx,
+  );
+  assert.equal(d.pause, null);
+  assert.ok(d.notifications[0].message.startsWith("No se aprobó Santander Key a tiempo. No se pausa"));
+});

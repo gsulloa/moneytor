@@ -89,7 +89,9 @@ export function waitingNotification(
       provider,
       provider === "bancochile"
         ? `Aprueba el ingreso en Mi Pass en tu celular (tienes ${min} min).`
-        : `Completa el segundo factor (tienes ${min} min).`,
+        : provider === "santander-es"
+          ? `Aprueba el acceso en Santander Key en tu teléfono (tienes ${min} min).`
+          : `Completa el segundo factor (tienes ${min} min).`,
       true,
     );
   }
@@ -226,7 +228,9 @@ export function decideOutcome(
         notifications: [
           note(
             p,
-            "No se completó el segundo factor. Se reintenta en la próxima corrida, o corre a mano con --headful --save-session.",
+            p === "santander-es"
+              ? "No se aprobó Santander Key a tiempo. No se pausa: se reintenta en la próxima corrida."
+              : "No se completó el segundo factor. Se reintenta en la próxima corrida, o corre a mano con --headful --save-session.",
             false,
           ),
         ],

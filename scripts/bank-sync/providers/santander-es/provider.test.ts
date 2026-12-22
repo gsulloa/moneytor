@@ -10,12 +10,13 @@ import { BankSyncError } from "../../core/errors.ts";
 import type { ProviderContext } from "../../core/provider.ts";
 import {
   SAN_HOME_URL,
-  SAN_MORE_LINK_NAME,
+  SAN_MORE_LINK,
   SAN_MSG,
   SAN_NEVER_CLICK,
   SAN_ORIGIN,
 } from "./config.ts";
 import { createSantanderEsProvider } from "./index.ts";
+import type { SanLoginUi } from "./login.ts";
 import type { SanTarget, SanUi } from "./session.ts";
 
 const IBAN = "ES0000000000000000004242";
@@ -50,6 +51,9 @@ function setup(
     layout?: "top" | "products" | "broken";
     promo?: "none" | "closable" | "stuck" | "user" | "late";
     realDir?: string;
+    /** Dónde está el control de paginación (por defecto, link). */
+    moreRole?: "link" | "button" | "none";
+    creds?: boolean;
   } = {},
 ) {
   const mode = opts.mode ?? "connect";
@@ -159,13 +163,15 @@ function setup(
       type: async (v: string) => typed.push(v),
       press: async (v: string) => typed.push(v),
     },
-    getByRole: (role: string, o: { name: string; exact: boolean }) => {
-      if (role === "link") {
+    getByRole: (role: string, o: { name: RegExp | string }) => {
+      const moreRole = opts.moreRole ?? "link";
+      if (role === "link" || role === "button") {
+        const present = role === moreRole;
         return {
-          count: async () => 1,
+          count: async () => (present ? 1 : 0),
           first: () => ({
             click: async () => {
-              clicked.push(o.name);
+              clicked.push(String(o.name));
               emit(`${txPath}?_offset=abc123`.replace(SAN_ORIGIN, ""), fx("transactions-p2.json"));
             },
           }),
@@ -226,8 +232,37 @@ function setup(
       log: { info() {}, warn() {}, error() {}, debug() {} } as never,
     });
   }
-  const provider = createSantanderEsProvider({ pause: async () => {}, ui: () => fakeUi });
+  const loginCalls: string[] = [];
+  const fakeLoginUi: SanLoginUi = {
+    findForm: async () => {
+      loginCalls.push("findForm");
+      return { docType: true, document: true, password: true, submit: true };
+    },
+    selectDocType: async () => {
+      loginCalls.push("selectDocType");
+      return true;
+    },
+    selectedDocType: async () => "NIF",
+    typeInto: async (f) => {
+      loginCalls.push(`typeInto:${f}`);
+      return true;
+    },
+    submit: async () => {
+      loginCalls.push("submit");
+      return true;
+    },
+    loginMessages: async () => "",
+    ariaSnapshot: async () => "- form",
+    screenshot: async () => null,
+    url: () => current,
+  };
+  const provider = createSantanderEsProvider({
+    pause: async () => {},
+    ui: () => fakeUi,
+    loginUi: () => fakeLoginUi,
+  });
   return {
+    loginCalls,
     provider,
     ctx,
     clicked,
@@ -273,7 +308,7 @@ test("flujo feliz: p1 + p2 con un clic y sin PII en capturas", async () => {
   const out = movements.find((m) => m.amountMinor === BigInt(180000) && m.direction === "out");
   assert.equal(out?.date, "2026-10-30");
   assert.ok(movements.some((m) => m.date === "2026-09-30" && m.amountMinor === BigInt(29400)));
-  assert.deepEqual(s.clicked, [SAN_MORE_LINK_NAME]);
+  assert.deepEqual(s.clicked, [String(SAN_MORE_LINK)]);
   const caps = JSON.stringify(s.captured);
   assert.ok(!caps.includes(IBAN));
   assert.ok(!caps.includes("Juana"));
@@ -309,7 +344,7 @@ test("tarjetas de crédito: aviso y solo la cuenta corriente", async () => {
 test("solo se clica el link permitido", async () => {
   const s = setup();
   await run(s, { from: "2026-09-01", to: "2026-10-31" });
-  assert.ok(s.clicked.every((n) => n === SAN_MORE_LINK_NAME));
+  assert.ok(s.clicked.every((n) => n === String(SAN_MORE_LINK)));
   assert.ok(s.clicked.every((n) => !(SAN_NEVER_CLICK as readonly string[]).includes(n)));
 });
 
@@ -506,12 +541,84 @@ test("connect: sin datos sigue siendo provider/noData y sin diagnóstico", async
   assert.equal(s.diags.length, 0);
 });
 
-test("nunca tipea", async () => {
-  for (const mode of ["launch", "connect"] as const) {
-    const s = setup({ mode });
+test("nunca tipea (sin credenciales: sesión viva o login manual)", async () => {
+  for (const [mode, loggedIn] of [
+    ["launch", true],
+    ["launch", false],
+    ["connect", true],
+  ] as const) {
+    const s = setup({ mode, loggedIn });
     await run(s, RANGE);
     assert.deepEqual(s.typed, [], mode);
+    assert.deepEqual(s.loginCalls, [], mode);
   }
+});
+
+const CREDS = { docType: "NIF", document: "00000000T", password: "clave-de-prueba" };
+
+test("launch + sesión expirada + credenciales: login automático una vez, la página no recibe teclas", async () => {
+  const s = setup({ mode: "launch", loggedIn: false });
+  await s.provider.login(s.ctx, CREDS);
+  assert.deepEqual(s.loginCalls, [
+    "findForm",
+    "selectDocType",
+    "typeInto:document",
+    "typeInto:password",
+    "submit",
+  ]);
+  assert.deepEqual(s.typed, []);
+  assert.equal(s.humans.length, 1);
+  assert.ok(!s.logs.join("\n").includes(CREDS.password));
+  assert.ok(!s.logs.join("\n").includes(CREDS.document));
+});
+
+test("launch + sesión viva + credenciales: no escribe nada", async () => {
+  const s = setup({ mode: "launch", loggedIn: true });
+  await s.provider.login(s.ctx, CREDS);
+  assert.deepEqual(s.loginCalls, []);
+});
+
+test("connect + sesión expirada + credenciales: auth y no usa el login automático", async () => {
+  const s = setup({ mode: "connect", loggedIn: false });
+  await assert.rejects(
+    s.provider.login(s.ctx, CREDS),
+    (e) => e instanceof BankSyncError && e.code === "auth" && e.message === SAN_MSG.login,
+  );
+  assert.deepEqual(s.loginCalls, []);
+});
+
+test("el aviso que cerró el usuario deja el diagnóstico promo-not-closed y la corrida termina bien", async () => {
+  const s = setup({ mode: "launch", promo: "user" });
+  const { movements } = await run(s, RANGE);
+  assert.equal(movements.length, 7);
+  assert.equal(s.diags.length, 1);
+  assert.equal(s.diags[0].meta.promoClose, "clicked_corner");
+  assert.equal(s.diags[0].meta.promo, "closed_by_user");
+});
+
+test("paginación: sin link pero con _next: aviso, diagnóstico y warnings()", async () => {
+  const s = setup({ moreRole: "none" });
+  const { movements } = await run(s, RANGE);
+  assert.equal(s.clicked.length, 0);
+  assert.equal(s.diags.length, 1);
+  assert.equal(s.diags[0].meta.stop, "no_link");
+  assert.equal(s.provider.warnings?.().length, 1);
+  assert.ok(s.logs.some((l) => l.includes("detención:")));
+  assert.ok(s.logs.some((l) => l.includes("fuera del rango")));
+  assert.ok(movements.length > 0);
+});
+
+test("paginación: el control puede ser un botón", async () => {
+  const s = setup({ moreRole: "button" });
+  await run(s, RANGE);
+  assert.deepEqual(s.clicked, [String(SAN_MORE_LINK)]);
+});
+
+test("paginación: el banco no tiene más páginas: sin aviso en warnings()", async () => {
+  const s = setup();
+  await run(s, { from: "2026-01-01", to: "2026-10-31" });
+  assert.deepEqual(s.provider.warnings?.(), []);
+  assert.ok(s.logs.some((l) => l.includes("el banco no tiene más páginas")));
 });
 
 test("solo se clica lo permitido", async () => {
@@ -520,12 +627,12 @@ test("solo se clica lo permitido", async () => {
   const targets: SanTarget[] = ["topTrigger", "topOption", "topClose", "productsGroup", "productItem"];
   assert.ok(s.uiClicks.length >= 2);
   assert.ok(s.uiClicks.every((t) => targets.includes(t)));
-  assert.deepEqual(s.clicked, [SAN_MORE_LINK_NAME]);
+  assert.deepEqual(s.clicked, [String(SAN_MORE_LINK)]);
   assert.ok(s.clicked.every((n) => !(SAN_NEVER_CLICK as readonly string[]).includes(n)));
 });
 
 test("el código no usa teclado ni «Lo quiero»", () => {
-  for (const f of ["ui.ts", "session.ts", "index.ts", "promo.ts"]) {
+  for (const f of ["ui.ts", "session.ts", "index.ts", "promo.ts", "login.ts"]) {
     const src = readFileSync(`scripts/bank-sync/providers/santander-es/${f}`, "utf8");
     const bads = ["keyboard", ".press(", ".fill(", ".type(", "Lo quiero"];
     if (f === "ui.ts") {
@@ -535,4 +642,24 @@ test("el código no usa teclado ni «Lo quiero»", () => {
       assert.ok(!src.includes(bad), `${f}: ${bad}`);
     }
   }
+});
+
+test("login-ui.ts solo escribe con pressSequentially y sin accesos prohibidos", () => {
+  const src = readFileSync("scripts/bank-sync/providers/santander-es/login-ui.ts", "utf8");
+  for (const bad of [
+    "keyboard",
+    ".press(",
+    ".fill(",
+    ".type(",
+    "dispatchEvent",
+    ".mouse.",
+    "localStorage",
+    "sessionStorage",
+    "document.cookie",
+    "fetch(",
+    "Lo quiero",
+  ]) {
+    assert.ok(!src.includes(bad), bad);
+  }
+  assert.ok(src.includes("pressSequentially("));
 });

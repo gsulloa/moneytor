@@ -51,3 +51,13 @@ export function sourceLabel(source: string | null): string | null {
   }
   return source;
 }
+
+/** Proveedor de bank-sync al que corresponde cada formato de archivo (misma cuenta, misma clave de enlace). */
+export const BANK_FORMAT_PROVIDERS: Record<BankFormatId, BankSyncProviderId> = {
+  "santander-es": "santander-es",
+};
+
+/** Orígenes `import:<formato>` del mismo banco que `provider` (p. ej. santander-es → ["import:santander-es"]). */
+export function importSourcesForProvider(provider: string): string[] {
+  return BANK_FORMAT_IDS.filter((id) => BANK_FORMAT_PROVIDERS[id] === provider).map(importSource);
+}

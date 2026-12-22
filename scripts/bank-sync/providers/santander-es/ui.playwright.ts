@@ -9,6 +9,7 @@ import type { Page } from "playwright";
 import type { Logger } from "../../core/provider.ts";
 import { SAN_ORIGIN } from "./config.ts";
 import { dismissPromoWith, navigateToAccountsWith } from "./session.ts";
+import { createSanLoginUi } from "./login-ui.ts";
 import { createSanUi } from "./ui.ts";
 
 const log: Logger = {
@@ -59,6 +60,30 @@ const NOOP = async (): Promise<void> => {};
 const TOP_BAR = (option: string) => `<nav aria-label="mainMenuContainer"><button>Menú</button><a href="#">Inicio</a>
   <button aria-expanded="false" onclick="document.getElementById('d').hidden=false;this.setAttribute('aria-expanded','true')">Cuentas</button>
   <a href="#">Tarjetas</a><div id="d" hidden>${option}</div></nav>`;
+
+/** Formulario de login inventado con combobox propio (no <select>); `popup` es el desplegable. */
+const LOGIN_FORM = (popup: string, label = "NIF") => `<main><h1>Bienvenido a Santander</h1>
+  <p>Tipo y número de documento</p>
+  <div id="cb" role="combobox" tabindex="0" aria-label="Documento seleccionado ${label}" aria-expanded="false"
+    onclick="window.opened=(window.opened||0)+1;document.getElementById('pop').hidden=false"><p>${label}</p></div>
+  ${popup}
+  <input type="text" aria-label="Número de documento"><span>Clave de acceso</span><input type="password" aria-label="Clave de acceso">
+  <label><input type="checkbox" onclick="window.remember=true"> Recordar usuario</label>
+  <a href="#" onclick="window.forgot=true">Olvidé mis credenciales</a>
+  <button>Acceso</button><button onclick="window.newAlta=true">Inicia nueva alta</button></main>
+  <script>for (const el of document.querySelectorAll('[data-pick]')) el.addEventListener('click', () => {
+    const v = el.getAttribute('data-pick'); const cb = document.getElementById('cb');
+    cb.setAttribute('aria-label', 'Documento seleccionado ' + v); cb.firstElementChild.textContent = v;
+    document.getElementById('pop').hidden = true; window.picked = v; });</script>`;
+const POPUP_ROLES = `<div id="pop" role="listbox" hidden><div role="option" data-pick="NIF">NIF</div>
+  <div role="option" data-pick="NIE">NIE</div><div role="option" data-pick="Pasaporte">Pasaporte</div></div>`;
+const POPUP_LI = `<ul id="pop" hidden><li data-pick="NIF">NIF</li><li data-pick="NIE">NIE</li><li data-pick="Pasaporte">Pasaporte</li></ul>`;
+
+/** Popup sin rol ni ARIA (aria-hidden) bajo el combobox, más un «NIE» en el pie fuera de la zona. */
+const POPUP_HIDDEN = `<div id="pop" aria-hidden="true" hidden style="position:absolute;width:250px;height:250px;background:#fff">
+  <div data-pick="NIF">NIF</div><div data-pick="CIF">CIF</div><div data-pick="NIE">NIE</div>
+  <div data-pick="Pasaporte">Pasaporte</div><div data-pick="Usuario">Usuario</div></div>
+  <div style="height:900px"></div><footer><span onclick="window.footerNie=true">NIE</span></footer>`;
 
 async function main(): Promise<void> {
   const browser = await chromium.launch();
@@ -208,6 +233,51 @@ async function main(): Promise<void> {
       });
       assert.equal(r, "closed_by_user");
       assert.equal(await page.evaluate("window.accepted"), undefined);
+    });
+    for (const [name, popup] of [
+      ["listbox/option", POPUP_ROLES],
+      ["ul/li sin role", POPUP_LI],
+    ] as const) {
+      await run(`12) login: combobox propio con popup ${name}`, async (page) => {
+        await open(page, home(LOGIN_FORM(popup)));
+        const ui = createSanLoginUi(page);
+        assert.deepEqual(await ui.findForm(3_000), { docType: true, document: true, password: true, submit: true });
+        assert.equal(await ui.selectedDocType(), "NIF");
+        // ya muestra el tipo pedido: no se abre
+        assert.equal(await ui.selectDocType("NIF", 5_000), true);
+        assert.equal(await page.evaluate("window.opened"), undefined);
+        assert.equal(await ui.selectDocType("NIE", 5_000), true);
+        assert.equal(await page.evaluate("window.picked"), "NIE");
+        assert.equal(await ui.selectedDocType(), "NIE");
+        for (const k of ["newAlta", "forgot", "remember"]) assert.equal(await page.evaluate(`window.${k}`), undefined);
+      });
+    }
+    await run("12b) login: popup aria-hidden sin roles, solo texto visible bajo el combobox", async (page) => {
+      await open(page, home(LOGIN_FORM(POPUP_HIDDEN)));
+      const ui = createSanLoginUi(page);
+      assert.equal(await ui.selectDocType("NIE", 5_000), true);
+      assert.equal(await page.evaluate("window.picked"), "NIE");
+      assert.equal(await ui.selectedDocType(), "NIE");
+      assert.equal(await page.evaluate("window.footerNie"), undefined);
+      for (const k of ["newAlta", "forgot", "remember"]) assert.equal(await page.evaluate(`window.${k}`), undefined);
+    });
+    await run("12c) login: texto solo fuera de la zona no se clica", async (page) => {
+      await open(
+        page,
+        home(LOGIN_FORM(`<div style="height:900px"></div><footer><span onclick="window.footerNie=true">NIE</span></footer>`)),
+      );
+      const ui = createSanLoginUi(page);
+      assert.equal(await ui.selectDocType("NIE", 3_000), false);
+      assert.equal(await page.evaluate("window.footerNie"), undefined);
+      const html = (await ui.popupHtml?.()) ?? "";
+      assert.ok(!html.includes("NIE"));
+    });
+    await run("13) login: sin opciones válidas devuelve false sin clics fuera del popup", async (page) => {
+      await open(page, home(LOGIN_FORM(`<ul id="pop" hidden><li data-pick="NIF">NIF</li></ul>`)));
+      const ui = createSanLoginUi(page);
+      assert.equal(await ui.selectDocType("Pasaporte", 3_000), false);
+      assert.equal(await page.evaluate("window.newAlta"), undefined);
+      assert.equal(await page.evaluate("window.forgot"), undefined);
     });
   } finally {
     await browser.close();

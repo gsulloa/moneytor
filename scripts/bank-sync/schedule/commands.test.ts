@@ -123,10 +123,7 @@ test("install real con fake runner", async () => {
   assert.equal(statSync(paths.config).mode & 0o777, 0o600);
   const verbs = runner.runs.map((c) => c.args[0]);
   assert.deepEqual(verbs, [
-    "find-generic-password",
-    "find-generic-password",
-    "find-generic-password",
-    "find-generic-password",
+    ...Array<string>(7).fill("find-generic-password"),
     "bootout",
     "enable",
     "bootstrap",
@@ -151,7 +148,7 @@ test("install con TTY: guarda credenciales y despausa", async () => {
   const { deps, runner, paths } = setup({ isTty: true, ask: async () => "s" });
   writeState(paths.state, setPause(emptyState(), "bancochile", { since: "x", code: "auth" }));
   await install(opts(), deps);
-  assert.equal(runner.interactives.length, 4);
+  assert.equal(runner.interactives.length, 7);
   for (const c of runner.interactives) assert.equal(c.args.at(-1), "-w");
   assert.equal(providerState(readState(paths.state), "bancochile").paused, null);
 });
@@ -185,10 +182,10 @@ test("uninstall", async () => {
   assert.equal(runner.runs.filter((c) => c.args[0] === "delete-generic-password").length, 0);
 });
 
-test("uninstall --forget-credentials borra 4 credenciales", async () => {
+test("uninstall --forget-credentials borra las 7 credenciales", async () => {
   const { deps, runner } = setup();
   await uninstall({ forgetCredentials: true, dryRun: false }, deps);
-  assert.equal(runner.runs.filter((c) => c.args[0] === "delete-generic-password").length, 4);
+  assert.equal(runner.runs.filter((c) => c.args[0] === "delete-generic-password").length, 7);
 });
 
 test("status", async () => {

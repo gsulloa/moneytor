@@ -17,7 +17,7 @@ import { schedulePaths, SYNC_ENTRY } from "./constants.ts";
 import { CREDENTIAL_FIELDS } from "./keychain.ts";
 import { createNotifier, createPrintingNotifier } from "./notify.ts";
 import { formatCmd } from "./plist.ts";
-import { runScheduled } from "./run.ts";
+import { childArgs, runScheduled } from "./run.ts";
 import { providerState, readState } from "./state.ts";
 import {
   createChildSpawner,
@@ -104,7 +104,7 @@ async function main(argv: string[]): Promise<number> {
           out(
             `  ${env} ${formatCmd({
               cmd: config.nodePath,
-              args: [config.tsxCli, SYNC_ENTRY, p, "--email", config.email, "--commit", "--save-session", "--json-events"],
+              args: childArgs(config, p),
             })}`,
           );
         }

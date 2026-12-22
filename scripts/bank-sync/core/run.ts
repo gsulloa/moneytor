@@ -3,7 +3,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { addDays } from "../../../src/lib/periods.ts";
-import { nameKey } from "../../../src/lib/import.ts";
+import { formatIsoDmy, nameKey } from "../../../src/lib/import.ts";
+import {
+  bankSyncSource,
+  importSourcesForProvider,
+} from "../../../src/lib/transaction-source.ts";
 import type { CommonArgs } from "./args.ts";
 import { buildCategorizer, parseRules, UNCATEGORIZED_CATEGORY_NAME } from "./categorize.ts";
 import type { SyncRule } from "./categorize.ts";
@@ -45,6 +49,7 @@ import {
   renderPlanTable,
   renderProviderNotes,
   renderReviews,
+  renderSiblingSkips,
   renderSummary,
   renderUncategorizedHint,
   renderUnlinked,
@@ -52,6 +57,7 @@ import {
 import {
   createAccountWithLink,
   findExistingExternalKeys,
+  findLastImportedDate,
   findUserIdByEmail,
   listAccountLinks,
   listAllUserAccountLinks,
@@ -66,6 +72,7 @@ import type { AccountLinkRow } from "./repo.ts";
 import { createSecretScrubber } from "./secrets.ts";
 import type { SecretScrubber } from "./secrets.ts";
 import { suggestAccount } from "./text.ts";
+import { sinceLastImportRange } from "./window.ts";
 
 export type RunOptions = {
   providerId: ProviderId;
@@ -121,7 +128,7 @@ export async function runSync(
   const scrubber = deps?.scrubber ?? createSecretScrubber();
   const log = createLogger(scrubber, { debug: env.BANK_SYNC_DEBUG === "1" });
   const { common } = opts;
-  const { range } = common;
+  let range = common.range;
   const out = (text: string) => {
     if (text) writeOut(scrubber, text);
   };
@@ -143,6 +150,29 @@ export async function runSync(
         "user_not_found",
         `No existe un usuario de moneytor con el email ${common.email}. Entra una vez a la app con ese email de Google y vuelve a intentar. No se escribió nada.`,
       );
+    }
+
+    // Ventana por defecto del proveedor (p. ej. desde el último movimiento importado).
+    if (provider.defaultWindow === "since-last-import") {
+      let last: string | null = null;
+      if (!common.fromExplicit) {
+        const active = (await listAccountLinks(db, userId, opts.providerId)).filter(
+          (l) => !l.archived,
+        );
+        last = await findLastImportedDate(
+          db,
+          userId,
+          active.map((l) => l.accountId),
+          [bankSyncSource(opts.providerId), ...importSourcesForProvider(opts.providerId)],
+        );
+      }
+      const w = sinceLastImportRange({
+        range: common.range,
+        fromExplicit: common.fromExplicit,
+        lastImported: last,
+      });
+      range = w.range;
+      log.info(`Ventana: ${formatIsoDmy(range.from)} a ${formatIsoDmy(range.to)} (${w.reason}).`);
     }
 
     const creds = await resolveParams(provider.params, opts.providerValues, {
@@ -179,6 +209,8 @@ export async function runSync(
       diagnostics,
       scrubber,
       emit: deps?.emit,
+      promptHidden: process.stdin.isTTY && !common.jsonEvents ? promptHidden : undefined,
+      promptText: process.stdin.isTTY && !common.jsonEvents ? (q) => getReader().ask(q) : undefined,
     });
     const { ctx } = created;
     dispose = created.dispose;
@@ -342,6 +374,7 @@ export async function runSync(
       fxHistory,
       providerLabel: provider.label,
       providerId: opts.providerId,
+      siblingSources: importSourcesForProvider(opts.providerId),
       categorize: (type, description) => categorizer.categorize(type, description),
     });
     for (const w of categorizer.warnings) log.warn(w);
@@ -366,6 +399,7 @@ export async function runSync(
     out(renderPlanTable(plan));
     out(renderReviews(plan));
     out(renderProviderNotes(provider.label, provider.notes?.() ?? []));
+    out(renderSiblingSkips(plan));
     out(renderSummary(plan.counts, false));
     const uncategorized = plan.creates.filter((c) => c.category.via === "respaldo").length;
     out(renderUncategorizedHint(uncategorized, { hasRules, committed: false }));
@@ -426,6 +460,7 @@ export async function runSync(
       out("Movimientos enlazados (no se creó importación; no hay nada que deshacer).");
     }
     if (result.importId !== null || result.linked > 0) {
+      out(renderSiblingSkips(plan));
       out(renderSummary(plan.counts, true));
       out(renderUncategorizedHint(uncategorized, { hasRules, committed: true }));
     }

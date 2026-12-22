@@ -11,6 +11,26 @@ export function normalizeDescription(s: string): string {
     .trim();
 }
 
+/** Largo mínimo del prefijo para considerar iguales dos glosas (notas recortadas). */
+export const GLOSA_PREFIX_MIN = 16;
+
+/** Glosa para comparar entre vías: normalizeDescription + todo lo que no sea A-Z/0-9 → un espacio, trim. null → "". */
+export function glosaKey(s: string | null | undefined): string {
+  return normalizeDescription(s ?? "")
+    .replace(/[^A-Z0-9]+/g, " ")
+    .trim();
+}
+
+/** true si ambas claves no están vacías y son iguales, o la más corta tiene ≥ 16 caracteres y la larga empieza por ella. */
+export function sameGlosa(a: string | null | undefined, b: string | null | undefined): boolean {
+  const ka = glosaKey(a);
+  const kb = glosaKey(b);
+  if (ka === "" || kb === "") return false;
+  if (ka === kb) return true;
+  const [short, long] = ka.length <= kb.length ? [ka, kb] : [kb, ka];
+  return short.length >= GLOSA_PREFIX_MIN && long.startsWith(short);
+}
+
 /**
  * Clave de comercio: descarta los tokens con dígitos y todo carácter que no sea A-Z, Ñ o espacio.
  * null si queda con menos de 3 caracteres.

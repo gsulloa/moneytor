@@ -9,6 +9,7 @@ import type { ScheduleConfig } from "./config.ts";
 import {
   DEFAULT_KEEP_DAYS,
   DEFAULT_TIMES,
+  LAUNCH_CHROME_SCHEDULED,
   LAUNCHD_LABEL,
   SCHEDULABLE_PROVIDERS,
   SCHEDULE_LABELS,
@@ -17,7 +18,7 @@ import {
   tsxCliPath,
 } from "./constants.ts";
 import type { SchedulableProviderId } from "./constants.ts";
-import { addArgs, CREDENTIAL_FIELDS, deleteArgs, findArgs, hasCredential } from "./keychain.ts";
+import { addArgs, CREDENTIAL_FIELDS, CREDENTIAL_SUMMARY, deleteArgs, findArgs, hasCredential } from "./keychain.ts";
 import { checkChromium, describeChromium, ensureChromium, playwrightInstallCmd } from "./chromium.ts";
 import type { ChromiumProbe } from "./chromium.ts";
 import { bootoutCmd, bootstrapCmd, buildPlist, enableCmd, formatCmd, parseLaunchctlPrint, printCmd } from "./plist.ts";
@@ -121,20 +122,19 @@ export async function install(o: InstallOptions, d: CommandDeps): Promise<number
     }
     const answer = (
       await d.ask(
-        `¿${all ? "Actualizar" : "Guardar"} RUT y clave de ${label} en el Llavero? [${all ? "s/N" : "S/n"}] `,
+        `¿${all ? "Actualizar" : "Guardar"} ${CREDENTIAL_SUMMARY[p]} de ${label} en el Llavero? [${all ? "s/N" : "S/n"}] `,
       )
     )
       .trim()
       .toLowerCase();
     const accepted = all ? answer === "s" || answer === "si" || answer === "sí" : answer !== "n" && answer !== "no";
     if (!accepted) continue;
-    out("Escribe el RUT cuando security pida «password data for new item» (dos veces).");
     let ok = true;
     for (const f of fields) {
-      if (f.account === "password") out("Ahora escribe la clave (dos veces).");
+      out(f.hint);
       const code = await d.runner.interactive(addArgs(p, f));
       if (code !== 0) {
-        out(`Error: security no pudo guardar ${f.account === "rut" ? "el RUT" : "la clave"} de ${label} (código ${code}).`);
+        out(`Error: security no pudo guardar ${f.what} de ${label} (código ${code}).`);
         ok = false;
         break;
       }
@@ -172,7 +172,7 @@ export async function install(o: InstallOptions, d: CommandDeps): Promise<number
     );
   }
 
-  const modesLine = `Modo del navegador: ${providers.map((p) => `${SCHEDULE_LABELS[p]}: ${modes[p] === "headful" ? "con ventana" : "sin ventana"}`).join(", ")}.`;
+  const modesLine = `Modo del navegador: ${providers.map((p) => `${SCHEDULE_LABELS[p]}: ${LAUNCH_CHROME_SCHEDULED.includes(p) ? "con ventana (Google Chrome, --launch-chrome)" : modes[p] === "headful" ? "con ventana" : "sin ventana"}`).join(", ")}.`;
 
   if (o.dryRun) {
     out(modesLine);
@@ -327,7 +327,9 @@ export async function status(d: CommandDeps): Promise<number> {
     const label = SCHEDULE_LABELS[p];
     const ps = providerState(state, p);
     d.out(`${label}:`);
-    d.out(`  Navegador: ${modeFor(config, p) === "headful" ? "con ventana (headful)" : "sin ventana (headless)"}`);
+    d.out(
+      `  Navegador: ${LAUNCH_CHROME_SCHEDULED.includes(p) ? "con ventana (Google Chrome, --launch-chrome)" : modeFor(config, p) === "headful" ? "con ventana (headful)" : "sin ventana (headless)"}`,
+    );
     if (ps.lastRun) {
       const at = new Date(ps.lastRun.at);
       d.out(
@@ -338,7 +340,7 @@ export async function status(d: CommandDeps): Promise<number> {
     }
     if (ps.paused) {
       d.out(`  Pausado desde ${ps.paused.since} (${ps.paused.code}).`);
-      d.out(`  Corre a mano: pnpm bank-sync ${p} --email ${config.email} --headful --save-session`);
+      d.out(`  Corre a mano: pnpm bank-sync ${p} --email ${config.email} ${LAUNCH_CHROME_SCHEDULED.includes(p) ? "--launch-chrome" : "--headful --save-session"}`);
       d.out(`  Luego reanuda: pnpm bank-sync:schedule resume ${p}`);
     }
     const has = [];
