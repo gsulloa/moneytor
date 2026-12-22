@@ -4,7 +4,9 @@ import { test } from "node:test";
 import { BankSyncError } from "../../core/errors.ts";
 import type { DateRange } from "../../core/provider.ts";
 import {
+  accrualDirection,
   activityDirection,
+  activityFields,
   activitySummary,
   diagPathTemplate,
   discoverJars,
@@ -16,6 +18,8 @@ import {
   detailUrl,
   formatWiseAmount,
   gatewayPathTemplate,
+  isAccrualCharge,
+  isInterbalance,
   isLoggedInUrl,
   jarSlug,
   matchActivitiesUrl,
@@ -27,6 +31,7 @@ import {
   parseWiseMode,
   scrubWebCapture,
   splitWindow,
+  titleTarget,
   webAccounts,
 } from "./web-parse.ts";
 import type { WebBalance, WiseActivity } from "./web-parse.ts";
@@ -353,4 +358,84 @@ test("diagPathTemplate", () => {
 test("activitySummary", () => {
   const acts = parseActivities(fx("activities-bs11.json"));
   assert.equal(activitySummary(acts[1]), "1.800,00 EUR (2.160.000 CLP) · TRANSFER");
+});
+
+// --- #19: movimientos internos con jars y cargos del saldo remunerado ---
+
+test("isInterbalance / isAccrualCharge", () => {
+  assert.ok(isInterbalance(act({ resource: { type: "BALANCE_TRANSACTION", id: "1" } })));
+  assert.ok(isInterbalance(act({ type: "INTERBALANCE" })));
+  assert.ok(isAccrualCharge(act({ resource: { type: "ACCRUAL_CHARGE", id: "1" } })));
+  assert.ok(isAccrualCharge(act({ type: "BALANCE_ASSET_FEE" })));
+  for (const a of [act({ type: "CONVERSION" }), act({ type: "TRANSFER", resource: { type: "TRANSFER", id: 1 } })]) {
+    assert.equal(isInterbalance(a), false);
+    assert.equal(isAccrualCharge(a), false);
+  }
+});
+
+test("titleTarget", () => {
+  assert.deepEqual(titleTarget(act({ shortTitle: "A <strong>EUR Bote</strong>" })), {
+    dir: "to",
+    name: "EUR Bote",
+  });
+  assert.equal(titleTarget(act({ title: "De <strong>X</strong>" })).dir, "from");
+  assert.equal(titleTarget(act({ title: "<strong>X</strong>" })).dir, null);
+  assert.deepEqual(titleTarget(act()), { dir: null, name: "" });
+});
+
+test("accrualDirection", () => {
+  assert.equal(accrualDirection(act(), "+"), "in");
+  assert.equal(accrualDirection(act(), "-"), "out");
+  assert.equal(accrualDirection(act({ type: "BALANCE_ASSET_FEE" }), null), "out");
+  assert.equal(accrualDirection(act({ type: "BALANCE_INTEREST", category: "GENERAL" }), null), "in");
+  assert.equal(accrualDirection(act({ type: "ACCRUAL", category: "GENERAL" }), null), null);
+});
+
+test("namedJar tolerante con el código de moneda del jar", () => {
+  const accounts = webAccounts("123456789", [
+    { id: 2001, currency: "EUR", type: "STANDARD", name: null },
+    { id: 2002, currency: "EUR", type: "SAVINGS", name: "EUR Bote" },
+  ]);
+  const r = namedJar(act({ type: "INTERBALANCE", shortTitle: "A <strong>Bote</strong>" }), accounts);
+  assert.equal(r?.jar.jarName, "EUR Bote");
+  assert.equal(r?.from, false);
+  const c = namedJar(
+    act({ resource: { type: "ACCRUAL_CHARGE", id: "1" }, shortTitle: "<strong>Bote</strong>" }),
+    accounts,
+  );
+  assert.equal(c?.jar.jarName, "EUR Bote");
+});
+
+test("namedJar no relaja el calce para pagos a destinatarios", () => {
+  const accounts = webAccounts("123456789", [
+    { id: 2001, currency: "EUR", type: "STANDARD", name: null },
+    { id: 2002, currency: "EUR", type: "SAVINGS", name: "EUR Bote" },
+  ]);
+  for (const a of [
+    act({ type: "TRANSFER", shortTitle: "A <strong>Bote</strong>" }),
+    act({ type: "CARD_TRANSACTION", title: "<strong>Bote</strong>" }),
+  ]) {
+    assert.equal(namedJar(a, accounts), null);
+  }
+});
+
+test("discoverJars incluye movimientos internos pero no cargos", () => {
+  const found = discoverJars(parseActivities(fx("activities-jar-19.json")));
+  assert.deepEqual(found, [
+    { id: null, currency: "EUR", type: "SAVINGS", name: "EUR Bote" },
+    { id: null, currency: "EUR", type: "SAVINGS", name: "Ahorro Viaje" },
+  ]);
+});
+
+test("activityFields", () => {
+  const [first] = parseActivities(fx("activities-jar-19.json"));
+  const text = activityFields(first);
+  for (const part of [
+    "tipo INTERBALANCE",
+    "recurso BALANCE_TRANSACTION",
+    "monto sin signo",
+    "sin monto secundario",
+  ]) {
+    assert.ok(text.includes(part), part);
+  }
 });

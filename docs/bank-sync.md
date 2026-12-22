@@ -921,7 +921,7 @@ Si no hay sesión, el script avisa y espera hasta 3 minutos a que inicies sesió
   deducen de las actividades (con aviso). Con `--capture`, si el JSON de `/home` no calza se guarda
   `launchpad-shape.json` con solo claves y tipos (sin valores) para ajustar el parser.
   Si no llegan, se usan las monedas de los movimientos (con aviso) y los **jars
-  deducidos** de `shortTitle` de las actividades («A **EUR Bote**»), que se ofrecen en `--link`.
+  deducidos** de `shortTitle` de las actividades, incluidos los movimientos internos («A **EUR Bote**»), que se ofrecen en `--link`.
   Con `--capture`, `gateway-paths.json` agrupa por fase (`byPhase.home`, `activities`, `details`) todas
   las llamadas `xhr`/`fetch` a wise.com, para encontrar la ruta real de los balances.
 - Los movimientos: el script hace `page.goto` a `wise.com/all-transactions?from=…&to=…` por ventana
@@ -1007,14 +1007,28 @@ ingreso.
   pagada, se asigna a ese destinatario con el monto pagado como `counterAmount` (se avisa como
   deducido). Si no, queda en `review` con el motivo «Sin detalle de Wise…» en la cuenta Wise, o, si no
   hay cuenta, solo en la lista. Al final de la corrida aparece «Wise: actividades que no se importaron
-  automáticamente…» con fecha, montos y motivo (sin nombres; se omiten cancelados y fuera de rango).
+  automáticamente…» con fecha, montos y motivo (se omiten cancelados y fuera de rango).
   Los envíos de la misma moneda sin detalle siguen siendo un egreso del balance.
 - **Envío pagado con saldo:** egreso en el balance de origen. Si el destinatario está enlazado, se
   importa también su ingreso y queda como transferencia; con comisión en la misma moneda, la comisión
   va aparte como gasto (`COMISION WISE TRANSFERENCIA`).
 - **Carga completada:** ingreso en el balance o jar de destino (`CARGA DE SALDO WISE A EUR BOTE -
   550.000 CLP`), que se empareja con el traspaso de tu banco chileno.
-- **Conversiones y movimientos entre balances o jars:** transferencia con el mismo id en las dos patas.
+- **Conversiones entre balances:** transferencia con el mismo id en las dos patas.
+- **Movimientos internos con jars** (`BALANCE_TRANSACTION`, `type INTERBALANCE`): transferencia con el
+  mismo id (`BALANCE_TRANSACTION:<id>`) en las dos patas; la dirección sale del prefijo del título
+  (`A`/`De`) y el jar de su nombre. Si el nombre no calza y hay un solo jar en la moneda, se asigna a
+  ese jar con aviso; si no, queda en `review` en el saldo principal. Lo ya importado da `skip:existing`.
+- **Cargos del saldo remunerado** (`ACCRUAL_CHARGE`, `type BALANCE_ASSET_FEE`): gasto
+  `COMISION SALDO REMUNERADO` (o ingreso `INTERESES SALDO REMUNERADO` con signo `+`) en el jar nombrado
+  o en el saldo principal (ej. `0,07 EUR`); si no se sabe la cuenta o la dirección, queda en `review`
+  con el motivo. La glosa no lleva «WISE» a propósito: así no se empareja como transferencia.
+  Si el título nombra «Wise Assets» (el emisor del saldo remunerado, no un jar), va al jar único de esa
+  moneda sin revisión y con una nota; con varios jars o ninguno queda en `review`.
+- Lo que queda en `review` solo aparece en «En revisión»; la lista «actividades que no se importaron
+  automáticamente» incluye únicamente lo que no generó movimiento (o se asignó con aviso).
+- **Dirección no reconocible:** el listado final muestra tipo, recurso, icono, descripción, categoría,
+  signo y título de cada actividad (salida local); el aviso agrupa por tipo.
 - **Pagos con tarjeta:** egreso en el balance cobrado, con la moneda original en la glosa.
 - **Cancelados:** no se importan. La devolución de una carga cancelada llega a tu banco como abono
   normal.

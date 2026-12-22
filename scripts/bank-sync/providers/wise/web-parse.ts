@@ -215,6 +215,77 @@ export function isConversion(a: WiseActivity): boolean {
   );
 }
 
+/** Movimiento interno entre balances propios (p. ej. saldo principal ↔ jar), #19. */
+export function isInterbalance(a: WiseActivity): boolean {
+  return a.resource?.type === "BALANCE_TRANSACTION" || a.type === "INTERBALANCE";
+}
+
+/** Cargo o abono del saldo remunerado (comisión del activo o intereses), #19. */
+export function isAccrualCharge(a: WiseActivity): boolean {
+  return a.resource?.type === "ACCRUAL_CHARGE" || a.type === "BALANCE_ASSET_FEE";
+}
+
+/** El título nombra al emisor del saldo remunerado («Wise Assets Europe»), que no es un jar. */
+export function namesWiseAssets(a: WiseActivity): boolean {
+  return [a.shortTitle, a.title, a.description].some(
+    (t) => !!t && /wise\s+assets/.test(normText(stripTags(t))),
+  );
+}
+
+/** Prefijo de dirección y texto nombrado del título («A <strong>X</strong>»). */
+export function titleTarget(a: WiseActivity): { dir: "to" | "from" | null; name: string } {
+  const text = [a.shortTitle, a.title].find((t) => t && t.trim() !== "");
+  if (!text) return { dir: null, name: "" };
+  const plain = normText(stripTags(text));
+  const dir = /^(a|to)\s/.test(plain) ? "to" : /^(de|desde|from)\s/.test(plain) ? "from" : null;
+  const strong = /<strong>([\s\S]*?)<\/strong>/i.exec(text);
+  const name = strong
+    ? stripTags(strong[1])
+    : stripTags(text).replace(/^(a|to|de|desde|from)\s+/i, "");
+  return { dir, name: name.trim() };
+}
+
+/** Dirección de un cargo o abono del saldo remunerado, que no trae signo. */
+export function accrualDirection(
+  a: WiseActivity,
+  sign: "+" | "-" | null,
+): "in" | "out" | null {
+  if (sign === "+") return "in";
+  if (sign === "-") return "out";
+  const thumb = normText(a.thumbnail ?? "");
+  if (thumb === "icon://in") return "in";
+  if (thumb === "icon://out") return "out";
+  const type = (a.type ?? "").toUpperCase();
+  if (type.includes("FEE") || normText(a.category ?? "") === "bills" || thumb === "icon://receipt") {
+    return "out";
+  }
+  if (type.includes("INTEREST")) return "in";
+  return null;
+}
+
+/** Campos de una actividad para diagnosticar una clasificación fallida (salida local). */
+export function activityFields(a: WiseActivity): string {
+  const parts: string[] = [];
+  if (a.type) parts.push(`tipo ${a.type}`);
+  if (a.resource?.type) parts.push(`recurso ${a.resource.type}`);
+  if (a.thumbnail) parts.push(`icono ${a.thumbnail.startsWith("http") ? "url" : a.thumbnail}`);
+  const desc = stripTags(a.description ?? "").trim();
+  parts.push(desc ? `descripción «${desc}»` : "sin descripción");
+  if (a.category) parts.push(`categoría ${a.category}`);
+  if (a.primaryAmount) {
+    try {
+      const sign = parseWiseAmount(a.primaryAmount).sign;
+      parts.push(`monto ${sign === "+" ? "con signo +" : sign === "-" ? "con signo -" : "sin signo"}`);
+    } catch {
+      parts.push("monto ilegible");
+    }
+  }
+  parts.push(a.secondaryAmount ? "con monto secundario" : "sin monto secundario");
+  const title = stripTags(a.shortTitle ?? a.title ?? "").trim();
+  if (title) parts.push(`título «${title.length > 40 ? `${title.slice(0, 39)}…` : title}»`);
+  return parts.join(", ");
+}
+
 const OUT_WORDS = new Set(["enviado", "gastado", "pagado", "retirado", "cargado"]);
 const IN_WORDS = new Set(["recibido", "anadido", "dinero anadido", "reembolsado", "devuelto"]);
 
@@ -448,6 +519,9 @@ export function namedJar(
 ): { jar: WalletAccount; from: boolean } | null {
   const jars = accounts.filter((x) => x.balanceType === "SAVINGS" && x.jarName);
   if (jars.length === 0) return null;
+  // La tolerancia con el prefijo de moneda solo aplica a movimientos propios (#19): en
+  // otros tipos «Bote» puede ser un destinatario y no debe calzar con «EUR Bote».
+  const tolerant = isInterbalance(a) || isAccrualCharge(a);
   for (const text of [a.shortTitle, a.title]) {
     if (!text || text.trim() === "") continue;
     const strong = /<strong>([\s\S]*?)<\/strong>/i.exec(text);
@@ -458,12 +532,19 @@ export function namedJar(
     for (const jar of jars) {
       const name = normText(jar.jarName ?? "");
       const withCur = normText(`${jar.currency} ${jar.jarName}`);
+      const cur = normText(jar.currency);
+      const stripCur = (v: string) => (v.startsWith(`${cur} `) ? v.slice(cur.length + 1) : null);
+      const bareName = stripCur(name);
       if (
         inner === name ||
         inner === withCur ||
         (inner === "" && (bare === name || bare === withCur)) ||
         bare === name ||
-        bare === withCur
+        bare === withCur ||
+        (tolerant &&
+          ((bareName !== null && (inner === bareName || bare === bareName)) ||
+            stripCur(inner) === name ||
+            stripCur(bare) === name))
       ) {
         return { jar, from };
       }
@@ -601,7 +682,7 @@ export function activitySummary(a: WiseActivity): string {
 const JAR_DEPOSIT_RE = /^(?:a|to)\s+<strong>(.+?)<\/strong>\s*$/i;
 const JAR_CONVERSION_RE = /^(?:a|to|de|desde|from)\s+<strong>(.+?)<\/strong>\s*$/i;
 
-/** Jars deducidos desde `shortTitle` de depósitos y conversiones («A <strong>EUR Bote</strong>»). */
+/** Jars deducidos desde `shortTitle` de depósitos, conversiones y movimientos internos («A <strong>EUR Bote</strong>»). */
 export function discoverJars(
   acts: WiseActivity[],
   opts: { holderNames?: readonly string[] } = {},
@@ -611,7 +692,11 @@ export function discoverJars(
   const out: WebBalance[] = [];
   for (const a of acts) {
     const raw = a.shortTitle ?? "";
-    const re = isBalanceDeposit(a) ? JAR_DEPOSIT_RE : isConversion(a) ? JAR_CONVERSION_RE : null;
+    const re = isBalanceDeposit(a)
+      ? JAR_DEPOSIT_RE
+      : isConversion(a) || isInterbalance(a)
+        ? JAR_CONVERSION_RE
+        : null;
     if (!re) continue;
     const m = re.exec(raw.trim());
     if (!m) continue;

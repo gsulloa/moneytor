@@ -94,9 +94,8 @@ test("puente sin detalle y sin destinatario conocido: review con motivo", () => 
   assert.ok(std[0].movement.reviewReason?.includes("Sin detalle de Wise"));
   assert.equal(byExt(r.items, "TRANSFER:7000001:target").length, 0);
   assert.equal(r.recipients.length, 0);
-  assert.ok(
-    r.notes.some((n) => n.reason.includes("sin detalle de Wise") && n.date === "2025-08-30"),
-  );
+  // ya aparece en «En revisión»: no se repite en la lista de no importadas
+  assert.ok(!r.notes.some((n) => n.reason.includes("sin detalle de Wise") && n.date === "2025-08-30"));
   assert.ok(r.warnings.some((w) => w.includes("en revisión")));
 });
 
@@ -623,4 +622,202 @@ test("BS-11: pagado con saldo entre monedas usa el total pagado en la pata de sa
   const inn = byExt(r.items, "TRANSFER:7000010:target")[0];
   assert.deepEqual(inn.movement.counterAmount, { amountMinor: BigInt(186000), currency: "USD" });
   assert.ok(inn.movement.description.includes("COMISION WISE 10,00 USD"), inn.movement.description);
+});
+
+// --- #19: movimientos internos con jars y cargos del saldo remunerado ---
+
+const acts19 = parseActivities(fx("activities-jar-19.json"));
+const r19 = normalizeActivities(acts19, { range: R, accounts, details: new Map() });
+const legsOf = (items: WebItem[], id: string) => items.filter((i) => i.movement.externalId === id);
+
+test("#19: movimiento interno hacia el jar (dos patas con el mismo id)", () => {
+  const l = legsOf(r19.items, "BALANCE_TRANSACTION:7100001");
+  assert.equal(l.length, 2);
+  const out = l.find((i) => i.ref === STD);
+  const inn = l.find((i) => i.ref === JAR);
+  assert.equal(out?.movement.direction, "out");
+  assert.equal(inn?.movement.direction, "in");
+  assert.equal(out?.movement.amountMinor, BigInt(12000));
+  assert.equal(inn?.movement.amountMinor, BigInt(12000));
+  assert.equal(out?.movement.reviewReason, undefined);
+  assert.ok(out?.movement.description.includes("EUR BOTE"));
+});
+
+test("#19: movimiento interno desde el jar", () => {
+  const l = legsOf(r19.items, "BALANCE_TRANSACTION:7100002");
+  assert.equal(l.find((i) => i.ref === JAR)?.movement.direction, "out");
+  assert.equal(l.find((i) => i.ref === STD)?.movement.direction, "in");
+  assert.equal(l[0].movement.amountMinor, BigInt(4050));
+});
+
+test("#19: jar deducido cuando el título no calza y hay un único jar", () => {
+  const l = legsOf(r19.items, "BALANCE_TRANSACTION:7100003");
+  assert.equal(l.length, 2);
+  assert.equal(l.find((i) => i.ref === STD)?.movement.direction, "out");
+  assert.equal(l.find((i) => i.ref === JAR)?.movement.direction, "in");
+  assert.ok(l.every((i) => i.movement.reviewReason === undefined));
+  assert.ok(r19.notes.some((n) => n.reason.includes("único jar")));
+  assert.ok(r19.warnings.some((w) => w.includes("por deducción")));
+});
+
+test("#19: cargo del saldo remunerado en el jar nombrado", () => {
+  const l = legsOf(r19.items, "ACCRUAL_CHARGE:7100004");
+  assert.equal(l.length, 1);
+  assert.equal(l[0].ref, JAR);
+  assert.equal(l[0].movement.direction, "out");
+  assert.equal(l[0].movement.amountMinor, BigInt(7));
+  assert.equal(l[0].movement.reviewReason, undefined);
+  assert.ok(l[0].movement.description.startsWith("COMISION SALDO REMUNERADO"));
+  assert.equal(hasTransferHint(l[0].movement.description), false);
+});
+
+test("#19: cargo con cuenta incierta va a revisión en el saldo principal", () => {
+  const l = legsOf(r19.items, "ACCRUAL_CHARGE:7100005");
+  assert.equal(l.length, 1);
+  assert.equal(l[0].ref, STD);
+  assert.equal(l[0].movement.direction, "out");
+  assert.ok(l[0].movement.reviewReason?.includes("jar o en el saldo principal"));
+  assert.ok(!r19.notes.some((n) => n.reason.includes("jar o en el saldo principal")));
+  assert.ok(r19.warnings.some((w) => w.includes("saldo remunerado quedaron en revisión")));
+});
+
+test("#19: abono de intereses con signo +", () => {
+  const l = legsOf(r19.items, "ACCRUAL_CHARGE:7100006");
+  assert.equal(l[0].ref, JAR);
+  assert.equal(l[0].movement.direction, "in");
+  assert.equal(l[0].movement.amountMinor, BigInt(3));
+  assert.equal(l[0].movement.description, "INTERESES SALDO REMUNERADO EUR BOTE");
+});
+
+const assetsAct = (): WiseActivity => ({
+  ...acts19[3],
+  title: "<strong>Comisión de Wise Assets Europe</strong>",
+  shortTitle: "<strong>Comisión de Wise Assets Europe</strong>",
+});
+const jar2 = webAccounts("123456789", [
+  { id: 2001, currency: "EUR", type: "STANDARD", name: null },
+  { id: 2002, currency: "EUR", type: "SAVINGS", name: "EUR Bote" },
+  { id: 2003, currency: "EUR", type: "SAVINGS", name: "EUR Viaje" },
+]);
+
+test("#19: Wise Assets va al jar único sin revisión y con nota", () => {
+  const r = normalizeActivities([assetsAct()], { range: R, accounts, details: new Map() });
+  assert.equal(r.items.length, 1);
+  assert.equal(r.items[0].ref, JAR);
+  assert.equal(r.items[0].movement.direction, "out");
+  assert.equal(r.items[0].movement.reviewReason, undefined);
+  assert.ok(r.notes.some((n) => n.reason.includes("(Wise Assets) asignado a tu jar en EUR")));
+  assert.ok(!r.warnings.some((w) => w.includes("en revisión")));
+});
+
+test("#19: Wise Assets con varios jars en la moneda va a revisión", () => {
+  const r = normalizeActivities([assetsAct()], { range: R, accounts: jar2, details: new Map() });
+  assert.equal(r.items[0].ref, STD);
+  assert.ok(r.items[0].movement.reviewReason?.includes("hay varios jars en EUR"));
+});
+
+test("#19: Wise Assets sin jar va a revisión", () => {
+  const noJars = webAccounts("123456789", [{ id: 2001, currency: "EUR", type: "STANDARD", name: null }]);
+  const r = normalizeActivities([assetsAct()], { range: R, accounts: noJars, details: new Map() });
+  assert.equal(r.items[0].ref, STD);
+  assert.ok(r.items[0].movement.reviewReason?.includes("no hay un jar conocido en EUR"));
+});
+
+test("#19: título con jar conocido sigue yendo a ese jar", () => {
+  const r = normalizeActivities([acts19[3]], { range: R, accounts: jar2, details: new Map() });
+  assert.equal(r.items[0].ref, JAR);
+  assert.equal(r.items[0].movement.reviewReason, undefined);
+});
+
+test("#19: lo que queda en revisión no se repite en las notas", () => {
+  const r = normalizeActivities([acts19[4], assetsAct()], {
+    range: R,
+    accounts: jar2,
+    details: new Map(),
+  });
+  assert.equal(r.items.filter((i) => i.movement.reviewReason).length, 2);
+  assert.equal(r.notes.length, 0);
+});
+
+test("#19: ninguna actividad de la fixture queda sin dirección", () => {
+  assert.ok(!r19.warnings.some((w) => w.includes("sin dirección reconocible")));
+});
+
+test("#19: sin jars conocidos", () => {
+  const noJars = webAccounts("123456789", [{ id: 2001, currency: "EUR", type: "STANDARD", name: null }]);
+  const r = normalizeActivities(acts19, { range: R, accounts: noJars, details: new Map() });
+  const l = legsOf(r.items, "BALANCE_TRANSACTION:7100001");
+  assert.equal(l.length, 1);
+  assert.equal(l[0].ref, STD);
+  assert.equal(l[0].movement.direction, "out");
+  assert.ok(l[0].movement.reviewReason?.includes("no hay jars conocidos"));
+  const f = legsOf(r.items, "ACCRUAL_CHARGE:7100005");
+  assert.equal(f[0].ref, STD);
+  // el título nombra algo que no es la moneda ni un jar conocido: revisión
+  assert.ok(f[0].movement.reviewReason?.includes("no calza con ningún jar conocido"));
+});
+
+test("#19: título que nombra solo la moneda", () => {
+  const a: WiseActivity = {
+    ...acts19[0],
+    shortTitle: "A <strong>EUR</strong>",
+    title: "A <strong>EUR</strong>",
+  };
+  const r = normalizeActivities([a], { range: R, accounts, details: new Map() });
+  assert.equal(r.items.find((i) => i.ref === JAR)?.movement.direction, "out");
+  assert.equal(r.items.find((i) => i.ref === STD)?.movement.direction, "in");
+});
+
+test("#19: cargo sin señales de dirección se propone como gasto en revisión", () => {
+  const a: WiseActivity = {
+    ...acts19[3],
+    type: "ACCRUAL",
+    thumbnail: null,
+    category: "GENERAL",
+  };
+  const r = normalizeActivities([a], { range: R, accounts, details: new Map() });
+  assert.equal(r.items[0].ref, JAR);
+  assert.equal(r.items[0].movement.direction, "out");
+  assert.ok(r.items[0].movement.reviewReason?.includes("cobro o un abono"));
+});
+
+test("#19: lo ya importado no se duplica en el motor", () => {
+  const link = (ref: string, id: string, name: string): LinkedAccount => {
+    const external: ExternalAccount = { ref, name, kind: "wallet", currency: "EUR" };
+    return { externalRef: ref, accountId: id, accountName: name, currency: "EUR", external };
+  };
+  const wise = link(STD, "wise-eur", "Wise EUR");
+  const bote = link(JAR, "wise-bote", "Wise EUR Bote");
+  const items = legsOf(r19.items, "BALANCE_TRANSACTION:7100001").map((i) => ({
+    account: i.ref === STD ? wise : bote,
+    movement: i.movement,
+  }));
+  const plan = (existing: string[]) =>
+    planSync({
+      range: R,
+      includePending: false,
+      items,
+      existingExternalKeys: new Set(existing),
+      windowTxs: [],
+      categorize: (() => ({ via: "respaldo", categoryId: null, name: "Por categorizar" })) as never,
+    });
+  const done = plan([
+    "wise-eur|BALANCE_TRANSACTION:7100001",
+    "wise-bote|BALANCE_TRANSACTION:7100001",
+  ]);
+  assert.equal(done.counts.skipExisting, 2);
+  assert.equal(done.counts.transfer, 0);
+  assert.equal(done.counts.create, 0);
+  assert.equal(plan([]).counts.transfer, 1);
+});
+
+test("#19: dirección no reconocible detalla la actividad", () => {
+  const { notes, warnings } = normalizeActivities(oldActs(), {
+    range: OCT,
+    accounts: oldAccounts,
+    details: new Map(),
+  });
+  assert.ok(notes.some((n) => n.reason.includes("dirección no reconocible (tipo MYSTERY")));
+  assert.ok(warnings.some((w) => w.includes("1 actividades sin dirección reconocible")));
+  assert.ok(warnings.some((w) => w.includes("MYSTERY/MYSTERY ×1")));
 });
