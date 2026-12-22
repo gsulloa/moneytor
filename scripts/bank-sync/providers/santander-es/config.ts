@@ -126,6 +126,8 @@ export const SAN_NEVER_CLICK = [
 ] as const;
 
 export const SAN_MSG = {
+  noBalance: (last4: string) =>
+    `Santander: no se pudo leer el saldo de la cuenta ··${last4}; la corrida sigue sin saldo del banco.`,
   needsConnect:
     "Santander España requiere --connect o --launch-chrome. Con --launch-chrome el script abre tu Google Chrome y tú inicias sesión ahí: `pnpm bank-sync santander-es --email … --launch-chrome`. Con --connect: abre tu Chrome con `pnpm bank-sync chrome`, inicia sesión (y confirma la SCA) y corre `pnpm bank-sync santander-es --email … --connect`.",
   loginLaunch:

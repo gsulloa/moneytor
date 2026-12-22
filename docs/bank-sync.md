@@ -274,7 +274,7 @@ Qué informa cada proveedor:
 | Banco de Chile | Cuenta corriente: `saldoDisponible` de la cartola (primera página de la ventana que termina en `--to`). Tarjetas: pendiente (la página de saldos no se visita). |
 | Banco Falabella | Texto del home leído en la misma visita: «Saldo contable» (cuenta) y «Cupo utilizado» (CMR). Si el texto no calza, no hay saldo; si un producto muestra dos valores distintos, se descarta con un aviso. |
 | Wise (navegador) | `amount` de cada balance (y jar) de `v4/balances` o, si no, el monto del texto de `/home` cuando su formato es inequívoco. Con el aviso de balances no leídos no hay saldo; el modo API y los destinatarios no informan saldo. |
-| Santander España | El import web `.xls` guarda el saldo de la fila más reciente del archivo (con la fecha máxima; el orden del archivo sale de la primera y la última fila, o de la cadena de saldos si todas son del mismo día). La CLI no informa saldo. |
+| Santander España | CLI (`--connect`/`--launch-chrome`): `mainBalance` de la ficha de la cuenta (`retail_accounts/{IBAN}`) como saldo de hoy o, si no llega, el saldo tras el movimiento más reciente de la primera página (con su fecha); solo la cuenta activa. No se usa el disponible de la posición global. Import web `.xls`: el saldo de la fila más reciente del archivo (con la fecha máxima; el orden del archivo sale de la primera y la última fila, o de la cadena de saldos si todas son del mismo día). |
 | `fake` | `balance` opcional por cuenta en el JSON (`{ "kind": "balance", "amount": "12000" }` o `{ "kind": "card", "used": "1000", "limit": "5000" }`). |
 
 Cómo se guarda y compara:

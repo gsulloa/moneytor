@@ -20,6 +20,7 @@ import {
   parseGp,
   parseTransactionsPage,
   pathTemplate,
+  pickSanBalance,
   scrubCapture,
   stableSanId,
   toExternalAccount,
@@ -352,4 +353,61 @@ test("normalizeMovements: marca ownTransfer cuando la contraparte es el titular"
   assert.equal(b.ownTransfer, undefined);
   assert.equal(normalizeMovements([own], "EUR").movements[0].ownTransfer, undefined);
   assert.equal(normalizeMovements([own], "EUR", null).movements[0].ownTransfer, undefined);
+});
+
+function balPage(rows: { date: string; bal: unknown; cur?: string }[], iban = IBAN) {
+  return parseTransactionsPage({
+    accountId: iban,
+    transactionsDataList: rows.map((r) => ({
+      transactionDetails: {
+        accountingDate: `${r.date}T00:00:00+01:00`,
+        amount: { amount: -1, currencyCode: r.cur ?? "EUR" },
+        balanceResult: { amount: r.bal, currencyCode: "EUR" },
+      },
+    })),
+  });
+}
+const mainBal = (amount: unknown, currencyCode = "EUR", accountId = IBAN) => ({
+  accountId,
+  mainBalance: { amount, currencyCode },
+});
+
+test("pickSanBalance: mainBalance de la ficha, sin asOf", () => {
+  const r = pickSanBalance({ account: mainBal(1234.56), firstPage: null, iban: IBAN, currency: "EUR" });
+  assert.deepEqual(r, { source: "account", report: { kind: "balance", balanceMinor: BigInt(123456) } });
+});
+
+test("pickSanBalance: saldo negativo se acepta", () => {
+  const r = pickSanBalance({ account: mainBal(-50.25), firstPage: null, iban: IBAN, currency: "EUR" });
+  assert.deepEqual(r?.report, { kind: "balance", balanceMinor: BigInt(-5025) });
+});
+
+test("pickSanBalance: ficha inválida cae al respaldo de transactions", () => {
+  const firstPage = balPage([
+    { date: "2026-10-30", bal: 77.7 },
+    { date: "2026-10-29", bal: 10 },
+  ]);
+  for (const account of [mainBal(5, "EUR", "ES0000000000000000009999"), mainBal(5, "USD"), mainBal(1.234)]) {
+    const r = pickSanBalance({ account, firstPage, iban: IBAN, currency: "EUR" });
+    assert.equal(r?.source, "transactions");
+    assert.equal(r?.asOf, "2026-10-30");
+    assert.deepEqual(r?.report, { kind: "balance", balanceMinor: BigInt(7770) });
+  }
+});
+
+test("pickSanBalance: respaldo exige fila más reciente primero, mismo IBAN y monto válido", () => {
+  const ok = { account: null, iban: IBAN, currency: "EUR" };
+  const unordered = balPage([
+    { date: "2026-10-29", bal: 1 },
+    { date: "2026-10-30", bal: 2 },
+  ]);
+  assert.equal(pickSanBalance({ ...ok, firstPage: unordered }), null);
+  assert.equal(pickSanBalance({ ...ok, firstPage: balPage([{ date: "2026-10-30", bal: 1 }], "ES0000000000000000009999") }), null);
+  assert.equal(pickSanBalance({ ...ok, firstPage: balPage([]) }), null);
+  assert.equal(pickSanBalance({ ...ok, firstPage: balPage([{ date: "2026-10-30", bal: null }]) }), null);
+  assert.equal(pickSanBalance({ ...ok, firstPage: balPage([{ date: "2026-10-30", bal: 1, cur: "USD" }]) }), null);
+});
+
+test("pickSanBalance: sin ficha ni página devuelve null", () => {
+  assert.equal(pickSanBalance({ account: null, firstPage: null, iban: IBAN, currency: "EUR" }), null);
 });

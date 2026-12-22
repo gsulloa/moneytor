@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { currencyExponent, isCurrencyCode } from "../../../../src/lib/money.ts";
 import { isValidIsoDate } from "../../../../src/lib/transactions.ts";
-import type { DateRange, ExternalAccount, ExternalMovement } from "../../core/provider.ts";
+import type { BankBalanceReport, DateRange, ExternalAccount, ExternalMovement } from "../../core/provider.ts";
 import { holderNameMatches, normalizeDescription } from "../../core/text.ts";
 import { SAN_ACCOUNTS_PATH, SAN_API, SAN_HOST, SAN_NEVER_CLICK, SAN_PROMO } from "./config.ts";
 
@@ -230,6 +230,52 @@ export function oldestDate(rows: SanRow[]): string | null {
     if (d && (min === null || d < min)) min = d;
   }
   return min;
+}
+
+function newestDate(rows: SanRow[]): string | null {
+  let max: string | null = null;
+  for (const r of rows) {
+    const d = accountingDateToIso(r.accountingDate);
+    if (d && (max === null || d > max)) max = d;
+  }
+  return max;
+}
+
+export type SanBalance = {
+  source: "account" | "transactions";
+  asOf?: string; // YYYY-MM-DD, solo con source "transactions"
+  report: BankBalanceReport;
+};
+
+/**
+ * Saldo de la cuenta activa: primero `mainBalance` de la ficha (saldo de hoy); si no, el saldo tras el
+ * movimiento más reciente de la primera página (con su fecha). Nunca lanza; null si no hay saldo fiable.
+ */
+export function pickSanBalance(input: {
+  account: unknown;
+  firstPage: SanPage | null;
+  iban: string;
+  currency: string;
+}): SanBalance | null {
+  const { account, firstPage, iban, currency } = input;
+  if (isObj(account) && str(account.accountId) === iban && isObj(account.mainBalance)) {
+    const mb = account.mainBalance;
+    if (mb.currencyCode === currency) {
+      const balanceMinor = amountToMinor(mb.amount, currency);
+      if (balanceMinor !== null) return { source: "account", report: { kind: "balance", balanceMinor } };
+    }
+  }
+  if (firstPage && firstPage.iban === iban && firstPage.rows.length > 0) {
+    const r0 = firstPage.rows[0];
+    const d0 = accountingDateToIso(r0.accountingDate);
+    if (d0 !== null && newestDate(firstPage.rows) === d0 && r0.currency === currency) {
+      const balanceMinor = amountToMinor(r0.balanceAfter, currency);
+      if (balanceMinor !== null) {
+        return { source: "transactions", asOf: d0, report: { kind: "balance", balanceMinor } };
+      }
+    }
+  }
+  return null;
 }
 
 const SCRUB_KEYS = new Set(["holder", "destName", "sourceIBAN", "destIBAN"]);
