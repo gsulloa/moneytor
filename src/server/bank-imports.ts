@@ -1,6 +1,7 @@
 import "server-only";
 import { sql, type SQL } from "drizzle-orm";
 import { getDb } from "../db";
+import { fxHistorySql } from "../db/fx-history-sql";
 import { notDuplicateSql } from "../db/duplicate-sql";
 import type { BankImportAccountRow, BankImportWrite } from "../lib/bank-import";
 import { DEFAULT_CATEGORY_COLOR } from "../lib/categories";
@@ -11,7 +12,10 @@ import {
   type CategoryRef,
   type HistoryRow,
 } from "../lib/sync-engine/categorize";
+import { windowTxsRange } from "../lib/sync-engine/engine";
 import type { ExistingTx } from "../lib/sync-engine/engine";
+import { FX_HISTORY_DAYS, mapFxHistoryRow } from "../lib/sync-engine/fx";
+import type { FxHistory } from "../lib/sync-engine/fx";
 import {
   FOREIGN_KEY_VIOLATION,
   INVALID_TEXT_REPRESENTATION,
@@ -69,7 +73,7 @@ export function bankExistingKeysSql(userId: string, externalIds: string[]): SQL 
 
 export function bankWindowSql(userId: string, from: string, to: string): SQL {
   return sql`
-    select t.id, t.account_id, a.name as account_name, a.currency as account_currency, t.type::text as type,
+    select t.id, t.account_id, a.name as account_name, a.currency as account_currency, a.type::text as account_type, t.type::text as type,
            t.transfer_direction::text as transfer_direction, t.amount_minor::text as amount_minor,
            t.occurred_at::text as occurred_at, t.external_id, t.source, t.note,
            coalesce(t.source like ${BANK_SYNC_LIKE} and i.file_name like ${BANK_SYNC_LIKE}, false) as created_by_bank_sync,
@@ -120,6 +124,7 @@ export function mapWindowRow(r: Record<string, unknown>): ExistingTx {
     accountId: String(r.account_id),
     accountName: String(r.account_name),
     accountCurrency: String(r.account_currency),
+    accountType: (r.account_type ?? undefined) as ExistingTx["accountType"],
     type: r.type as ExistingTx["type"],
     transferDirection: (r.transfer_direction ?? null) as ExistingTx["transferDirection"],
     amountMinor: Number(r.amount_minor),
@@ -138,20 +143,23 @@ export type BankImportData = {
   history: HistoryRow[];
   existingKeys: Set<string>;
   windowTxs: ExistingTx[];
+  fxHistory: FxHistory;
 };
 
-/** Una sola ronda en paralelo (5 consultas, todas filtradas por user_id). */
+/** Una sola ronda en paralelo (6 consultas, todas filtradas por user_id). */
 export async function loadBankImportData(
   userId: string,
   q: { provider: string; externalRef: string; externalIds: string[]; from: string; to: string },
 ): Promise<BankImportData> {
   const db = getDb();
-  const [accountsRes, categoriesRes, historyRes, keysRes, windowRes] = await Promise.all([
+  const win = windowTxsRange({ from: q.from, to: q.to });
+  const [accountsRes, categoriesRes, historyRes, keysRes, windowRes, fxRes] = await Promise.all([
     db.execute(bankAccountsSql(userId, q.provider, q.externalRef)),
     db.execute(bankCategoriesSql(userId)),
     db.execute(bankHistorySql(userId)),
     db.execute(bankExistingKeysSql(userId, q.externalIds)),
-    db.execute(bankWindowSql(userId, addDays(q.from, -3), addDays(q.to, 3))),
+    db.execute(bankWindowSql(userId, win.from, win.to)),
+    db.execute(fxHistorySql(userId, addDays(q.to, -FX_HISTORY_DAYS), q.to)),
   ]);
   return {
     accounts: rowsOf(accountsRes).map(mapAccountRow),
@@ -162,6 +170,10 @@ export async function loadBankImportData(
     }),
     existingKeys: new Set(rowsOf(keysRes).map((r) => `${String(r.account_id)}|${String(r.external_id)}`)),
     windowTxs: rowsOf(windowRes).map(mapWindowRow),
+    fxHistory: rowsOf(fxRes).flatMap((r) => {
+      const e = mapFxHistoryRow(r);
+      return e ? [e] : [];
+    }),
   };
 }
 

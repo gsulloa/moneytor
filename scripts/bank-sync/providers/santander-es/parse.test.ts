@@ -293,3 +293,22 @@ test("isIncompleteStop", () => {
   }
   for (const s of ["reached_from", "no_more_pages"] as const) assert.equal(isIncompleteStop(s), false, s);
 });
+
+test("normalizeMovements: marca ownTransfer cuando la contraparte es el titular", () => {
+  const row = (description: string): SanRow => ({
+    transactionId: `t-${description.length}`,
+    hash: null,
+    accountingDate: "2026-10-01T00:00:00+02:00",
+    description,
+    amount: 100,
+    currency: "EUR",
+    balanceAfter: 10,
+  });
+  const own = row("TRANSFERENCIA INMEDIATA DE JUANA PEREZ SOTO, CONCEPTO AHORRO");
+  const third = row("TRANSFERENCIA INMEDIATA DE JUAN EJEMPLO, CONCEPTO X");
+  const [a, b] = normalizeMovements([own, third], "EUR", "Juana Pérez Soto").movements;
+  assert.equal(a.ownTransfer, true);
+  assert.equal(b.ownTransfer, undefined);
+  assert.equal(normalizeMovements([own], "EUR").movements[0].ownTransfer, undefined);
+  assert.equal(normalizeMovements([own], "EUR", null).movements[0].ownTransfer, undefined);
+});

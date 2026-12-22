@@ -6,22 +6,30 @@
 //   4b adopción entre proveedores (abono de envío Wise ↔ banco destinatario) → link:existing (adoptado, sin escritura);
 //      en Wise, si la llegada ya guardada es la pata `in` de una transferencia → skip:existing (#113) ·
 //   5 transferencia dentro del lote (explícita → monto exacto o monto exacto entre monedas informado
-//     (counterAmount) → entre monedas con tasa en banda; 1 a 1) → transfer ·
-//   6 contraparte suelta en la base (monto exacto o counterAmount exacto, luego entre monedas con tasa en banda)
-//     → convert:transfer (si la creó bank-sync) o review ·
-//   7 resto → create.
+//     (counterAmount) → entre monedas con tasa en banda; 1 a 1) → transfer. Entre monedas por banda: la salida
+//     hasta 7 días antes o 1 después de la llegada (tarjeta de crédito: ±3); desempate por fecha y tasa cercana
+//     a la mediana del historial ·
+//   6 contraparte suelta en la base (monto exacto o counterAmount exacto, luego entre monedas con tasa en banda,
+//     con la misma ventana y desempate) → convert:transfer (si la creó bank-sync) o review ·
+//   7 resto → create (traspaso propio sin contraparte → review).
 import { formatIsoDmy } from "../import.ts";
-import { rangeDays } from "../periods.ts";
+import { addDays, rangeDays } from "../periods.ts";
 import { TRANSACTION_NOTE_MAX, isValidIsoDate } from "../transactions.ts";
 import type { CategoryDecision } from "./categorize.ts";
 import type { DateRange, ExternalAccount, ExternalMovement } from "./types.ts";
-import { DEFAULT_FX_BANDS, formatRate, impliedRate } from "./fx.ts";
-import type { FxBands } from "./fx.ts";
-import { hasTransferHint, sameGlosa } from "./text.ts";
+import { DEFAULT_FX_BANDS, formatRate, fxHistoryMedian, impliedRate, narrowFxBands } from "./fx.ts";
+import type { FxBands, FxHistory } from "./fx.ts";
+import { hasTransferHint, looksLikeWise, sameGlosa } from "./text.ts";
 import type { ProviderId } from "./types.ts";
 import { sourceLabel } from "../transaction-source.ts";
 
 export const MATCH_WINDOW_DAYS = 3;
+/** Entre monedas por banda: la salida puede ser hasta N días ANTES de la llegada (envíos internacionales). */
+export const FX_WINDOW_BACK_DAYS = 7;
+/** …o hasta N días DESPUÉS (fecha contable). */
+export const FX_WINDOW_AHEAD_DAYS = 1;
+/** Margen de `windowTxs` alrededor del rango (cubre la ventana más larga). */
+export const WINDOW_TXS_PAD_DAYS = FX_WINDOW_BACK_DAYS;
 export const WISE_SOURCE = "bank-sync:wise";
 /** Sufijo del externalId de la pata `in` de Wise en una cuenta destinataria (web-classify.ts → recipientLeg). */
 export const WISE_RECIPIENT_LEG_SUFFIX = ":target";
@@ -43,6 +51,7 @@ export const REVIEW_CODES = [
   "counterpart_ambiguous",
   "counterpart_manual",
   "counterpart_contested",
+  "own_transfer_unmatched",
 ] as const;
 export type ReviewCode = (typeof REVIEW_CODES)[number];
 /** Códigos de validación: errores del proveedor o fuera de rango; no se persisten en la bandeja (#115). */
@@ -79,6 +88,8 @@ export type ExistingTx = {
   createdByBankSync: boolean;
   /** #110: en un grupo de reverso; nunca se convierte en transferencia. */
   reversed?: boolean;
+  /** Tipo de la cuenta de moneytor; `credit_card` mantiene la ventana simétrica entre monedas. */
+  accountType?: "bank" | "credit_card" | "cash" | "wallet" | "other";
 };
 export type SyncItem = {
   account: LinkedAccount;
@@ -166,11 +177,13 @@ export type PlanInput = {
   items: { account: LinkedAccount; movement: ExternalMovement }[];
   /** `${accountId}|${externalId}` */
   existingExternalKeys: ReadonlySet<string>;
-  /** TODAS las cuentas del usuario, occurred_at en [from-3, to+3]. */
+  /** TODAS las cuentas del usuario, occurred_at en `windowTxsRange(range)`. */
   windowTxs: ExistingTx[];
   categorize: (type: "income" | "expense", description: string) => CategoryDecision;
   /** Bandas de tipo de cambio para pares entre monedas (default DEFAULT_FX_BANDS). */
   fx?: FxBands;
+  /** Medianas de transferencias entre monedas confirmadas del usuario (banda acotada y desempate); sin él, banda fija y desempate solo por fecha. */
+  fxHistory?: FxHistory;
   /** Nombre del proveedor para el detalle «informado por …» (p. ej. "Wise"). */
   providerLabel?: string;
   /** Para la adopción entre proveedores (paso 4b); sin él no se adopta. */
@@ -209,6 +222,32 @@ function counterMatches(item: SyncItem, otherAmountMinor: number, otherCurrency:
 export function daysApart(a: string, b: string): number {
   const [start, end] = a <= b ? [a, b] : [b, a];
   return rangeDays({ start, end }) - 1;
+}
+
+/** Rango de `windowTxs` alrededor del rango pedido (cubre la ventana más larga). */
+export function windowTxsRange(range: DateRange): DateRange {
+  return {
+    from: addDays(range.from, -WINDOW_TXS_PAD_DAYS),
+    to: addDays(range.to, WINDOW_TXS_PAD_DAYS),
+  };
+}
+
+/** Días desde la salida hasta la llegada (positivo = la salida es anterior). */
+export function fxLag(outDate: string, inDate: string): number {
+  return inDate >= outDate ? daysApart(outDate, inDate) : -daysApart(outDate, inDate);
+}
+
+/** ¿Par entre monedas por banda dentro de la ventana? Llegada a tarjeta de crédito → ±MATCH_WINDOW_DAYS simétrico. */
+export function fxWindowOk(outDate: string, inDate: string, inIsCreditCard: boolean): boolean {
+  const lag = fxLag(outDate, inDate);
+  if (inIsCreditCard) return Math.abs(lag) <= MATCH_WINDOW_DAYS;
+  return lag >= -FX_WINDOW_AHEAD_DAYS && lag <= FX_WINDOW_BACK_DAYS;
+}
+
+/** Rango de fecha para desempatar: 2·|lag| + (lag < 0 ? 1 : 0); menor es mejor. */
+export function fxDateRank(outDate: string, inDate: string): number {
+  const lag = fxLag(outDate, inDate);
+  return 2 * Math.abs(lag) + (lag < 0 ? 1 : 0);
 }
 
 /** Glosa → nota (con "(N cuotas)" si es una compra en cuotas), recortada; null si queda vacía. */
@@ -271,7 +310,17 @@ export function isBridgeAdoption(
 
 export function planSync(input: PlanInput): SyncPlan {
   const { range } = input;
-  const fx = input.fx ?? DEFAULT_FX_BANDS;
+  const baseFx = input.fx ?? DEFAULT_FX_BANDS;
+  const fx = narrowFxBands(baseFx, input.fxHistory);
+  /** Distancia relativa de la tasa a la mediana del historial (0 si no hay historial suficiente). */
+  const rateDist = (r: { rate: number }, a: string, b: string): number => {
+    const m = fxHistoryMedian(baseFx, input.fxHistory, a, b);
+    return m === null ? 0 : Math.abs(r.rate - m) / m;
+  };
+  const EPS = 1e-9;
+  type Ranked = { rank: number; rateDist: number };
+  const better = (x: Ranked, y: Ranked): boolean =>
+    x.rank < y.rank || (x.rank === y.rank && x.rateDist < y.rateDist - EPS);
   const counterMotive = `monto exacto entre monedas (informado por ${input.providerLabel ?? "el proveedor"})`;
   const decided = new Map<Entry, SyncAction>();
 
@@ -521,42 +570,64 @@ export function planSync(input: PlanInput): SyncPlan {
   }
 
   // Paso 5: transferencias dentro del lote.
-  const hint = (e: Entry) => hasTransferHint(e.item.movement.description);
+  const hint = (e: Entry) =>
+    e.item.movement.ownTransfer === true || hasTransferHint(e.item.movement.description);
   const sameCurrency = (a: Entry, b: Entry) => a.item.account.currency === b.item.account.currency;
-  const baseOk = (a: Entry, b: Entry) =>
-    a.item.account.accountId !== b.item.account.accountId &&
-    daysApart(a.item.movement.date, b.item.movement.date) <= MATCH_WINDOW_DAYS;
 
   type Tier = 0 | 1 | 2; // 0 explícita · 1 monto exacto (misma moneda o counterAmount) · 2 banda
-  type Edge = { out: Entry; in: Entry; tier: Tier; motive: string; days: number };
+  type Edge = {
+    out: Entry;
+    in: Entry;
+    tier: Tier;
+    motive: string;
+    days: number;
+    rank: number;
+    rateDist: number;
+  };
   const explicitLink = (a: Entry, b: Entry) =>
     a.item.movement.externalId === b.item.movement.externalId ||
     a.item.movement.counterparty?.accountRef === b.item.account.externalRef ||
     b.item.movement.counterparty?.accountRef === a.item.account.externalRef;
-  function edgeOf(a: Entry, b: Entry): { tier: Tier; motive: string } | null {
-    if (!baseOk(a, b)) return null;
-    if (explicitLink(a, b) && (!sameCurrency(a, b) || a.item.amountMinor === b.item.amountMinor)) {
-      return { tier: 0, motive: "referencia del banco" };
+  // `a` es la salida y `b` la llegada.
+  function edgeOf(
+    a: Entry,
+    b: Entry,
+  ): { tier: Tier; motive: string; rank: number; rateDist: number } | null {
+    if (a.item.account.accountId === b.item.account.accountId) return null;
+    const near = daysApart(a.item.movement.date, b.item.movement.date) <= MATCH_WINDOW_DAYS;
+    if (near && explicitLink(a, b) && (!sameCurrency(a, b) || a.item.amountMinor === b.item.amountMinor)) {
+      return { tier: 0, motive: "referencia del banco", rank: 0, rateDist: 0 };
     }
     if (
+      near &&
       !sameCurrency(a, b) &&
       ((counterMatches(a.item, b.item.amountMinor, b.item.account.currency) && hint(b)) ||
         (counterMatches(b.item, a.item.amountMinor, a.item.account.currency) && hint(a)))
     ) {
-      return { tier: 1, motive: counterMotive };
+      return { tier: 1, motive: counterMotive, rank: 0, rateDist: 0 };
     }
     if (sameCurrency(a, b)) {
-      return a.item.amountMinor === b.item.amountMinor && (hint(a) || hint(b))
-        ? { tier: 1, motive: "monto exacto" }
+      return near && a.item.amountMinor === b.item.amountMinor && (hint(a) || hint(b))
+        ? { tier: 1, motive: "monto exacto", rank: 0, rateDist: 0 }
         : null;
     }
     if (!(hint(a) && hint(b))) return null;
+    if (!fxWindowOk(a.item.movement.date, b.item.movement.date, b.item.account.external.kind === "credit_card")) {
+      return null;
+    }
     const r = impliedRate(
       fx,
       { amountMinor: a.item.amountMinor, currency: a.item.account.currency },
       { amountMinor: b.item.amountMinor, currency: b.item.account.currency },
     );
-    return r?.inBand ? { tier: 2, motive: `entre monedas, tasa ${formatRate(r)}` } : null;
+    return r?.inBand
+      ? {
+          tier: 2,
+          motive: `entre monedas, tasa ${formatRate(r)}`,
+          rank: fxDateRank(a.item.movement.date, b.item.movement.date),
+          rateDist: rateDist(r, a.item.account.currency, b.item.account.currency),
+        }
+      : null;
   }
 
   const outs = pending.filter((e) => e.item.movement.direction === "out");
@@ -590,7 +661,13 @@ export function planSync(input: PlanInput): SyncPlan {
   };
 
   const transferPairs: Edge[] = [];
-  for (const t of [0, 1, 2] as const) {
+  const take = (e: Edge) => {
+    transferPairs.push(e);
+    assigned.add(e.out);
+    assigned.add(e.in);
+  };
+  // Asigna las aristas del nivel `t` que son únicas para ambos extremos; true si asignó alguna.
+  const assignUnique = (t: Tier): boolean => {
     const eff = effective().filter((e) => e.tier === t);
     const count = new Map<Entry, number>();
     for (const e of eff) {
@@ -599,11 +676,21 @@ export function planSync(input: PlanInput): SyncPlan {
     }
     const unique = eff.filter((e) => count.get(e.out) === 1 && count.get(e.in) === 1);
     unique.sort((x, y) => x.days - y.days || cmp(x.out.order, y.out.order) || cmp(x.in.order, y.in.order));
-    for (const e of unique) {
-      transferPairs.push(e);
-      assigned.add(e.out);
-      assigned.add(e.in);
-    }
+    for (const e of unique) take(e);
+    return unique.length > 0;
+  };
+  assignUnique(0);
+  assignUnique(1);
+  // Nivel 2 (banda): además de los únicos, desempate por el mejor mutuo estricto (fecha, luego tasa).
+  for (;;) {
+    if (assignUnique(2)) continue;
+    const eff = effective().filter((e) => e.tier === 2);
+    const mutual = eff.filter((e) =>
+      eff.every((f) => f === e || (f.out !== e.out && f.in !== e.in) || better(e, f)),
+    );
+    if (mutual.length === 0) break;
+    mutual.sort((x, y) => cmp(x.out.order, y.out.order) || cmp(x.in.order, y.in.order));
+    for (const e of mutual) take(e);
   }
   {
     const partnersOf = new Map<Entry, Entry[]>();
@@ -645,8 +732,20 @@ export function planSync(input: PlanInput): SyncPlan {
   // Paso 6: contraparte suelta ya existente en otra cuenta (D9).
   const afterLoose: Entry[] = [];
   const convTaken = new Set<string>(); // tx reclamadas en una fase anterior
-  type ConvLevel = "exact" | "fx";
-  function convPhase(level: ConvLevel, entries: Entry[]): Entry[] {
+  const convertReason = (item: SyncItem, tx: ExistingTx, motive: string): string => {
+    const [outName, inName] =
+      item.movement.direction === "in"
+        ? [tx.accountName, item.account.accountName]
+        : [item.account.accountName, tx.accountName];
+    return `Convierte el ${typeLabel(tx.type)} del ${formatIsoDmy(tx.occurredAt)} en «${tx.accountName}» (creado por bank-sync) en transferencia «${outName}» → «${inName}» · ${motive}`;
+  };
+  const manualReason = (tx: ExistingTx): string =>
+    `La otra pata parece ser el ${typeLabel(tx.type)} del ${formatIsoDmy(tx.occurredAt)} en «${tx.accountName}», que no creó bank-sync (manual o Excel); en la app usa «Convertir en transferencia» sobre ese movimiento (no se modificó).`;
+  const contestedReason = (tx: ExistingTx): string =>
+    `Varios movimientos del banco calzan con el mismo ${typeLabel(tx.type)} del ${formatIsoDmy(tx.occurredAt)} en «${tx.accountName}»; revísalo en la app (no se modificó).`;
+
+  // Fase exacta: monto exacto o counterAmount exacto, ventana simétrica ±3.
+  function exactConvPhase(entries: Entry[]): Entry[] {
     const rest: Entry[] = [];
     const convClaims = new Map<string, Entry[]>();
     const convTx = new Map<string, ExistingTx>();
@@ -667,31 +766,18 @@ export function planSync(input: PlanInput): SyncPlan {
         ) {
           return false;
         }
-        if (level === "exact") {
-          if (tx.accountCurrency === item.account.currency && tx.amountMinor === item.amountMinor) {
-            motives.set(tx.id, "monto exacto");
-            return true;
-          }
-          if (
-            counterMatches(item, tx.amountMinor, tx.accountCurrency) &&
-            hasTransferHint(tx.note ?? "")
-          ) {
-            motives.set(tx.id, counterMotive);
-            return true;
-          }
-          return false;
+        if (tx.accountCurrency === item.account.currency && tx.amountMinor === item.amountMinor) {
+          motives.set(tx.id, "monto exacto");
+          return true;
         }
-        if (tx.accountCurrency === item.account.currency || !hasTransferHint(tx.note ?? "")) {
-          return false;
+        if (
+          counterMatches(item, tx.amountMinor, tx.accountCurrency) &&
+          hasTransferHint(tx.note ?? "")
+        ) {
+          motives.set(tx.id, counterMotive);
+          return true;
         }
-        const r = impliedRate(
-          fx,
-          { amountMinor: item.amountMinor, currency: item.account.currency },
-          { amountMinor: tx.amountMinor, currency: tx.accountCurrency },
-        );
-        if (!r?.inBand) return false;
-        motives.set(tx.id, `entre monedas, tasa ${formatRate(r)}`);
-        return true;
+        return false;
       });
       if (cands.length === 0) {
         rest.push(entry);
@@ -713,7 +799,7 @@ export function planSync(input: PlanInput): SyncPlan {
           code: "counterpart_manual",
           candidateIds: [c.id],
           item,
-          reason: `La otra pata parece ser el ${typeLabel(c.type)} del ${formatIsoDmy(c.occurredAt)} en «${c.accountName}», que no creó bank-sync (manual o Excel); en la app usa «Convertir en transferencia» sobre ese movimiento (no se modificó).`,
+          reason: manualReason(c),
         });
       } else {
         const c = cands[0];
@@ -727,16 +813,11 @@ export function planSync(input: PlanInput): SyncPlan {
       convTaken.add(txId);
       if (claimants.length === 1) {
         const entry = claimants[0];
-        const { item } = entry;
-        const [outName, inName] =
-          item.movement.direction === "in"
-            ? [tx.accountName, item.account.accountName]
-            : [item.account.accountName, tx.accountName];
         decided.set(entry, {
           kind: "convert:transfer",
-          item,
+          item: entry.item,
           existing: tx,
-          reason: `Convierte el ${typeLabel(tx.type)} del ${formatIsoDmy(tx.occurredAt)} en «${tx.accountName}» (creado por bank-sync) en transferencia «${outName}» → «${inName}» · ${motiveOf.get(txId)}`,
+          reason: convertReason(entry.item, tx, motiveOf.get(txId)!),
         });
       } else {
         for (const entry of claimants) {
@@ -745,29 +826,164 @@ export function planSync(input: PlanInput): SyncPlan {
             code: "counterpart_contested",
             candidateIds: [tx.id],
             item: entry.item,
-            reason: `Varios movimientos del banco calzan con el mismo ${typeLabel(tx.type)} del ${formatIsoDmy(tx.occurredAt)} en «${tx.accountName}»; revísalo en la app (no se modificó).`,
+            reason: contestedReason(tx),
           });
         }
       }
     }
     return rest;
   }
-  afterLoose.push(...pending.filter((e) => !hint(e)));
-  const afterExact = convPhase("exact", pending.filter(hint));
-  afterLoose.push(...convPhase("fx", afterExact));
 
-  // Paso 7: crear.
+  // Fase entre monedas por banda: ventana direccional (D1/D2) y desempate (D4).
+  type ConvEdge = { entry: Entry; tx: ExistingTx; motive: string; rank: number; rateDist: number };
+  function fxConvPhase(entries: Entry[]): Entry[] {
+    const all: ConvEdge[] = [];
+    for (const entry of entries) {
+      const { item } = entry;
+      const isIn = item.movement.direction === "in";
+      const wantedType = isIn ? "expense" : "income";
+      for (const tx of txSorted) {
+        if (
+          tx.reversed === true ||
+          tx.type !== wantedType ||
+          tx.accountId === item.account.accountId ||
+          linkedIds.has(tx.id) ||
+          convTaken.has(tx.id) ||
+          tx.accountCurrency === item.account.currency ||
+          !hasTransferHint(tx.note ?? "")
+        ) {
+          continue;
+        }
+        const outDate = isIn ? tx.occurredAt : item.movement.date;
+        const inDate = isIn ? item.movement.date : tx.occurredAt;
+        const inIsCreditCard = isIn
+          ? item.account.external.kind === "credit_card"
+          : tx.accountType === "credit_card";
+        if (!fxWindowOk(outDate, inDate, inIsCreditCard)) continue;
+        const r = impliedRate(
+          fx,
+          { amountMinor: item.amountMinor, currency: item.account.currency },
+          { amountMinor: tx.amountMinor, currency: tx.accountCurrency },
+        );
+        if (!r?.inBand) continue;
+        all.push({
+          entry,
+          tx,
+          motive: `entre monedas, tasa ${formatRate(r)}`,
+          rank: fxDateRank(outDate, inDate),
+          rateDist: rateDist(r, item.account.currency, tx.accountCurrency),
+        });
+      }
+    }
+
+    const doneEntries = new Set<Entry>();
+    const doneTxs = new Set<string>();
+    const live = () => all.filter((e) => !doneEntries.has(e.entry) && !doneTxs.has(e.tx.id));
+    for (;;) {
+      const l = live();
+      const byEntry = new Map<Entry, number>();
+      const byTx = new Map<string, number>();
+      for (const e of l) {
+        byEntry.set(e.entry, (byEntry.get(e.entry) ?? 0) + 1);
+        byTx.set(e.tx.id, (byTx.get(e.tx.id) ?? 0) + 1);
+      }
+      let chosen = l.filter((e) => byEntry.get(e.entry) === 1 && byTx.get(e.tx.id) === 1);
+      if (chosen.length === 0) {
+        chosen = l.filter((e) =>
+          l.every((f) => f === e || (f.entry !== e.entry && f.tx.id !== e.tx.id) || better(e, f)),
+        );
+      }
+      if (chosen.length === 0) break;
+      for (const e of chosen) {
+        doneEntries.add(e.entry);
+        doneTxs.add(e.tx.id);
+        convTaken.add(e.tx.id);
+        if (e.tx.createdByBankSync) {
+          decided.set(e.entry, {
+            kind: "convert:transfer",
+            item: e.entry.item,
+            existing: e.tx,
+            reason: convertReason(e.entry.item, e.tx, e.motive),
+          });
+        } else {
+          decided.set(e.entry, {
+            kind: "review",
+            code: "counterpart_manual",
+            candidateIds: [e.tx.id],
+            item: e.entry.item,
+            reason: manualReason(e.tx),
+          });
+        }
+      }
+    }
+
+    // Lo que queda con aristas vivas es un empate real; sin aristas vivas sigue al paso 7.
+    const rest: Entry[] = [];
+    const l = live();
+    for (const entry of entries) {
+      if (doneEntries.has(entry)) continue;
+      const mine = l.filter((e) => e.entry === entry);
+      if (mine.length === 0) {
+        rest.push(entry);
+      } else if (mine.length > 1) {
+        decided.set(entry, {
+          kind: "review",
+          code: "counterpart_ambiguous",
+          candidateIds: mine.map((e) => e.tx.id),
+          item: entry.item,
+          reason: `Varias posibles contrapartes ya guardadas: ${mine
+            .map((e) => `${typeLabel(e.tx.type)} del ${formatIsoDmy(e.tx.occurredAt)} en «${e.tx.accountName}»`)
+            .join(", ")}; revísalo en la app (no se modificó).`,
+        });
+      } else {
+        const tx = mine[0].tx;
+        convTaken.add(tx.id);
+        decided.set(entry, {
+          kind: "review",
+          code: "counterpart_contested",
+          candidateIds: [tx.id],
+          item: entry.item,
+          reason: contestedReason(tx),
+        });
+      }
+    }
+    return rest;
+  }
+  afterLoose.push(...pending.filter((e) => !hint(e)));
+  const afterExact = exactConvPhase(pending.filter(hint));
+  afterLoose.push(...fxConvPhase(afterExact));
+
+  // Paso 7: crear (o revisar un traspaso propio sin la otra pata).
   for (const entry of afterLoose) {
     const { item } = entry;
-    const type = item.movement.direction === "out" ? "expense" : "income";
-    const category = input.categorize(type, item.movement.description);
+    const m = item.movement;
+    const type = m.direction === "out" ? "expense" : "income";
+    const wiseTip =
+      m.direction === "in" &&
+      input.providerId !== "wise" &&
+      counterOf(item) === null &&
+      looksLikeWise(m.description);
+    const tip = wiseTip
+      ? " · Parece un envío de Wise: corre «pnpm bank-sync wise» para el mismo rango antes y repite, así se empareja por el monto exacto."
+      : "";
+    if (m.ownTransfer === true) {
+      decided.set(entry, {
+        kind: "review",
+        code: "own_transfer_unmatched",
+        candidateIds: [],
+        item,
+        reason: `Traspaso entre tus cuentas (la glosa nombra al titular) sin la otra pata en moneytor: sincroniza o importa la otra cuenta para el mismo rango y repite, o resuélvelo en «Por revisar». No se creó como ${type === "income" ? "ingreso" : "gasto"}.${tip}`,
+      });
+      continue;
+    }
+    const category = input.categorize(type, m.description);
     decided.set(entry, {
       kind: "create",
       item,
       type,
       category,
-      note: buildNote(item.movement.description, item.movement.installments),
-      reason: `Nuevo · categoría «${category.name}» (${category.via})`,
+      note: buildNote(m.description, m.installments),
+      reason: `Nuevo · categoría «${category.name}» (${category.via})${tip}`,
     });
   }
 

@@ -127,6 +127,21 @@ test("transferencia ambigua en el lote: transfer_ambiguous", () => {
   }
 });
 
+test("traspaso propio sin contraparte: own_transfer_unmatched", () => {
+  const r = reviews(
+    plan([
+      {
+        account: A,
+        movement: mv({ direction: "in", description: "TRANSFERENCIA INMEDIATA DE TITULAR FICTICIO", ownTransfer: true }),
+      },
+    ]),
+  );
+  assert.equal(r.length, 1);
+  assert.equal(r[0].code, "own_transfer_unmatched");
+  assert.deepEqual(r[0].candidateIds, []);
+  assert.ok((REVIEW_CODES as readonly string[]).includes("own_transfer_unmatched"));
+});
+
 test("todos los códigos emitidos pertenecen a REVIEW_CODES", () => {
   const t1 = tx({ occurredAt: "2026-10-19" });
   const t2 = tx({ occurredAt: "2026-10-21" });

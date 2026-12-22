@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isBridgeAdoption, planSync } from "./engine.ts";
+import { fxDateRank, fxLag, fxWindowOk, isBridgeAdoption, planSync, windowTxsRange } from "./engine.ts";
 import type { ExistingTx, LinkedAccount, PlanInput } from "./engine.ts";
 import { buildFxBands } from "./fx.ts";
 import type { ExternalMovement } from "./provider.ts";
@@ -631,10 +631,11 @@ test("D9 #45: exacto único gana sobre débil; dos débiles → review", () => {
 
 // --- Wise ronda 2 (#47): envío puente Banco de Chile → Wise → Santander ---
 const SANT = exampleAcc("sant-eur", "Santander EUR", "checking", "EUR");
+// La llegada EUR es posterior a la salida CLP (cc-5/cc-6, 2025-09-02) (#10).
 const SANT_IN = example(
   SANT,
   "TRANSFER:7000001:target",
-  "2025-08-30",
+  "2025-09-03",
   "in",
   100000,
   "TRANSFERENCIA WISE - 1.200.000 CLP",
@@ -1263,4 +1264,196 @@ test("3c: dirección incompatible no calza", () => {
     [xls()],
   );
   assert.deepEqual(kinds(p), ["create"]);
+});
+
+// --- #10: ventana direccional, desempate y traspaso propio ---
+const CLP1 = exampleAcc("clp1", "Banco CLP", "checking", "CLP");
+const EUR1 = exampleAcc("eur1", "Banco EUR", "checking", "EUR");
+const OUT_DESC = "TRASPASO A:TITULAR FICTICIO";
+const IN_DESC = "TRANSFERENCIA INMEDIATA DE TITULAR FICTICIO, CONCEPTO AHORRO";
+const clpOut = (id: string, date: string, amount = 1100000) =>
+  example(CLP1, id, date, "out", amount, OUT_DESC);
+const eurIn = (id: string, date: string, amount = 100000, extra: Partial<ExternalMovement> = {}) => ({
+  account: EUR1,
+  movement: mv({
+    externalId: id,
+    date,
+    direction: "in",
+    amountMinor: BigInt(amount),
+    description: IN_DESC,
+    ...extra,
+  }),
+});
+const clpTx = (id: string, date: string, extra: Partial<ExistingTx> = {}) =>
+  tx({
+    id,
+    accountId: "clp1",
+    accountName: "Banco CLP",
+    accountCurrency: "CLP",
+    type: "expense",
+    occurredAt: date,
+    createdByBankSync: true,
+    externalId: id,
+    note: OUT_DESC,
+    amountMinor: 1100000,
+    ...extra,
+  });
+const pairsOf = (p: ReturnType<typeof plan>) =>
+  p.actions
+    .filter((a) => a.kind === "transfer")
+    .map((a) => (a.kind === "transfer" ? `${a.out.movement.externalId}>${a.in.movement.externalId}` : ""));
+const convsOf = (p: ReturnType<typeof plan>) =>
+  p.conversions.map((c) => `${c.existing.transactionId}>${c.newLeg.externalId}`).sort();
+
+test("#10 helpers: fxLag, fxWindowOk (bordes y tarjeta), fxDateRank y windowTxsRange", () => {
+  assert.equal(fxLag("2025-08-15", "2025-08-20"), 5);
+  assert.equal(fxLag("2025-08-20", "2025-08-19"), -1);
+  assert.equal(fxWindowOk("2025-08-13", "2025-08-20", false), true); // 7 días antes
+  assert.equal(fxWindowOk("2025-08-12", "2025-08-20", false), false); // 8 días antes
+  assert.equal(fxWindowOk("2025-08-21", "2025-08-20", false), true); // 1 día después
+  assert.equal(fxWindowOk("2025-08-22", "2025-08-20", false), false); // 2 días después
+  assert.equal(fxWindowOk("2025-08-23", "2025-08-20", true), true); // tarjeta ±3
+  assert.equal(fxWindowOk("2025-08-24", "2025-08-20", true), false);
+  assert.equal(fxWindowOk("2025-08-16", "2025-08-20", true), false);
+  assert.equal(fxDateRank("2025-08-20", "2025-08-20"), 0);
+  assert.ok(fxDateRank("2025-08-19", "2025-08-20") < fxDateRank("2025-08-21", "2025-08-20"));
+  assert.deepEqual(windowTxsRange({ from: "2025-08-10", to: "2025-08-20" }), {
+    from: "2025-08-03",
+    to: "2025-08-27",
+  });
+});
+
+test("#10 caso 1: ingreso EUR con la salida CLP 5 días antes", () => {
+  const p = plan([clpOut("o1", "2025-08-15"), eurIn("i1", "2025-08-20")]);
+  assert.deepEqual(kinds(p), ["transfer"]);
+  const q = plan([eurIn("i1", "2025-08-20")], { windowTxs: [clpTx("x-o1", "2025-08-15")] });
+  assert.deepEqual(kinds(q), ["convert:transfer"]);
+  const far = plan([clpOut("o1", "2025-08-12"), eurIn("i1", "2025-08-20")]);
+  assert.deepEqual(kinds(far), ["create", "create"]);
+});
+
+test("#10 caso 2: dos ingresos y una salida posterior no se disputan", () => {
+  const ins = [eurIn("i1", "2025-08-10"), eurIn("i2", "2025-08-12")];
+  const a = plan([...ins, clpOut("o1", "2025-08-14")]);
+  assert.deepEqual(kinds(a), ["create", "create", "create"]);
+  const b = plan(ins, { windowTxs: [clpTx("x-o1", "2025-08-14")] });
+  assert.deepEqual(kinds(b), ["create", "create"]);
+  assert.equal(b.counts.review, 0);
+});
+
+test("#10 caso 3: dos ingresos y dos salidas se emparejan por fecha", () => {
+  const outs = [clpOut("o1", "2025-08-08"), clpOut("o2", "2025-08-13")];
+  const ins = [eurIn("i1", "2025-08-10"), eurIn("i2", "2025-08-15")];
+  const a = plan([...outs, ...ins]);
+  assert.deepEqual(pairsOf(a).sort(), ["o1>i1", "o2>i2"]);
+  assert.equal(a.counts.review, 0);
+  assert.deepEqual(pairsOf(plan([...outs, ...ins].reverse())).sort(), ["o1>i1", "o2>i2"]);
+  const win = [clpTx("x-o1", "2025-08-08"), clpTx("x-o2", "2025-08-13")];
+  const b = plan(ins, { windowTxs: win });
+  assert.deepEqual(convsOf(b), ["x-o1>i1", "x-o2>i2"]);
+  assert.deepEqual(convsOf(plan([...ins].reverse(), { windowTxs: [...win].reverse() })), [
+    "x-o1>i1",
+    "x-o2>i2",
+  ]);
+});
+
+test("#10 caso 4: empate real y desempate por la mediana del historial", () => {
+  const ins = [eurIn("i1", "2025-08-10", 100000), eurIn("i2", "2025-08-10", 98000)];
+  const history = [{ lo: "CLP", hi: "EUR", median: 1100, count: 5 }];
+  const lote = [clpOut("o1", "2025-08-10"), ...ins];
+  assert.deepEqual(
+    kinds(plan(lote)),
+    ["review", "review", "review"],
+  );
+  const a = plan(lote, { fxHistory: history });
+  assert.deepEqual(pairsOf(a), ["o1>i1"]);
+  assert.equal(a.counts.review, 0);
+  assert.equal(a.counts.create, 1);
+  const win = [clpTx("x-o1", "2025-08-10")];
+  const b = plan(ins, { windowTxs: win });
+  assert.deepEqual(
+    b.actions.map((x) => (x.kind === "review" ? x.code : x.kind)),
+    ["counterpart_contested", "counterpart_contested"],
+  );
+  const c = plan(ins, { windowTxs: win, fxHistory: history });
+  assert.deepEqual(convsOf(c), ["x-o1>i1"]);
+  assert.equal(c.counts.create, 1);
+  assert.equal(c.counts.review, 0);
+});
+
+test("#10 caso 5: la banda del historial descarta tasas lejanas (≥ 3 observaciones)", () => {
+  const items = [clpOut("o1", "2025-08-10", 1400000), eurIn("i1", "2025-08-10")];
+  assert.deepEqual(kinds(plan(items)), ["transfer"]);
+  const hist = (count: number) => [{ lo: "CLP", hi: "EUR", median: 1100, count }];
+  assert.deepEqual(kinds(plan(items, { fxHistory: hist(3) })), ["create", "create"]);
+  assert.deepEqual(kinds(plan(items, { fxHistory: hist(2) })), ["transfer"]);
+});
+
+test("#10 caso 6: traspaso propio sin contraparte → review; con contraparte o sin marca", () => {
+  const own = eurIn("i1", "2025-08-20", 100000, { ownTransfer: true });
+  const a = plan([own]);
+  assert.deepEqual(kinds(a), ["review"]);
+  const r = a.actions[0];
+  assert.ok(r.kind === "review" && r.code === "own_transfer_unmatched");
+  assert.ok(r.reason.includes("Traspaso entre tus cuentas"));
+  assert.equal(a.creates.length, 0);
+  const b = plan([own], { windowTxs: [clpTx("x-o1", "2025-08-14")] });
+  assert.deepEqual(kinds(b), ["convert:transfer"]);
+
+  const wiseIn = eurIn("i2", "2025-08-20", 100000, {
+    description: "TRANSFERENCIA INMEDIATA DE WISE EUROPE SA, CONCEPTO X",
+  });
+  const withMark = plan(
+    [{ ...wiseIn, movement: { ...wiseIn.movement, ownTransfer: true } }],
+    { providerId: "santander-es" },
+  );
+  assert.ok(withMark.actions[0].reason.includes("pnpm bank-sync wise"));
+  const noMark = plan([wiseIn], { providerId: "santander-es" });
+  assert.deepEqual(kinds(noMark), ["create"]);
+  assert.ok(noMark.actions[0].reason.includes("pnpm bank-sync wise"));
+  const fromWise = plan([wiseIn], { providerId: "wise" });
+  assert.ok(!fromWise.actions[0].reason.includes("pnpm bank-sync wise"));
+});
+
+test("#10 caso 7: regresiones (counterAmount hacia atrás, tarjeta de crédito, misma moneda)", () => {
+  // (a) counterAmount: la llegada 3 días antes de la salida sigue siendo transferencia.
+  const out = {
+    account: CLP1,
+    movement: mv({
+      externalId: "o1",
+      date: "2025-08-15",
+      direction: "out",
+      amountMinor: BigInt(1100000),
+      description: OUT_DESC,
+      counterAmount: { amountMinor: BigInt(100000), currency: "EUR" },
+    }),
+  };
+  const a = plan([out, eurIn("i1", "2025-08-12")], { providerLabel: "Wise" });
+  assert.deepEqual(kinds(a), ["transfer"]);
+
+  // (b) tarjeta de crédito: ±3 simétrico entre corridas.
+  const pay = example(BCH, "pay-1", "2025-09-02", "out", 400000, "PAGO TARJETA DE CREDITO");
+  const usdTx = (extra: Partial<ExistingTx> = {}) =>
+    tx({
+      id: "x-usd",
+      accountId: "bch-vi-usd",
+      accountName: "Visa Infinite USD",
+      accountCurrency: "USD",
+      type: "income",
+      occurredAt: "2025-08-30",
+      createdByBankSync: true,
+      externalId: "vi-usd-1",
+      note: "PAGO DOLAR TEF PAGOS INT.VISA",
+      amountMinor: 40000,
+      ...extra,
+    });
+  assert.deepEqual(kinds(plan([pay], { windowTxs: [usdTx({ accountType: "credit_card" })] })), [
+    "convert:transfer",
+  ]);
+  assert.deepEqual(kinds(plan([pay], { windowTxs: [usdTx()] })), ["create"]);
+
+  // (c) misma moneda: ±3 simétrico (la salida 2 días después de la llegada).
+  const sameOut = example(CLP1, "s-out", "2025-08-22", "out", 50000, "TRANSFERENCIA A CUENTA");
+  const sameIn = example(BCH, "s-in", "2025-08-20", "in", 50000, "TRANSFERENCIA DE CUENTA");
+  assert.deepEqual(kinds(plan([sameOut, sameIn])), ["transfer"]);
 });

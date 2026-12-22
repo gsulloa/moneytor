@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { currencyExponent, isCurrencyCode } from "../../../../src/lib/money.ts";
 import { isValidIsoDate } from "../../../../src/lib/transactions.ts";
 import type { DateRange, ExternalAccount, ExternalMovement } from "../../core/provider.ts";
-import { normalizeDescription } from "../../core/text.ts";
+import { holderNameMatches, normalizeDescription } from "../../core/text.ts";
 import { SAN_ACCOUNTS_PATH, SAN_API, SAN_HOST, SAN_NEVER_CLICK, SAN_PROMO } from "./config.ts";
 
 const IBAN_FULL_RE = /^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/;
@@ -144,6 +144,7 @@ export function counterpartyOf(description: string): string | null {
 export function normalizeMovements(
   rows: SanRow[],
   currency: string,
+  holder?: string | null,
 ): { movements: ExternalMovement[]; invalid: number; duplicates: number } {
   const movements: ExternalMovement[] = [];
   const seenIds = new Set<string>();
@@ -184,6 +185,7 @@ export function normalizeMovements(
     };
     const name = counterpartyOf(description);
     if (name) movement.counterparty = { name };
+    if (name && holder && holderNameMatches(holder, name)) movement.ownTransfer = true;
     movements.push(movement);
   }
   return { movements, invalid, duplicates };

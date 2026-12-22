@@ -35,6 +35,7 @@ import {
   matchSanApi,
   normalizeMovements,
   oldestDate,
+  parseAccountHolder,
   parseGp,
   parseTransactionsPage,
   scrubCapture,
@@ -451,7 +452,11 @@ export function createSantanderEsProvider(deps: SantanderEsDeps = {}): BankProvi
           key = offset;
         }
 
-        const { movements, invalid, duplicates } = normalizeMovements(rows, account.currency);
+        const { movements, invalid, duplicates } = normalizeMovements(
+          rows,
+          account.currency,
+          parseAccountHolder(accountRaw),
+        );
         if (invalid > 0) {
           ctx.log.warn(`Santander: ${invalid} movimientos con formato inesperado se omitieron.`);
         }

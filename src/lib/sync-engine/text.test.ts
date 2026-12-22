@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { glosaKey, merchantName, sameGlosa } from "./text.ts";
+import { glosaKey, holderNameMatches, looksLikeWise, merchantName, sameGlosa } from "./text.ts";
 
 const CASES: [string, string | null][] = [
   ["COMPRA NACIONAL JUMBO LAS CONDES 0012345", "JUMBO"],
@@ -61,4 +61,18 @@ test("sameGlosa: prefijo de 16+ caracteres coincide, uno corto no", () => {
   assert.equal(sameGlosa("SUPERMERCADO CENTRAL", "SUPERMERCADO CENTRAL SUCURSAL 12"), true);
   assert.equal(sameGlosa("BAR", "BAR CENTRAL"), false);
   assert.equal(sameGlosa("TIENDA UNO", "FARMACIA DOS"), false);
+});
+
+test("looksLikeWise: solo como palabra", () => {
+  assert.equal(looksLikeWise("TRANSFERENCIA INMEDIATA DE WISE EUROPE SA"), true);
+  assert.equal(looksLikeWise("Transferencia de wise, concepto x"), true);
+  assert.equal(looksLikeWise("TRANSFERENCIA DE WISEMAN"), false);
+  assert.equal(looksLikeWise("COMPRA SUPERMERCADO"), false);
+});
+
+test("holderNameMatches: nombres inventados", () => {
+  assert.equal(holderNameMatches("Juana Pérez Soto", "JUANA PEREZ SOTO"), true);
+  assert.equal(holderNameMatches("Juana Pérez Soto", "JUANA PEREZ"), true);
+  assert.equal(holderNameMatches("Juana Pérez Soto", "JUAN EJEMPLO"), false);
+  assert.equal(holderNameMatches("Juana", "JUANA PEREZ"), false);
 });
