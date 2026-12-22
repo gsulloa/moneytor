@@ -115,4 +115,8 @@ test("parseNextData y launchpadShape: solo claves y tipos", () => {
   assert.ok(!shape.includes("EUR Bote"));
   assert.ok(!shape.includes("1.234,56"));
   assert.deepEqual(launchpadShape({}), { launchpadData: "missing" });
+  const ids = launchpadShape({
+    props: { pageProps: { launchpadData: { "12345": 1, name: true } } },
+  });
+  assert.deepEqual(ids, { "<id>": "number", name: "boolean" });
 });

@@ -167,6 +167,8 @@ export function parseNextData(textContent: string | null): unknown {
 
 /** Solo claves y tipos de `launchpadData` (sin valores), para ajustar el parser con --capture. */
 export function launchpadShape(nextData: unknown): unknown {
+  const maskKey = (k: string): string =>
+    /^\d+$/.test(k) || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(k) ? "<id>" : k;
   const pick = (v: unknown, path: string[]): unknown => {
     let cur = v;
     for (const k of path) {
@@ -183,7 +185,7 @@ export function launchpadShape(nextData: unknown): unknown {
     if (typeof v === "object") {
       if (depth > 7) return "object";
       return Object.fromEntries(
-        Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, shape(x, depth + 1)]),
+        Object.entries(v as Record<string, unknown>).map(([k, x]) => [maskKey(k), shape(x, depth + 1)]),
       );
     }
     return typeof v;

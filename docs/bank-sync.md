@@ -920,7 +920,7 @@ Si no hay sesión, el script avisa y espera hasta 3 minutos a que inicies sesió
   `wise:<clave>:<moneda>:<jar>`) son los mismos que con la API. (3) Si ninguna fuente sirve, se
   deducen de las actividades (con aviso). Con `--capture`, si el JSON de `/home` no calza se guarda
   `launchpad-shape.json` con solo claves y tipos (sin valores) para ajustar el parser.
-  Si el balance viene de la API o del JSON de `/home`, no se usa el respaldo. Si no llegan, se usan las monedas de los movimientos (con aviso) y los **jars
+  Si no llegan, se usan las monedas de los movimientos (con aviso) y los **jars
   deducidos** de `shortTitle` de las actividades («A **EUR Bote**»), que se ofrecen en `--link`.
   Con `--capture`, `gateway-paths.json` agrupa por fase (`byPhase.home`, `activities`, `details`) todas
   las llamadas `xhr`/`fetch` a wise.com, para encontrar la ruta real de los balances.
