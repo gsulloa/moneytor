@@ -1,7 +1,8 @@
 // Motor de decisión de sincronización (bank-sync y formatos de banco web). Puro y determinista: no toca la base ni el banco.
 // Precedencia por movimiento (la primera regla que aplica decide):
 //   0 validación → review · 1 pendiente → skip:pending · 2 cuota > 1 → skip:installment ·
-//   3 ya existe → skip:existing · 3b marcado por el proveedor (reviewReason) → review · 4 calza con uno sin enlazar → link:existing ·
+//   3 ya existe → skip:existing · 3b marcado por el proveedor (reviewReason) → review ·
+//   3c ya importado por otra vía del mismo banco (siblingSources) → skip:existing · 4 calza con uno sin enlazar → link:existing ·
 //   4b adopción entre proveedores (abono de envío Wise ↔ banco destinatario) → link:existing (adoptado, sin escritura);
 //      en Wise, si la llegada ya guardada es la pata `in` de una transferencia → skip:existing (#113) ·
 //   5 transferencia dentro del lote (explícita → monto exacto o monto exacto entre monedas informado
@@ -16,7 +17,7 @@ import type { CategoryDecision } from "./categorize.ts";
 import type { DateRange, ExternalAccount, ExternalMovement } from "./types.ts";
 import { DEFAULT_FX_BANDS, formatRate, impliedRate } from "./fx.ts";
 import type { FxBands } from "./fx.ts";
-import { hasTransferHint } from "./text.ts";
+import { hasTransferHint, sameGlosa } from "./text.ts";
 import type { ProviderId } from "./types.ts";
 import { sourceLabel } from "../transaction-source.ts";
 
@@ -86,7 +87,13 @@ export type SyncItem = {
   amountMinor: number;
 };
 export type SyncAction =
-  | { kind: "skip:existing" | "skip:pending" | "skip:installment"; item: SyncItem; reason: string }
+  | {
+      kind: "skip:existing" | "skip:pending" | "skip:installment";
+      item: SyncItem;
+      reason: string;
+      /** Paso 3c: ya importado por otra vía del mismo banco. */
+      sibling?: { source: string; by: "glosa" | "monto" };
+    }
   | { kind: "link:existing"; item: SyncItem; existing: ExistingTx; reason: string; adopted?: true }
   | { kind: "convert:transfer"; item: SyncItem; existing: ExistingTx; reason: string }
   | { kind: "transfer"; out: SyncItem; in: SyncItem; reason: string }
@@ -168,6 +175,8 @@ export type PlanInput = {
   providerLabel?: string;
   /** Para la adopción entre proveedores (paso 4b); sin él no se adopta. */
   providerId?: ProviderId;
+  /** Orígenes del MISMO banco por otra vía (p. ej. "import:santander-es" para bank-sync:santander-es). Paso 3c. */
+  siblingSources?: readonly string[];
 };
 
 const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
@@ -340,6 +349,59 @@ export function planSync(input: PlanInput): SyncPlan {
       continue;
     }
     pending.push(entry);
+  }
+
+  // Paso 3c: ya importado por otra vía del mismo banco (siblingSources). No escribe.
+  {
+    const siblings = new Set(input.siblingSources ?? []);
+    if (siblings.size > 0) {
+      type Pair = { entry: Entry; tx: ExistingTx; glosa: boolean; days: number };
+      const pairs: Pair[] = [];
+      const candidates = input.windowTxs.filter(
+        (tx) => tx.source !== null && siblings.has(tx.source) && tx.externalId !== null,
+      );
+      for (const entry of pending) {
+        const { item } = entry;
+        for (const tx of candidates) {
+          if (
+            tx.accountId !== item.account.accountId ||
+            tx.amountMinor !== item.amountMinor ||
+            !compatible(item, tx)
+          ) {
+            continue;
+          }
+          const days = daysApart(tx.occurredAt, item.movement.date);
+          if (days > MATCH_WINDOW_DAYS) continue;
+          const glosa = sameGlosa(item.movement.description, tx.note);
+          if (!glosa && (tx.occurredAt < range.from || tx.occurredAt > range.to)) continue;
+          pairs.push({ entry, tx, glosa, days });
+        }
+      }
+      pairs.sort(
+        (a, b) =>
+          Number(b.glosa) - Number(a.glosa) ||
+          a.days - b.days ||
+          cmp(a.entry.order, b.entry.order) ||
+          cmp(a.tx.occurredAt, b.tx.occurredAt) ||
+          cmp(a.tx.id, b.tx.id),
+      );
+      const usedEntries = new Set<Entry>();
+      const usedTxs = new Set<string>();
+      for (const { entry, tx, glosa } of pairs) {
+        if (usedEntries.has(entry) || usedTxs.has(tx.id) || tx.source === null) continue;
+        usedEntries.add(entry);
+        usedTxs.add(tx.id);
+        decided.set(entry, {
+          kind: "skip:existing",
+          item: entry.item,
+          reason:
+            `Ya está en moneytor: lo importó ${sourceLabel(tx.source) ?? tx.source} (${formatIsoDmy(tx.occurredAt)})` +
+            (glosa ? "" : "; calza por monto y fecha (glosa distinta)"),
+          sibling: { source: tx.source, by: glosa ? "glosa" : "monto" },
+        });
+      }
+      pending = pending.filter((e) => !usedEntries.has(e));
+    }
   }
 
   // Paso 4: enlazar con movimientos existentes sin enlace.

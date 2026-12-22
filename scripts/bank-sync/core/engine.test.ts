@@ -1189,3 +1189,78 @@ test("#113 ambigüedad: dos llegadas equivalentes → review", () => {
   assert.deepEqual(kinds(p), ["review"]);
   assert.equal(p.creates.length, 0);
 });
+
+// ---- Paso 3c: ya importado por otra vía del mismo banco (siblingSources) ----
+const SIB = ["import:santander-es"];
+function xls(over: Partial<ExistingTx> = {}): ExistingTx {
+  return tx({ source: "import:santander-es", externalId: `ses:${seq}`, note: "COMPRA CAFE LUNA", ...over });
+}
+function sibPlan(
+  items: { account: LinkedAccount; movement: ExternalMovement }[],
+  windowTxs: ExistingTx[],
+  over: Partial<PlanInput> = {},
+) {
+  return plan(items, { siblingSources: SIB, windowTxs, ...over });
+}
+
+test("3c: glosa igual y misma fecha del .xls → skip:existing por glosa, sin crear", () => {
+  const p = sibPlan([{ account: A, movement: mv({ description: "Compra Café Luna" }) }], [xls()]);
+  assert.deepEqual(kinds(p), ["skip:existing"]);
+  const a = p.actions[0];
+  assert.ok(a.kind === "skip:existing");
+  assert.equal(a.sibling?.by, "glosa");
+  assert.equal(a.sibling?.source, "import:santander-es");
+  assert.equal(p.counts.create, 0);
+  assert.equal(p.counts.skipExisting, 1);
+});
+
+test("3c: 2 días de diferencia calza; 4 días no", () => {
+  const m = () => [{ account: A, movement: mv({ description: "COMPRA CAFE LUNA" }) }];
+  assert.deepEqual(kinds(sibPlan(m(), [xls({ occurredAt: "2025-08-22" })])), ["skip:existing"]);
+  assert.deepEqual(kinds(sibPlan(m(), [xls({ occurredAt: "2025-08-24" })])), ["create"]);
+});
+
+test("3c: glosa distinta dentro del rango calza por monto; fuera del rango no", () => {
+  const m = () => [{ account: A, movement: mv({ description: "OTRA GLOSA" }) }];
+  const p = sibPlan(m(), [xls()]);
+  const a = p.actions[0];
+  assert.ok(a.kind === "skip:existing");
+  assert.equal(a.sibling?.by, "monto");
+  assert.ok(a.reason.includes("glosa distinta"));
+  const p2 = plan(
+    [{ account: A, movement: mv({ description: "OTRA GLOSA", date: "2025-08-02" }) }],
+    { siblingSources: SIB, windowTxs: [xls({ occurredAt: "2025-07-30" })] },
+  );
+  assert.deepEqual(kinds(p2), ["create"]);
+});
+
+test("3c: sin siblingSources, o con origen que no es hermano, crea", () => {
+  const items = [{ account: A, movement: mv({ description: "COMPRA CAFE LUNA" }) }];
+  assert.deepEqual(kinds(plan(items, { windowTxs: [xls()] })), ["create"]);
+  assert.deepEqual(kinds(sibPlan(items, [xls({ source: "bank-sync:wise" })])), ["create"]);
+  assert.deepEqual(kinds(sibPlan(items, [xls({ source: null })])), ["create"]);
+});
+
+test("3c: asigna 1 a 1 día con día; tres del banco contra dos del .xls → 2 skip + 1 create", () => {
+  const d = (date: string) => ({ account: A, movement: mv({ description: "COMPRA CAFE LUNA", date }) });
+  const p = sibPlan(
+    [d("2025-08-20"), d("2025-08-21")],
+    [xls({ occurredAt: "2025-08-20", id: "x1" }), xls({ occurredAt: "2025-08-21", id: "x2" })],
+  );
+  assert.deepEqual(kinds(p), ["skip:existing", "skip:existing"]);
+  const p2 = sibPlan(
+    [d("2025-08-20"), d("2025-08-21"), d("2025-08-22")],
+    [xls({ occurredAt: "2025-08-20", id: "y1" }), xls({ occurredAt: "2025-08-21", id: "y2" })],
+  );
+  assert.deepEqual(kinds(p2).sort(), ["create", "skip:existing", "skip:existing"]);
+  const created = p2.actions.find((a) => a.kind === "create");
+  assert.equal(created?.item.movement.date, "2025-08-22");
+});
+
+test("3c: dirección incompatible no calza", () => {
+  const p = sibPlan(
+    [{ account: A, movement: mv({ description: "COMPRA CAFE LUNA", direction: "in" }) }],
+    [xls()],
+  );
+  assert.deepEqual(kinds(p), ["create"]);
+});
