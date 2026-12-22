@@ -21,6 +21,7 @@ import {
   parseTransactionsPage,
   pathTemplate,
   scrubCapture,
+  stableSanId,
   toExternalAccount,
 } from "./parse.ts";
 import type { ExternalMovement } from "../../core/provider.ts";
@@ -115,7 +116,8 @@ test("normalizeMovements", () => {
   assert.equal(out.direction, "out");
   assert.equal(out.amountMinor, BigInt(180000));
   assert.equal(out.date, "2026-10-30");
-  assert.equal(out.externalId, "01".repeat(25));
+  assert.ok(out.externalId.startsWith("san2:"));
+  assert.equal(out.externalId, stableSanId(out.date, -BigInt(180000), out.description, 0));
   assert.equal(inn.direction, "in");
   assert.equal(shop.amountMinor, BigInt(2495));
   assert.equal(fee.amountMinor, BigInt(1));
@@ -142,9 +144,48 @@ test("normalizeMovements: id de respaldo estable y por índice; dedup entre pág
     a.map((m) => m.externalId),
     b.map((m) => m.externalId),
   );
-  assert.ok(a[0].externalId.startsWith("san:"));
+  assert.ok(a[0].externalId.startsWith("san2:"));
   const p1 = rows("transactions-p1.json");
   assert.equal(normalizeMovements([...p1, ...p1], "EUR").movements.length, 5);
+});
+
+test("normalizeMovements: id estable aunque cambien transactionId, hash y saldo entre sesiones", () => {
+  const row = (transactionId: string, hash: string, balanceAfter: number): SanRow => ({
+    transactionId,
+    hash,
+    accountingDate: "2026-10-01T00:00:00+02:00",
+    description: "COMPRA CAFE LUNA",
+    amount: -2.5,
+    currency: "EUR",
+    balanceAfter,
+  });
+  const a = normalizeMovements([row("a1", "ha1", 10), row("a2", "ha2", 7.5)], "EUR").movements;
+  const b = normalizeMovements([row("b1", "hb1", 99), row("b2", "hb2", 96.5)], "EUR").movements;
+  assert.equal(a.length, 2);
+  assert.notEqual(a[0].externalId, a[1].externalId);
+  assert.deepEqual(
+    a.map((m) => m.externalId),
+    b.map((m) => m.externalId),
+  );
+});
+
+test("normalizeMovements: una copia repetida entre páginas (mismo transactionId) no suma índice", () => {
+  const r1: SanRow = {
+    transactionId: "p1",
+    hash: null,
+    accountingDate: "2026-10-01T00:00:00+02:00",
+    description: "COMPRA CAFE LUNA",
+    amount: -2.5,
+    currency: "EUR",
+    balanceAfter: 10,
+  };
+  const r2: SanRow = { ...r1, transactionId: "p2" };
+  const r = normalizeMovements([r1, r1, r2], "EUR");
+  assert.equal(r.movements.length, 2);
+  assert.equal(r.duplicates, 1);
+  const d = "COMPRA CAFE LUNA";
+  assert.equal(r.movements[0].externalId, stableSanId("2026-10-01", -BigInt(250), d, 0));
+  assert.equal(r.movements[1].externalId, stableSanId("2026-10-01", -BigInt(250), d, 1));
 });
 
 test("normalizeMovements descarta inválidos", () => {

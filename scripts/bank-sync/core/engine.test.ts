@@ -1457,3 +1457,111 @@ test("#10 caso 7: regresiones (counterAmount hacia atrás, tarjeta de crédito, 
   const sameIn = example(BCH, "s-in", "2025-08-20", "in", 50000, "TRANSFERENCIA DE CUENTA");
   assert.deepEqual(kinds(plan([sameOut, sameIn])), ["transfer"]);
 });
+
+// ---- Paso 3s: misma fuente con otro id (sameSource, multiconjunto) ----
+const SS = "bank-sync:santander-es";
+function own(over: Partial<ExistingTx> = {}): ExistingTx {
+  return tx({
+    source: SS,
+    externalId: `old-${seq}`,
+    note: "COMPRA CAFE LUNA",
+    createdByBankSync: true,
+    ...over,
+  });
+}
+const cafe = (externalId: string, over: Partial<ExternalMovement> = {}) => ({
+  account: A,
+  movement: mv({ externalId, description: "COMPRA CAFE LUNA", ...over }),
+});
+const keys = (...ids: string[]) => new Set(ids.map((id) => `A|${id}`));
+
+test("3s: ids distintos entre corridas → 0 nuevos", () => {
+  const p = plan([cafe("san2:k0")], { sameSource: SS, windowTxs: [own({ externalId: "tx-old-a" })] });
+  assert.deepEqual(kinds(p), ["skip:existing"]);
+  assert.equal(p.counts.create, 0);
+});
+
+test("3s: dos idénticos el mismo día → 2 nuevos la primera vez, 0 la segunda", () => {
+  const items = () => [cafe("san2:k0"), cafe("san2:k1")];
+  assert.equal(plan(items(), { sameSource: SS }).counts.create, 2);
+  const stable = plan(items(), {
+    sameSource: SS,
+    existingExternalKeys: keys("san2:k0", "san2:k1"),
+    windowTxs: [own({ externalId: "san2:k0", id: "r0" }), own({ externalId: "san2:k1", id: "r1" })],
+  });
+  assert.equal(stable.counts.create, 0);
+  assert.equal(stable.counts.skipExisting, 2);
+  const old = plan(items(), {
+    sameSource: SS,
+    windowTxs: [own({ externalId: "tx-old-a" }), own({ externalId: "tx-old-b" })],
+  });
+  assert.equal(old.counts.create, 0);
+  assert.equal(old.counts.skipExisting, 2);
+});
+
+test("3s: un tercer idéntico que aparece después → 1 nuevo", () => {
+  const items = () => [cafe("san2:k0"), cafe("san2:k1"), cafe("san2:k2")];
+  const stable = plan(items(), {
+    sameSource: SS,
+    existingExternalKeys: keys("san2:k0", "san2:k1"),
+    windowTxs: [own({ externalId: "san2:k0", id: "r0" }), own({ externalId: "san2:k1", id: "r1" })],
+  });
+  assert.equal(stable.counts.create, 1);
+  assert.equal(stable.creates[0].externalId, "san2:k2");
+  const old = plan(items(), {
+    sameSource: SS,
+    windowTxs: [own({ externalId: "tx-old-a" }), own({ externalId: "tx-old-b" })],
+  });
+  assert.equal(old.counts.create, 1);
+  assert.equal(old.counts.skipExisting, 2);
+  const next = plan(items(), {
+    sameSource: SS,
+    existingExternalKeys: keys("san2:k2"),
+    windowTxs: [
+      own({ externalId: "tx-old-a" }),
+      own({ externalId: "tx-old-b" }),
+      own({ externalId: "san2:k2" }),
+    ],
+  });
+  assert.equal(next.counts.create, 0);
+});
+
+test("3s: copias de más existentes no generan nada", () => {
+  const p = plan([cafe("san2:k0")], {
+    sameSource: SS,
+    windowTxs: [1, 2, 3, 4].map((n) => own({ externalId: `tx-old-${n}` })),
+  });
+  assert.equal(p.counts.create, 0);
+});
+
+test("3s: sin sameSource, otra fuente, otra fecha, otro monto u otra glosa → crea", () => {
+  const run = (row: ExistingTx, over: Partial<PlanInput> = { sameSource: SS }) =>
+    kinds(plan([cafe("san2:k0")], { ...over, windowTxs: [row] }));
+  assert.deepEqual(run(own(), {}), ["create"]);
+  assert.deepEqual(run(own({ source: "bank-sync:falabella" })), ["create"]);
+  assert.deepEqual(run(own({ occurredAt: "2025-08-21" })), ["create"]);
+  assert.deepEqual(run(own({ amountMinor: 10001 })), ["create"]);
+  assert.deepEqual(run(own({ note: "OTRA GLOSA" })), ["create"]);
+});
+
+test("3s: pata de transferencia de la misma fuente calza aunque la nota sea otra", () => {
+  const leg = (dir: "in" | "out") =>
+    own({ type: "transfer", transferDirection: dir, note: "TRASPASO OTRA CUENTA" });
+  assert.deepEqual(kinds(plan([cafe("san2:k0")], { sameSource: SS, windowTxs: [leg("out")] })), [
+    "skip:existing",
+  ]);
+  assert.deepEqual(kinds(plan([cafe("san2:k0")], { sameSource: SS, windowTxs: [leg("in")] })), [
+    "create",
+  ]);
+});
+
+test("3s va antes de 3c y no usa sibling", () => {
+  const p = plan([cafe("san2:k0")], {
+    sameSource: SS,
+    siblingSources: SIB,
+    windowTxs: [own()],
+  });
+  const a = p.actions[0];
+  assert.ok(a.kind === "skip:existing");
+  assert.equal(a.sibling, undefined);
+});

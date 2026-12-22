@@ -99,6 +99,9 @@ export interface BankProvider {
   readonly params: readonly ProviderParamSpec[];
   /** Ventana por defecto cuando no hay --from: "since-last-import" = último movimiento importado de las cuentas enlazadas menos 3 días (tope 365). */
   readonly defaultWindow?: "since-last-import";
+  /** El banco cambia sus ids entre sesiones: el motor deduplica además contra lo ya guardado por este mismo proveedor
+   *  (misma cuenta, fecha, monto y glosa, por multiconjunto; paso 3s). */
+  readonly fuzzySameSourceDedupe?: true;
   login(ctx: ProviderContext, creds: Credentials): Promise<void>;
   listAccounts(ctx: ProviderContext): Promise<ExternalAccount[]>;
   fetchMovements(

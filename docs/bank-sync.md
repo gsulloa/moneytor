@@ -107,6 +107,7 @@ Para cada movimiento decide la primera regla que aplica:
 | 2 | Cuota `n > 1` | `skip:installment` |
 | 3 | `(cuenta, external_id)` ya existe | `skip:existing` (un id repetido en el mismo lote va a `review`) |
 | 3b | El proveedor marcó el movimiento para revisión (`reviewReason`, p. ej. Wise sin detalle). Se evalúa después de `skip:existing`, así que lo ya importado no reaparece | `review` |
+| 3s | Solo proveedores con ids inestables entre sesiones (hoy Santander España; `sameSource`): ya guardado por el mismo proveedor con otro id, en la misma cuenta, misma fecha, mismo monto, tipo compatible y glosa normalizada igual (o pata de transferencia). Multiconjunto: N entrantes iguales contra M guardados sin reclamar → se crean N − M | `skip:existing` (no escribe) |
 | 3c | Ya importado por otra vía del mismo banco (`siblingSources`; hoy solo `bank-sync:santander-es` ↔ `import:santander-es`): misma cuenta de moneytor, monto exacto, tipo compatible y ±3 días; glosa normalizada igual, o glosa distinta si el movimiento del archivo está dentro del rango. Asignación 1 a 1 (primero glosa, luego menor diferencia de días) | `skip:existing` (no escribe). El resumen dice cuántos se omitieron por fuente y por criterio |
 | 4 | Un movimiento **sin enlazar** de la misma cuenta, mismo monto, mismo tipo y ±3 días | `link:existing` (si hay varios candidatos, o varios movimientos reclaman el mismo, `review`) |
 | 4b | Entrada que coincide, en la misma cuenta de moneytor, con monto exacto y ±3 días, con un movimiento ya guardado por otro proveedor en el caso del envío puente de Wise (Santander contra la pata `:target` de Wise, o Wise en un destinatario contra lo guardado por **cualquier otro origen**: bank-sync de otro banco, import de archivo como `import:santander-es`, o manual con `external_id`) | `link:existing` **adoptado**: no se escribe nada y se cuenta como «adoptados». En Wise, si la llegada ya es la pata `in` de una transferencia: `skip:existing`. Si hay varios candidatos, `review` |
@@ -1322,9 +1323,10 @@ Transferir, Bizum, Pagar, «Financia tu recibo», Apagar, Bloquear, Cancelar, «
 
 ### Identificadores, fechas y montos
 
-- `external_id` = `transactionId` (hex de 50 caracteres, igual a `hash`). Si falta, un hash estable
-  `san:…` de fecha, monto, glosa, saldo posterior e índice entre iguales.
-- Los `external_id` del scraper (`transactionId`/`san:…`) y los del `.xls` (`ses:…`, de la fecha de operación)
+- `external_id` = `san2:` + hash de fecha, monto con signo, glosa normalizada e índice entre iguales del mismo
+  día; el `transactionId` de la API cambia en cada sesión y solo se usa para descartar filas repetidas entre
+  páginas de una misma corrida. Las filas guardadas antes con el id antiguo las cubre el paso 3s.
+- Los `external_id` del scraper (`san2:…`) y los del `.xls` (`ses:…`, de la fecha de operación)
   **no coinciden**. Para no duplicar, el paso 3c del motor empareja cada movimiento del banco con lo ya
   importado por `import:santander-es` (misma cuenta, monto exacto, tipo compatible, ±3 días y glosa normalizada
   igual, o glosa distinta si el del `.xls` está dentro del rango) y lo omite sin escribir. El resumen dice

@@ -141,13 +141,18 @@ export function counterpartyOf(description: string): string | null {
   return name ? name : null;
 }
 
+/** Id estable entre sesiones: fecha|monto con signo|glosa normalizada|índice entre iguales. Nunca usa ids de la API. */
+export function stableSanId(date: string, signed: bigint, description: string, idx: number): string {
+  return `san2:${createHash("sha1").update(`${date}|${signed}|${description}|${idx}`).digest("hex").slice(0, 32)}`;
+}
+
 export function normalizeMovements(
   rows: SanRow[],
   currency: string,
   holder?: string | null,
 ): { movements: ExternalMovement[]; invalid: number; duplicates: number } {
   const movements: ExternalMovement[] = [];
-  const seenIds = new Set<string>();
+  const seenRaw = new Set<string>();
   const dupIdx = new Map<string, number>();
   let invalid = 0;
   let duplicates = 0;
@@ -159,21 +164,19 @@ export function normalizeMovements(
       continue;
     }
     const description = normalizeDescription(String(row.description ?? ""));
+    // Ids de la API: solo estables dentro de una sesión; sirven para descartar filas repetidas entre páginas.
+    const rawKey = row.transactionId ?? row.hash;
+    if (rawKey !== null) {
+      if (seenRaw.has(rawKey)) {
+        duplicates++;
+        continue;
+      }
+      seenRaw.add(rawKey);
+    }
     const dupKey = `${date}|${signed}|${description}`;
     const idx = dupIdx.get(dupKey) ?? 0;
     dupIdx.set(dupKey, idx + 1);
-    const externalId =
-      row.transactionId ??
-      row.hash ??
-      `san:${createHash("sha1")
-        .update(`${date}|${signed}|${description}|${row.balanceAfter ?? ""}|${idx}`)
-        .digest("hex")
-        .slice(0, 32)}`;
-    if (seenIds.has(externalId)) {
-      duplicates++;
-      continue;
-    }
-    seenIds.add(externalId);
+    const externalId = stableSanId(date, signed, description, idx);
     const movement: ExternalMovement = {
       externalId,
       date,

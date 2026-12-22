@@ -173,6 +173,7 @@ export function createSantanderEsProvider(deps: SantanderEsDeps = {}): BankProvi
     label: "Santander España",
     usesBrowser: true,
     defaultWindow: "since-last-import",
+    fuzzySameSourceDedupe: true,
     params: [
       {
         name: "docType",
@@ -399,6 +400,8 @@ export function createSantanderEsProvider(deps: SantanderEsDeps = {}): BankProvi
             break;
           }
           const oldest = oldestDate(rows);
+          // Se corta solo tras leer un día anterior a `from`: todos los días del rango quedan completos
+          // y el índice de ocurrencia (por fecha|monto|glosa) es estable entre corridas.
           if (oldest !== null && oldest < range.from) {
             stop = "reached_from";
             break;
