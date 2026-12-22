@@ -13,6 +13,7 @@ import { DEFAULT_SYNC_RULES } from "./sync-engine/default-rules.ts";
 import { planSync } from "./sync-engine/engine.ts";
 import type { ExistingTx, LinkedAccount, SyncAction, SyncPlan } from "./sync-engine/engine.ts";
 import { DEFAULT_FX_BANDS } from "./sync-engine/fx.ts";
+import type { FxHistory } from "./sync-engine/fx.ts";
 import { nameTokens, suggestAccount } from "./sync-engine/text.ts";
 import type { ExternalAccount } from "./sync-engine/types.ts";
 
@@ -182,6 +183,7 @@ export function planBankImport(input: {
   windowTxs: ExistingTx[];
   categories: CategoryRef[];
   history: HistoryRow[];
+  fxHistory?: FxHistory;
 }): { plan: SyncPlan; warnings: string[] } {
   const { format, parsed, account } = input;
   const external = bankExternalAccount(format, parsed.account);
@@ -215,6 +217,7 @@ export function planBankImport(input: {
     existingExternalKeys: input.existingExternalKeys,
     windowTxs: input.windowTxs,
     fx: DEFAULT_FX_BANDS,
+    fxHistory: input.fxHistory,
     providerLabel: format.label,
     providerId: format.providerId,
     categorize: (t, d) => categorizer.categorize(t, d),
