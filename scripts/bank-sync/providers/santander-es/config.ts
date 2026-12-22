@@ -22,6 +22,10 @@ export const SAN_MORE_LINK = /^\s*(?:ver|cargar|mostrar)\s+m[aá]s(?:\s+movimien
 /** Formulario de login (shadow DOM): nombres accesibles tolerantes. */
 export const SAN_LOGIN = {
   docType: /documento seleccionado|tipo\s+(?:y\s+n[uú]mero\s+)?de\s+documento/i, // combobox («Documento seleccionado NIF») / select / getByLabel
+  /** Tipos de documento conocidos: la capa por texto visible busca estos textos bajo el combobox. */
+  docOptions: ["NIF", "CIF", "NIE", "Pasaporte", "Usuario"],
+  /** Zona del popup respecto del combobox: desde 4 px por encima de su borde inferior hasta 400 px por debajo. */
+  popupZone: { above: 4, below: 400 },
   /** Prefijo del nombre accesible del combobox; lo que sigue es el tipo elegido. */
   docTypeSelectedPrefix: /^\s*documento\s+seleccionado\s*:?\s*/i,
   document: /(?:n[uú]mero\s+de\s+)?(?:documento|usuario|nif|nie|dni)/i, // getByRole("textbox")

@@ -253,7 +253,7 @@ export function createSantanderEsProvider(deps: SantanderEsDeps = {}): BankProvi
                   saveDiag: async (name, i) => {
                     const path =
                       (await ctx.diagnostics
-                        ?.save({ name, text: "", aria: i.aria, screenshot: i.screenshot, meta: i.meta })
+                        ?.save({ name, text: "", aria: i.aria, screenshot: i.screenshot, meta: i.meta, ...(i.html ? { html: i.html } : {}) })
                         .catch(() => null)) ?? null;
                     if (path) ctx.log.info(`Diagnóstico guardado en ${path}`);
                     return path;

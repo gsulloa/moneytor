@@ -24,6 +24,8 @@ export interface SanLoginUi {
   /** Textos de [role=alert] y [aria-live] (mensajes de error del login). Nunca lanza. */
   loginMessages(): Promise<string>;
   ariaSnapshot(): Promise<string>;
+  /** Textos visibles con su caja en la zona bajo el combobox (HTML mínimo, sin valores). Opcional; nunca lanza. */
+  popupHtml?(): Promise<string>;
   screenshot(): Promise<Uint8Array | null>;
   url(): string;
 }
@@ -97,7 +99,7 @@ export type SanLoginDeps = {
   waitForHuman: ProviderContext["waitForHuman"];
   saveDiag: (
     name: string,
-    input: { aria: string; screenshot: Uint8Array | null; meta: DiagnosticMeta },
+    input: { aria: string; screenshot: Uint8Array | null; meta: DiagnosticMeta; html?: string },
   ) => Promise<string | null>;
   /** isGlobalPosition(ui.url()) */
   isLoggedIn: () => boolean;
@@ -115,9 +117,10 @@ export async function loginWithCredentials(
     for (const v of [creds.password, creds.document]) if (v) out = out.split(v).join("***");
     return out;
   };
-  const diag = async (name: string, withShot: boolean, meta: DiagnosticMeta) =>
+  const diag = async (name: string, withShot: boolean, meta: DiagnosticMeta, withHtml = false) =>
     deps.saveDiag(name, {
       aria: redact(await ui.ariaSnapshot()),
+      ...(withHtml && ui.popupHtml ? { html: redact(await ui.popupHtml()) } : {}),
       screenshot: withShot ? await ui.screenshot() : null,
       meta: { ...meta, path: safeUrlPath(ui.url()) },
     });
@@ -144,7 +147,7 @@ export async function loginWithCredentials(
   const got = selected ? glosaKey((await ui.selectedDocType()) ?? "") : "";
   if (!selected) {
     // El popup queda abierto: el ARIA (con documento/clave redactados) muestra qué opciones hay.
-    await diag("login-doc-options", true, { step: "docType" });
+    await diag("login-doc-options", true, { step: "docType" }, true);
     throw new BankSyncError("provider", SAN_MSG.loginDocType);
   }
   if (got === "" || want === "" || got !== want) {

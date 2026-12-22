@@ -35,6 +35,22 @@ async function findIn(
   return null;
 }
 
+type Box = { x: number; y: number; width: number; height: number };
+
+/** ¿La caja del candidato cae en la zona del popup bajo el combobox? Solape horizontal y vertical acotado. */
+export function inPopupZone(box: Box, cb: Box): boolean {
+  const cbBottom = cb.y + cb.height;
+  const { above, below } = SAN_LOGIN.popupZone;
+  return (
+    box.width > 0 &&
+    box.height > 0 &&
+    box.y >= cbBottom - above &&
+    box.y <= cbBottom + below &&
+    box.x < cb.x + cb.width &&
+    box.x + box.width > cb.x
+  );
+}
+
 export function createSanLoginUi(page: Page): SanLoginUi {
   const loc: Record<SanLoginField, Locator> = {
     docType: page
@@ -68,6 +84,30 @@ export function createSanLoginUi(page: Page): SanLoginUi {
     } catch {
       return null;
     }
+  }
+
+  /** Capa por texto visible: popups sin rol ni ARIA (aria-hidden, portal). Solo textos de la zona bajo el combobox. */
+  async function findByText(value: string): Promise<Locator | null> {
+    const cbBox = await loc.docType.boundingBox({ timeout: 1_000 }).catch(() => null);
+    const cbHandle = await loc.docType.elementHandle({ timeout: 1_000 }).catch(() => null);
+    if (!cbBox || !cbHandle) return null;
+    const names = [...new Set([...SAN_LOGIN.docOptions, value])];
+    const found = new Map<string, Locator>();
+    for (const name of names) {
+      const all = await page.getByText(name, { exact: true }).all();
+      for (const cand of all) {
+        if (!(await cand.isVisible().catch(() => false))) continue;
+        const inside = await cand
+          .evaluate((el, cb) => el === cb || cb.contains(el), cbHandle, { timeout: 1_000 })
+          .catch(() => true);
+        if (inside) continue;
+        const box = await cand.boundingBox({ timeout: 1_000 }).catch(() => null);
+        if (!box || !inPopupZone(box, cbBox)) continue;
+        if (!found.has(name)) found.set(name, cand);
+      }
+    }
+    const label = pickOption([...found.keys()], value);
+    return label === null ? null : (found.get(label) ?? null);
   }
 
   return {
@@ -120,6 +160,11 @@ export function createSanLoginUi(page: Page): SanLoginUi {
             return true;
           }
         }
+        const byText = await findByText(value);
+        if (byText) {
+          await byText.click({ timeout: timeoutMs });
+          return true;
+        }
         return false; // el popup queda abierto para el diagnóstico
       } catch {
         return false;
@@ -169,6 +214,47 @@ export function createSanLoginUi(page: Page): SanLoginUi {
     async ariaSnapshot() {
       try {
         return await page.locator("body").ariaSnapshot({ timeout: SAN_TIMEOUTS.aria });
+      } catch {
+        return "";
+      }
+    },
+
+    async popupHtml() {
+      try {
+        const cb = await loc.docType.boundingBox({ timeout: 1_000 });
+        if (!cb) return "";
+        const { above, below } = SAN_LOGIN.popupZone;
+        // Solo elementos con texto propio en la zona bajo el combobox; atributos de estructura, nunca valores.
+        return await page.evaluate(
+          ({ cb, above, below }) => {
+            const out: string[] = [];
+            const walk = (root: Document | ShadowRoot | Element) => {
+              for (const el of Array.from(root.querySelectorAll("*"))) {
+                if (el.shadowRoot) walk(el.shadowRoot);
+                if (["SCRIPT", "STYLE", "INPUT", "TEXTAREA", "SELECT"].includes(el.tagName)) continue;
+                const own = Array.from(el.childNodes)
+                  .filter((n) => n.nodeType === 3)
+                  .map((n) => n.textContent ?? "")
+                  .join(" ")
+                  .replace(/\s+/g, " ")
+                  .trim();
+                if (own === "") continue;
+                const r = el.getBoundingClientRect();
+                if (r.width <= 0 || r.height <= 0) continue;
+                if (r.top < cb.y + cb.height - above || r.top > cb.y + cb.height + below) continue;
+                if (r.left >= cb.x + cb.width || r.right <= cb.x) continue;
+                const attrs = ["role", "aria-hidden", "aria-selected", "aria-checked", "class"]
+                  .map((a) => (el.hasAttribute(a) ? ` ${a}="${(el.getAttribute(a) ?? "").replace(/"/g, "'")}"` : ""))
+                  .join("");
+                const t = own.replace(/[<>&]/g, "");
+                out.push(`<${el.tagName.toLowerCase()}${attrs}>${t.slice(0, 80)} [${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)}x${Math.round(r.height)}]</${el.tagName.toLowerCase()}>`);
+              }
+            };
+            walk(document);
+            return out.join("\n");
+          },
+          { cb, above, below },
+        );
       } catch {
         return "";
       }

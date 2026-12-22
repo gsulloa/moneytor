@@ -79,6 +79,12 @@ const POPUP_ROLES = `<div id="pop" role="listbox" hidden><div role="option" data
   <div role="option" data-pick="NIE">NIE</div><div role="option" data-pick="Pasaporte">Pasaporte</div></div>`;
 const POPUP_LI = `<ul id="pop" hidden><li data-pick="NIF">NIF</li><li data-pick="NIE">NIE</li><li data-pick="Pasaporte">Pasaporte</li></ul>`;
 
+/** Popup sin rol ni ARIA (aria-hidden) bajo el combobox, más un «NIE» en el pie fuera de la zona. */
+const POPUP_HIDDEN = `<div id="pop" aria-hidden="true" hidden style="position:absolute;width:250px;height:250px;background:#fff">
+  <div data-pick="NIF">NIF</div><div data-pick="CIF">CIF</div><div data-pick="NIE">NIE</div>
+  <div data-pick="Pasaporte">Pasaporte</div><div data-pick="Usuario">Usuario</div></div>
+  <div style="height:900px"></div><footer><span onclick="window.footerNie=true">NIE</span></footer>`;
+
 async function main(): Promise<void> {
   const browser = await chromium.launch();
   const run = async (name: string, fn: (page: Page) => Promise<void>) => {
@@ -246,6 +252,26 @@ async function main(): Promise<void> {
         for (const k of ["newAlta", "forgot", "remember"]) assert.equal(await page.evaluate(`window.${k}`), undefined);
       });
     }
+    await run("12b) login: popup aria-hidden sin roles, solo texto visible bajo el combobox", async (page) => {
+      await open(page, home(LOGIN_FORM(POPUP_HIDDEN)));
+      const ui = createSanLoginUi(page);
+      assert.equal(await ui.selectDocType("NIE", 5_000), true);
+      assert.equal(await page.evaluate("window.picked"), "NIE");
+      assert.equal(await ui.selectedDocType(), "NIE");
+      assert.equal(await page.evaluate("window.footerNie"), undefined);
+      for (const k of ["newAlta", "forgot", "remember"]) assert.equal(await page.evaluate(`window.${k}`), undefined);
+    });
+    await run("12c) login: texto solo fuera de la zona no se clica", async (page) => {
+      await open(
+        page,
+        home(LOGIN_FORM(`<div style="height:900px"></div><footer><span onclick="window.footerNie=true">NIE</span></footer>`)),
+      );
+      const ui = createSanLoginUi(page);
+      assert.equal(await ui.selectDocType("NIE", 3_000), false);
+      assert.equal(await page.evaluate("window.footerNie"), undefined);
+      const html = (await ui.popupHtml?.()) ?? "";
+      assert.ok(!html.includes("NIE"));
+    });
     await run("13) login: sin opciones válidas devuelve false sin clics fuera del popup", async (page) => {
       await open(page, home(LOGIN_FORM(`<ul id="pop" hidden><li data-pick="NIF">NIF</li></ul>`)));
       const ui = createSanLoginUi(page);
