@@ -272,7 +272,7 @@ Qué informa cada proveedor:
 |---|---|
 | Banco de Chile | Cuenta corriente: `saldoDisponible` de la cartola (primera página de la ventana que termina en `--to`). Tarjetas: pendiente (la página de saldos no se visita). |
 | Banco Falabella | Texto del home leído en la misma visita: «Saldo contable» (cuenta) y «Cupo utilizado» (CMR). Si el texto no calza, no hay saldo; si un producto muestra dos valores distintos, se descarta con un aviso. |
-| Wise (navegador) | `amount` de cada balance (y jar) de `v4/balances`. Con el aviso de balances no leídos no hay saldo; el modo API y los destinatarios no informan saldo. |
+| Wise (navegador) | `amount` de cada balance (y jar) de `v4/balances` o, si no, el monto del texto de `/home` cuando su formato es inequívoco. Con el aviso de balances no leídos no hay saldo; el modo API y los destinatarios no informan saldo. |
 | Santander España | El import web `.xls` guarda el saldo de la fila más reciente del archivo (con la fecha máxima; el orden del archivo sale de la primera y la última fila, o de la cadena de saldos si todas son del mismo día). La CLI no informa saldo. |
 | `fake` | `balance` opcional por cuenta en el JSON (`{ "kind": "balance", "amount": "12000" }` o `{ "kind": "card", "used": "1000", "limit": "5000" }`). |
 
@@ -908,8 +908,19 @@ Si no hay sesión, el script avisa y espera hasta 3 minutos a que inicies sesió
 
 **Cómo se leen los datos:**
 
-- Los balances se leen de `v4/balances` al abrir `wise.com/home`; solo se aceptan respuestas que el
-  parser entiende. Si no llegan, se usan las monedas de los movimientos (con aviso) y los **jars
+- **Balances, en este orden:** (1) la respuesta de la API de balances (`v4/balances`) si la página la
+  vuelve a pedir al abrir `wise.com/home` (hoy ya no lo hace; la llamada directa exige un bearer que
+  la web no envía y no se intenta); (2) el JSON que `/home` trae renderizado en el servidor
+  (`script#__NEXT_DATA__` → `props.pageProps.launchpadData`, componentes `MULTI_CURRENCY_ACCOUNT`):
+  cuenta principal (`productType` `MAIN`) y jars (`SAVINGS`, nombre en `body.title`), con el id del
+  balance en `urn:wise:balances:<id>` y la moneda en `trackingName` (`Currencies - EUR`). El saldo sale
+  del texto del ítem solo si el formato es inequívoco (`1.234,56 EUR`, `€1,234.56`, `1 234,56 €`,
+  negativos); si no, queda sin saldo. Es contenido de la página: no se leen cookies, storage ni
+  tokens, y no se guarda nada del JSON salvo lo anterior. Los ids externos (`wise:<clave>:<moneda>` y
+  `wise:<clave>:<moneda>:<jar>`) son los mismos que con la API. (3) Si ninguna fuente sirve, se
+  deducen de las actividades (con aviso). Con `--capture`, si el JSON de `/home` no calza se guarda
+  `launchpad-shape.json` con solo claves y tipos (sin valores) para ajustar el parser.
+  Si el balance viene de la API o del JSON de `/home`, no se usa el respaldo. Si no llegan, se usan las monedas de los movimientos (con aviso) y los **jars
   deducidos** de `shortTitle` de las actividades («A **EUR Bote**»), que se ofrecen en `--link`.
   Con `--capture`, `gateway-paths.json` agrupa por fase (`byPhase.home`, `activities`, `details`) todas
   las llamadas `xhr`/`fetch` a wise.com, para encontrar la ruta real de los balances.

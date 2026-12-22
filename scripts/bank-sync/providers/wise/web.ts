@@ -33,6 +33,7 @@ import {
   webAccounts,
 } from "./web-parse.ts";
 import type { DetailTarget, WebBalance, WiseActivity } from "./web-parse.ts";
+import { launchpadShape, parseLaunchpadBalances, parseNextData } from "./web-launchpad.ts";
 import {
   addDetailResponse,
   classifyDetailUrl,
@@ -139,6 +140,7 @@ export function createWiseWebProvider(
   let page: Page | null = null;
   let balancesRaw: unknown = null;
   let balancesProfileId: string | null = null;
+  let launchpadBalances: WebBalance[] | null = null;
   let profileId: string | null = null;
   let balanceReports: ProviderBalance[] = []; // #116
   let items: WebItem[] | null = null;
@@ -194,6 +196,32 @@ export function createWiseWebProvider(
     if (r && balancesRaw === null && parseWebBalances(r.raw) !== null) {
       balancesRaw = r.raw;
       balancesProfileId = r.profileId;
+    }
+    if (balancesRaw === null && launchpadBalances === null) await readLaunchpad(ctx, p);
+  }
+
+  /** Respaldo 1: JSON server-rendered de /home (contenido de la página; no cookies, storage ni tokens). */
+  async function readLaunchpad(ctx: ProviderContext, p: Page): Promise<void> {
+    let nextData: unknown = null;
+    try {
+      if (!p.url().includes("/home")) return;
+      nextData = parseNextData(
+        await p.locator("script#__NEXT_DATA__").textContent({ timeout: 5_000 }),
+      );
+    } catch {
+      nextData = null;
+    }
+    launchpadBalances = nextData === null ? null : parseLaunchpadBalances(nextData);
+    if (launchpadBalances !== null) {
+      ctx.log.info(`Wise: ${launchpadBalances.length} balances leídos del inicio (/home).`);
+      return;
+    }
+    if (ctx.capture.enabled) {
+      try {
+        await ctx.capture.save("launchpad-shape", launchpadShape(nextData));
+      } catch {
+        // el diagnóstico nunca debe romper la corrida
+      }
     }
   }
 
@@ -361,7 +389,7 @@ export function createWiseWebProvider(
         await ctx.capture.save("balances", scrubWebCapture(balancesRaw));
       }
       // Los nombres de jars se conocen antes de leer las actividades (para no enmascararlos en capturas).
-      const early = parseWebBalances(balancesRaw);
+      const early = parseWebBalances(balancesRaw) ?? launchpadBalances;
       const jarNames = (early ?? []).flatMap((b) =>
         b.type === "SAVINGS" && b.name ? [b.name, `${b.currency} ${b.name}`] : [],
       );
@@ -382,6 +410,9 @@ export function createWiseWebProvider(
       let fromHome = true;
       let balances: WebBalance[] | null =
         balancesProfileId === profileId ? parseWebBalances(balancesRaw) : null;
+      if ((balances === null || !balances.some((b) => b.type === "STANDARD")) && launchpadBalances) {
+        balances = launchpadBalances;
+      }
       if (balances === null || !balances.some((b) => b.type === "STANDARD")) {
         const found = new Set<string>();
         for (const a of acts) {
@@ -402,7 +433,7 @@ export function createWiseWebProvider(
         balances = [...standards, ...jars];
         fromHome = false;
         ctx.log.warn(
-          "Wise: no se pudieron leer los balances de la página de inicio; se usan las monedas de los movimientos y los jars vistos en las actividades. Corre con --capture y comparte gateway-paths.json para ajustarlo.",
+          "Wise: no se pudieron leer los balances (ni de la API ni del JSON de /home); se usan las monedas de los movimientos y los jars vistos en las actividades. Corre con --capture y comparte launchpad-shape.json y gateway-paths.json para ajustarlo.",
         );
         if (jars.length > 0) {
           ctx.log.info(
