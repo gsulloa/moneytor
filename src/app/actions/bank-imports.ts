@@ -90,6 +90,7 @@ export async function previewBankImportAction(input: unknown): Promise<PreviewBa
       windowTxs: db.windowTxs,
       categories: db.categories,
       history: db.history,
+      fxHistory: db.fxHistory,
     });
     return {
       ok: true,
@@ -131,6 +132,7 @@ export async function confirmBankImportAction(input: unknown): Promise<ConfirmBa
       windowTxs: db.windowTxs,
       categories: db.categories,
       history: db.history,
+      fxHistory: db.fxHistory,
     });
     const built = buildBankImportWrite({
       plan,

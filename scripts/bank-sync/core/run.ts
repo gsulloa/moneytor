@@ -22,13 +22,13 @@ import { runPostSyncSuggestions } from "../../categorize-suggest/core/hook.ts";
 import { createDiagnostics } from "./diagnostics.ts";
 import { createProviderContext } from "./context.ts";
 import { connectScriptDb, describeDatabase, scriptDatabaseUrl } from "./db.ts";
-import { planSync } from "./engine.ts";
+import { planSync, windowTxsRange } from "./engine.ts";
 import { findMissingLinked, missingLinkedWarning } from "./expected.ts";
 import type { LinkedAccount } from "./engine.ts";
 import { BankSyncError, markReported } from "./errors.ts";
 import { EMPTY_COUNTS, summarizePlan } from "./events.ts";
 import type { BankSyncEvent, RunSummary } from "./events.ts";
-import { DEFAULT_FX_BANDS } from "./fx.ts";
+import { DEFAULT_FX_BANDS, FX_HISTORY_DAYS } from "./fx.ts";
 import type { FxBands } from "./fx.ts";
 import { promptAccountLinks } from "./link.ts";
 import type { CurrentLink } from "./link.ts";
@@ -56,6 +56,7 @@ import {
   listAccountLinks,
   listAllUserAccountLinks,
   listCategoryHistory,
+  listFxHistory,
   listUserAccounts,
   listUserCategories,
   listWindowTransactions,
@@ -316,7 +317,8 @@ export async function runSync(
       log.info("Sin reglas locales (copia scripts/bank-sync/rules.example.json a rules.json).");
     }
 
-    const [categories, history, existingKeys, windowTxs] = await Promise.all([
+    const win = windowTxsRange(range);
+    const [categories, history, existingKeys, windowTxs, fxHistory] = await Promise.all([
       listUserCategories(db, userId),
       listCategoryHistory(db, userId),
       findExistingExternalKeys(
@@ -325,7 +327,8 @@ export async function runSync(
         linked.map((l) => l.accountId),
         items.map((i) => i.movement.externalId).filter((id) => typeof id === "string" && id !== ""),
       ),
-      listWindowTransactions(db, userId, addDays(range.from, -3), addDays(range.to, 3)),
+      listWindowTransactions(db, userId, win.from, win.to),
+      listFxHistory(db, userId, addDays(range.to, -FX_HISTORY_DAYS), range.to),
     ]);
 
     const categorizer = buildCategorizer({ categories, history, rules });
@@ -336,6 +339,7 @@ export async function runSync(
       existingExternalKeys: existingKeys,
       windowTxs,
       fx,
+      fxHistory,
       providerLabel: provider.label,
       providerId: opts.providerId,
       categorize: (type, description) => categorizer.categorize(type, description),

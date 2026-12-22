@@ -16,6 +16,9 @@ import type { ScriptDb } from "./db.ts";
 import type { ExistingTx } from "./engine.ts";
 import { BankSyncError } from "./errors.ts";
 import type { ProviderId } from "./provider.ts";
+import { fxHistorySql } from "../../../src/db/fx-history-sql.ts";
+import { mapFxHistoryRow } from "./fx.ts";
+import type { FxHistory } from "./fx.ts";
 
 const BANK_SYNC_LIKE = `${BANK_SYNC_SOURCE_PREFIX}%`;
 
@@ -197,7 +200,7 @@ export async function findExistingExternalKeys(
   return keys;
 }
 
-/** Q7. Movimientos de TODAS las cuentas del usuario en [from, to] (el llamador pasa from-3 y to+3). */
+/** Q7. Movimientos de TODAS las cuentas del usuario en [from, to] (el llamador pasa `windowTxsRange(range)`). */
 export async function listWindowTransactions(
   db: ScriptDb,
   userId: string,
@@ -210,6 +213,7 @@ export async function listWindowTransactions(
       accountId: transactions.accountId,
       accountName: accounts.name,
       accountCurrency: accounts.currency,
+      accountType: accounts.type,
       type: transactions.type,
       transferDirection: transactions.transferDirection,
       amountMinor: transactions.amountMinor,
@@ -239,6 +243,20 @@ export async function listWindowTransactions(
     createdByBankSync: r.createdByBankSync === true,
     reversed: r.reversed === true,
   }));
+}
+
+/** Q7b. Mediana por par de las transferencias entre monedas del usuario con salida en [since, until]. */
+export async function listFxHistory(
+  db: ScriptDb,
+  userId: string,
+  since: string,
+  until: string,
+): Promise<FxHistory> {
+  const rows = await db.execute<Record<string, unknown>>(fxHistorySql(userId, since, until));
+  return rows.flatMap((r) => {
+    const e = mapFxHistoryRow(r);
+    return e ? [e] : [];
+  });
 }
 
 /**
